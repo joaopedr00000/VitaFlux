@@ -17,6 +17,7 @@
 #include "console.h"
 void vf_log_init(void);
 void vf_voice_lab_tick(void);
+int vf_voice_codec_selftest(void);
 #include "net_common.h"
 #include "model/settings.h"
 #include "ui/ui.h"
@@ -128,7 +129,7 @@ static void draw(void){
  vita2d_end_drawing();inlinekbd_present();vita2d_swap_buffers();
 }
 int main(void){
- vf_log_init();console_logf("[ui] startup");
+ vf_log_init();console_logf("[ui] startup");console_logf("[voice-codec] Opus selftest=%d",vf_voice_codec_selftest());
  sceKernelChangeThreadCpuAffinityMask(sceKernelGetThreadId(),SCE_KERNEL_CPU_MASK_USER_0);
  if(vita2d_init_advanced_with_msaa(16*1024*1024,SCE_GXM_MULTISAMPLE_2X)<0){console_logf("[gpu] init failed");return 1;}
  console_logf("[gpu] pool=16 MiB MSAA=2x");char a[256],b[256],c[256];net_app_path(a,sizeof a,"data/fonts/Inter-Regular.ttf");net_app_path(b,sizeof b,"data/fonts/Inter-SemiBold.ttf");net_app_path(c,sizeof c,"data/emoji_atlas.png");if(!ui_init(a,b,c)){vita2d_fini();return 1;}
