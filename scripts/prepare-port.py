@@ -147,3 +147,11 @@ s=s.replace('  int16_t samples[GRAIN];int rc=sceAudioInInput(port,samples);','  
 s=s.replace('  memcpy(r->wav+44+count*2,samples,sizeof samples);','  for(int i=0;i<GRAIN;i++){int v=samples[i];unsigned a=v<0?-v:v;if(a>peak)peak=a;if(a>=32760)clipped++;}blocks++;\n  memcpy(r->wav+44+count*2,samples,sizeof samples);')
 s=s.replace(' sceAudioInReleasePort(port);',' uint64_t elapsed=sceKernelGetProcessTimeWide()-started;\n console_logf("[record] PCM samples=%d blocks=%u elapsed_ms=%u effective_hz=%u peak=%u clipped=%u",count,blocks,(unsigned)(elapsed/1000),elapsed?(unsigned)((uint64_t)count*1000000/elapsed):0,peak,clipped);\n sceAudioInReleasePort(port);')
 p.write_text(s)
+
+# Native pickers: wait until GPU is idle before handing ownership to dialogs.
+for rel,signature in [('ui/photo.c','bool photo_pick(char *out, size_t out_cap)\n{'),('ui/camera.c','bool camera_capture(unsigned char **out, int *out_len)\n{')]:
+    p=root/rel
+    s=p.read_text()
+    assert signature in s
+    s=s.replace(signature,signature+'\n    vita2d_wait_rendering_done();')
+    p.write_text(s)

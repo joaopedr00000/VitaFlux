@@ -19,26 +19,8 @@ int discord_superprops_json(char *out, size_t cap) { return -1; }
 int discord_superprops_b64(char *out, size_t cap) { return -1; }
 int discord_auth_preflight(const char *cacert_path, char *fingerprint, size_t fp_cap,
                            char *cookies, size_t ck_cap) { return -1; }
-int discord_get_me(const char *token, const char *cacert_path,
-                   discord_user *user) { return -1; }
 int discord_ring_call(const char *channel_id,const char *token,const char *cacert_path) { return -1; }
 int discord_discover(const char *query,discord_discovery_guild *out,int cap,const char *token,const char *ca) { return -1; }
-int discord_send_video(const char *channel_id,const char *file_path,
-                       const char *token,const char *cacert_path,
-                       discord_upload_progress progress) { return -1; }
-int discord_send_file(const char *channel_id, const char *content,
-                      const char *file_path, const char *token,
-                      const char *cacert_path) { return -1; }
-int discord_react(const char *channel_id, const char *message_id,
-                  const char *emoji, bool add, const char *token,
-                  const char *cacert_path) { return -1; }
-int discord_get_user_profile(const char *user_id, const char *guild_id,
-                             const char *token, const char *cacert_path,
-                             char *bio, size_t bio_cap, unsigned *accent,
-                             discord_profile_extra *extra) { return -1; }
-int discord_set_bio(const char *bio, const char *token, const char *cacert_path) { return -1; }
-int discord_set_global_name(const char *name, const char *token, const char *cacert_path) { return -1; }
-int discord_set_avatar(const char *file_path, const char *token, const char *cacert_path) { return -1; }
 int discord_create_poll(const char *channel_id,const char *question,const char answers[][56],int count,int hours,int multi,const char *token,const char *ca) { return -1; }
 int discord_poll_vote(const char *channel_id, const char *message_id, int answer_id,
                       const char *token, const char *cacert_path) { return -1; }
@@ -47,40 +29,11 @@ int discord_create_forum_post(const char *forum_id, const char *title,
                               const char *token, const char *cacert_path) { return -1; }
 int discord_get_forum_tags(const char *forum_id, char ids[][24], char names[][40],
                            int max, const char *token, const char *cacert_path) { return -1; }
-int discord_pin_message(const char *channel_id, const char *message_id, int pin,
-                        const char *token, const char *cacert_path) { return -1; }
-int discord_get_pins(const char *channel_id, message *out, int max,
-                     const char *token, const char *cacert_path) { return -1; }
 int discord_get_active_threads(const char *guild_id, const char *parent_id,
                                channel *out, int max, const char *token,
                                const char *cacert_path) { return -1; }
-int discord_search_messages(int guild_scope, const char *scope_id, const char *query,
-                            message *out, int max, const char *token,
-                            const char *cacert_path) { return -1; }
-int discord_friend_add(const char *username, const char *token, const char *cacert_path) { return -1; }
-int discord_friend_accept(const char *user_id, const char *token, const char *cacert_path) { return -1; }
-int discord_friend_remove(const char *user_id, const char *token, const char *cacert_path) { return -1; }
-int discord_friend_block(const char *user_id, const char *token, const char *cacert_path) { return -1; }
-int discord_set_note(const char *user_id, const char *note,
-                     const char *token, const char *cacert_path) { return -1; }
-int discord_join_invite(const char *code, const char *token, const char *cacert_path) { return -1; }
-int discord_leave_guild(const char *guild_id, const char *token, const char *cacert_path) { return -1; }
-int discord_create_group_dm(const char recipients[][24],int count,char *out,size_t cap,const char *token,const char *ca) { return -1; }
 int discord_set_guild_muted(const char *guild_id, int muted,
                             const char *token, const char *cacert_path) { return -1; }
-int discord_create_invite(const char *channel_id, char *out_code, size_t cap,
-                          const char *token, const char *cacert_path) { return -1; }
-int discord_kick_member(const char *guild_id, const char *user_id,
-                        const char *token, const char *cacert_path) { return -1; }
-int discord_ban_member(const char *guild_id, const char *user_id,
-                       const char *token, const char *cacert_path) { return -1; }
-int discord_timeout_member(const char *guild_id, const char *user_id,
-                           const char *iso_until, const char *token, const char *cacert_path) { return -1; }
-int discord_member_role(const char *guild_id, const char *user_id, const char *role_id,
-                        int add, const char *token, const char *cacert_path) { return -1; }
-int discord_create_guild(const char *name, const char *token, const char *cacert_path) { return -1; }
-int discord_get_invite(const char *code, discord_invite *out,
-                       const char *token, const char *cacert_path) { return -1; }
 int discord_create_thread(const char *channel_id, const char *message_id,
                           const char *name, const char *token, const char *cacert_path) { return -1; }
 int discord_crosspost(const char *channel_id, const char *message_id,
@@ -88,7 +41,6 @@ int discord_crosspost(const char *channel_id, const char *message_id,
 int discord_forward_message(const char *to_channel_id, const char *from_channel_id,
                             const char *message_id, const char *token,
                             const char *cacert_path) { return -1; }
-void discord_json_to_message(json_t *m, message *out) {  }
 void discord_call_summary(message *out,const char *ended_timestamp,int ended) {  }
 void discord_call_participants(message *out,json_t *call) {  }
 int gateway_start(const char *token, const char *cacert_path) { return -1; }
@@ -144,8 +96,6 @@ int voice_audio_mic_available(void) { return 0; }
 unsigned voice_audio_received(void) { return 0; }
 int voice_audio_local_speaking(void) { return 0; }
 int voice_audio_remote_speaking(unsigned ssrc) { return 0; }
-bool photo_pick(char *out, size_t out_cap) { return false; }
-bool camera_capture(unsigned char **out, int *out_len) { return false; }
 void console_init(vita2d_pgf *font) {  }
 void console_set_verbose(int on) {  }
 int console_verbose(void) { return 0; }

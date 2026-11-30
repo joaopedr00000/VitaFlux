@@ -6,7 +6,7 @@ project(VitaFlux C)
 include("$ENV{VITASDK}/share/vita.cmake" REQUIRED)
 set(CMAKE_C_STANDARD 11)
 set(BASE "${CMAKE_SOURCE_DIR}/upstream")
-add_executable(vitaflux src/main.c src/fluxer.c src/fluxer_model.c src/compat.c src/port.c src/port_pending.c src/mic_test.c ${BASE}/src/media/record.c ${BASE}/src/ui/imagecache.c ${BASE}/third_party/stb_impl.c ${BASE}/src/media/audio_player.c ${BASE}/src/media/video_player.c ${BASE}/src/media/mp4.c ${BASE}/src/auth/tokenstore.c ${BASE}/src/auth/privatefile.c ${BASE}/src/storage.c
+add_executable(vitaflux src/main.c src/fluxer.c src/fluxer_model.c src/compat.c src/port.c src/port_pending.c ${BASE}/src/ui/photo.c ${BASE}/src/ui/camera.c ${BASE}/src/tls/ws_client.c ${BASE}/src/util/b64.c src/mic_test.c ${BASE}/src/media/record.c ${BASE}/src/ui/imagecache.c ${BASE}/third_party/stb_impl.c ${BASE}/src/media/audio_player.c ${BASE}/src/media/video_player.c ${BASE}/src/media/mp4.c ${BASE}/src/auth/tokenstore.c ${BASE}/src/auth/privatefile.c ${BASE}/src/storage.c
  ${BASE}/src/ui/browser.c ${BASE}/src/model/store.c ${BASE}/src/model/settings.c ${BASE}/src/ui/phosphor.c ${BASE}/src/ui/ime.c ${BASE}/src/util/clipboard.c
  ${BASE}/src/net_common.c src/https_get.c ${BASE}/src/tls/ca_bundle.c ${BASE}/src/tls/vita_mbedtls_port.c
  ${BASE}/src/ui/ui.c ${BASE}/src/ui/theme.c ${BASE}/src/ui/inlinekbd.c ${BASE}/src/model/i18n.c)
@@ -27,7 +27,7 @@ target_compile_options(vitaflux PRIVATE -O2 -Wall -fno-pic -fno-pie)
 target_link_options(vitaflux PRIVATE "-Wl,--defsym=__sce_headroom=0x4000")
 target_link_libraries(vitaflux PRIVATE jansson ${BASE}/third_party/mbedtls/lib/libmbedtls.a ${BASE}/third_party/mbedtls/lib/libmbedx509.a ${BASE}/third_party/mbedtls/lib/libmbedcrypto.a vita2d freetype png jpeg webpdemux webp opus z pthread bz2 SceNet_stub SceNetCtl_stub SceLibKernel_stub SceKernelThreadMgr_stub SceKernelModulemgr_stub SceSysmodule_stub SceProcessmgr_stub SceIofilemgr_stub SceRtc_stub SceCommonDialog_stub SceIme_stub SceDisplay_stub SceGxm_stub SceCtrl_stub ScePgf_stub ScePvf_stub SceAppMgr_stub SceAppUtil_stub SceSysmem_stub SceTouch_stub SceClipboard_stub SceVideodec_stub SceCodecEngine_stub SceAudiodec_stub SceAudio_stub SceAudioIn_stub m)
 vita_create_self(eboot.bin vitaflux)
-vita_create_vpk(VitaFlux.vpk VFLX00001 eboot.bin VERSION "01.10" NAME "VitaFlux"
+vita_create_vpk(VitaFlux.vpk VFLX00001 eboot.bin VERSION "01.11" NAME "VitaFlux"
  FILE sce_sys/icon0.png sce_sys/icon0.png
  FILE ${BASE}/assets/cacert.pem data/cacert.pem
  FILE ${BASE}/assets/fonts/Inter-Regular.ttf data/fonts/Inter-Regular.ttf
