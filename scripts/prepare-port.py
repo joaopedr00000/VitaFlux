@@ -232,3 +232,10 @@ p.write_text(s)
 p=root/'ui/browser.c'
 s=p.read_text().replace('Start voice chat','Test voice signaling').replace('Iniciar chamada de voz','Testar sinalização de voz').replace('Private call unavailable','Voice Lab unavailable').replace('Chamada privada indisponível','Laboratório de voz indisponível')
 p.write_text(s)
+
+# LiveKit JWT may exceed the legacy 512-byte Gateway URL limit.
+p=root/'tls/ws_client.c'
+s=p.read_text()
+assert 'path[512]' in s and 'char req[1024];' in s
+s=s.replace('path[512]', 'path[9216]').replace('char req[1024];','char req[10240];')
+p.write_text(s)
