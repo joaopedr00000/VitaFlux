@@ -16,11 +16,12 @@ void vf_log_init(void){
  sceIoMkdir("ux0:data/VitaFlux",0777);
  SceIoStat st;
  if(sceIoGetstat(path,&st)>=0){sceIoRemove(prev);sceIoRename(path,prev);}
- FILE *f=fopen(path,"w");if(f){fputs("VitaFlux 01.13 diagnostics (no credentials or messages)\n",f);fclose(f);ready=1;}
+ FILE *f=fopen(path,"w");if(f){fputs("VitaFlux 01.13 Voice Lab 2 diagnostics (no credentials or messages)\n",f);fclose(f);ready=1;}
 }
 static void emit(const char *fmt,va_list ap){
  if(!ready||written>=262144)return;
  static const char *const safe[]={
+ "[voice-codec] Opus selftest=%d","[voice-lab] result=%d (1=livekit join+offer+leave,2=cancel,3=timeout,4=disconnect,5=invalid grant,6=livekit failure)","[voice-lab] requested (muted, deafened, no ringing)","[voice-lab] grant received secure_livekit=%d key_present=%d p2p=%d","[voice-lab] join sent","[voice-lab] targeted leave sent","[livekit] JoinResponse received","[livekit] subscriber offer received","[livekit] signaling result=%d join=%d offer=%d (no media)",
  "[https] resolving host","[https] DNS failed","[https] connect failed","[https] socket failed","[https] credential host rejected",
  "[https] handshake rc=-0x%04x","[https] HTTP %ld bytes=%d complete=%d","[tls] CA unavailable; refusing connection",
  "[tls] certificate verification failed","[tls] verify flags=0x%08x","[tls] handshake OK","[tls] PSA init failed",
