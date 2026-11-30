@@ -16,6 +16,9 @@
 #include <psp2/touch.h>
 #include "console.h"
 void vf_log_init(void);
+int vf_log_health(void);
+const char *vf_log_build(void);
+const char *vf_log_display(void);
 #include "net_common.h"
 #include "model/settings.h"
 #include "ui/ui.h"
@@ -101,12 +104,13 @@ static void draw(void){
  if(stage==2){
   store_lock();int ready=store_ready();store_unlock();
   if(ready!=was_ready){frames=0;was_ready=ready;console_logf("[gpu] browser ready=%d",ready);}
-  unsigned n=++frames;int trace=n<=4||n%120==0;
+  unsigned n=++frames;int trace=n<=4||(console_perf_logging()&&n%120==0);
   if(trace)console_logf("[gpu] frame=%u begin",n);
   vita2d_wait_rendering_done();
   vita2d_set_clear_color(COL_CHAT);vita2d_start_drawing();vita2d_clear_screen();
   if(!ready){ui_text(60,140,FS_HEADER,COL_TEXT_BRIGHT,"Loading Fluxer communities and channels...");ui_prime_glyphs();}
   else if(browser_video_modal_active())browser_video_modal_draw();else browser_draw();
+  if(vf_log_health()<0){ui_rect(0,0,960,24,COL_RED);ui_text_clip(8,3,FS_TINY,COL_WHITE,"LOG WRITE FAILED - Settings > Diagnostics",944);}
   if(trace)console_logf("[gpu] frame=%u drawn",n);
   vita2d_end_drawing();inlinekbd_present();vita2d_swap_buffers();
   if(trace)console_logf("[gpu] frame=%u swapped",n);
@@ -123,6 +127,8 @@ static void draw(void){
   int mt=mi;for(int i=mt;i<count(messages)&&i<mt+5;i++){json_t *m=json_array_get(messages,i),*a=json_object_get(m,"author");int y=112+(i-mt)*67;ui_avatar_placeholder(341,y+18,17,field(a,"username"),COL_BLURPLE);ui_text_bold_clip(368,y,FS_SMALL,COL_TEXT_BRIGHT,field(a,"username"),560);ui_text_clip(368,y+25,FS_BODY,COL_TEXT,field(m,"content"),568);}
   ui_rounded_rect(324,455,620,37,8,COL_ELEVATED);ui_text_clip(339,463,FS_SMALL,COL_TEXT_MUTED,status,590);}
  ui_rect(0,500,960,44,COL_TOPBAR);ui_text_clip(14,511,FS_SMALL,COL_TEXT_MUTED,stage==2?"L/R focus  X Open  O Exit  Square Type  Select Refresh  Triangle DMs  Start Theme":"X Continue   O Back",932);
+ ui_text_clip(14,479,FS_TINY,COL_TEXT_MUTED,vf_log_build(),930);
+ if(vf_log_health()<0)ui_text_clip(14,459,FS_TINY,COL_RED,"Log write failed - check storage",930);
  if(inlinekbd_active())inlinekbd_draw("Message");
  vita2d_end_drawing();inlinekbd_present();vita2d_swap_buffers();
 }

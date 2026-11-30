@@ -49,11 +49,4 @@ unsigned voice_audio_received(void) { return 0; }
 int voice_audio_local_speaking(void) { return 0; }
 int voice_audio_remote_speaking(unsigned ssrc) { return 0; }
 void console_init(vita2d_pgf *font) {  }
-void console_set_verbose(int on) {  }
-int console_verbose(void) { return 0; }
-int console_perf_logging(void) { return 0; }
-void console_set_perf_logging(int on) {  }
-int console_request_export(void) { return -1; }
-int console_request_clear(void) { return -1; }
-int console_request_status(void) { return -1; }
 void console_draw(void) {  }

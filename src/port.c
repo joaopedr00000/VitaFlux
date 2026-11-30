@@ -456,15 +456,16 @@ static void vl_unlock(void){sceKernelUnlockMutex(gw_commands,1);}
 static void vl_reset(void){vl_state=VL_IDLE;vl_pending=0;vl_outgoing=vl_ring_sent=0;vl_channel[0]=vl_guild[0]=vl_conn[0]=0;vl_peer_n=0;vl_epoch++;}
 static int vl_is_ready(void){return gw_commands>=0&&__atomic_load_n(&gw_ready,__ATOMIC_ACQUIRE);}
 static int vl_start(const char *gid,const char *cid,int outgoing){
- if(!vl_is_ready()||!vf_id(cid)||(gid&&*gid&&!vf_id(gid)))return -1;
- store_lock();char me[24];cp(me,sizeof me,store_me_id());store_unlock();if(!vf_id(me))return -1;
- vl_lock();if(vl_state!=VL_IDLE||vl_probe_busy){vl_unlock();return -1;}
- cp(vl_me,sizeof vl_me,me);cp(vl_channel,sizeof vl_channel,cid);cp(vl_guild,sizeof vl_guild,gid?gid:"");vl_conn[0]=0;vl_incoming[0]=0;vl_peer_n=0;vl_outgoing=outgoing;vl_ring_sent=0;vl_error=0;vl_epoch++;vl_state=VL_QUEUED;vl_pending=1;vl_deadline=gw_now()+35000;vl_unlock();return 0;
+ console_logf("[voice] start request outgoing=%d",outgoing);
+ if(!vl_is_ready()||!vf_id(cid)||(gid&&*gid&&!vf_id(gid))){console_logf("[voice] start rejected reason=%d",1);return -1;}
+ store_lock();char me[24];cp(me,sizeof me,store_me_id());store_unlock();if(!vf_id(me)){console_logf("[voice] start rejected reason=%d",2);return -1;}
+ vl_lock();if(vl_state!=VL_IDLE||vl_probe_busy){vl_unlock();console_logf("[voice] start rejected reason=%d",3);return -1;}
+ cp(vl_me,sizeof vl_me,me);cp(vl_channel,sizeof vl_channel,cid);cp(vl_guild,sizeof vl_guild,gid?gid:"");vl_conn[0]=0;vl_incoming[0]=0;vl_peer_n=0;vl_outgoing=outgoing;vl_ring_sent=0;vl_error=0;vl_epoch++;vl_state=VL_QUEUED;vl_pending=1;vl_deadline=gw_now()+35000;vl_unlock();console_logf("[voice] start queued");return 0;
 }
 int voice_join(const char *gid,const char *cid,const char *t,const char *ca){return vl_start(gid,cid,0);}
 int voice_join_private(const char *cid,const char *t,const char *ca){return vl_start("",cid,1);}
 int voice_accept(const char *cid,const char *t,const char *ca){return vl_start("",cid,0);}
-void voice_leave(void){if(gw_commands<0)return;vl_lock();if(vl_state!=VL_IDLE){vl_pending=2;vl_state=VL_LEAVING;vl_deadline=gw_now()+10000;}vl_unlock();}
+void voice_leave(void){console_logf("[voice] leave requested");if(gw_commands<0)return;vl_lock();if(vl_state!=VL_IDLE){vl_pending=2;vl_state=VL_LEAVING;vl_deadline=gw_now()+10000;}vl_unlock();}
 int voice_active(void){if(gw_commands<0)return 0;vl_lock();int v=vl_state!=VL_IDLE;vl_unlock();return v;}
 int voice_connected(void){return 0;} /* never claim media connected */
 int voice_media_ready(void){return 0;}
@@ -579,7 +580,7 @@ static int vf_voice_drain(ws_client *w){
  }
  return 0;
 }
-static void vf_voice_disconnect(void){if(gw_commands<0)return;vl_lock();vl_reset();vl_incoming[0]=vl_decline[0]=0;vl_unlock();}
+static void vf_voice_disconnect(void){console_logf("[voice] gateway reset");if(gw_commands<0)return;vl_lock();vl_reset();vl_incoming[0]=vl_decline[0]=0;vl_unlock();}
 
 static void vf_voice_error(json_t *d){
  const char *code=str(d,"code");int e=6;

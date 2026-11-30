@@ -12,7 +12,7 @@ s=s.replace('s_token[128]','s_token[512]')
 key='static void settings_action(int id,int x,int tap){'
 assert key in s
 s=s.replace(key,key+'''
-    if(id==SA_LOCK_SET||id==SA_LOCK_REMOVE||id==SA_VAULT_TOGGLE||id==SA_VAULT_UNLOCK||id==SA_SWITCH||id==SA_DIAG_EXPORT||id==SA_DIAG_CLEAR||id==SA_SECURITY_MONITOR||id==SA_DIAG_PERF||id==SA_PREF+9){set_toast("Not yet available in VitaFlux");return;}
+    if(id==SA_LOCK_SET||id==SA_LOCK_REMOVE||id==SA_VAULT_TOGGLE||id==SA_VAULT_UNLOCK||id==SA_SWITCH||id==SA_SECURITY_MONITOR||id==SA_PREF+9){set_toast("Not yet available in VitaFlux");return;}
 ''')
 s+='\nvoid vf_browser_refresh(void){if(s_have_open){channel c=s_open_ch;open_channel(&c);}else browser_notify("Select a channel to refresh");}\n'
 p.write_text(s)
@@ -244,4 +244,14 @@ p.write_text(s)
 p=root/'ui/browser.c'
 s=p.read_text()
 s=s.replace('voice_connected()?TR("Waiting for keys","Aguardando chaves"):TR("Call details >","Detalhes da call >")','voice_connected()?TR("Waiting for media","Aguardando mídia"):TR("Voice LAB >","LAB de voz >")')
+p.write_text(s)
+
+# Local diagnostic controls and exact session path (no credentials in report).
+p=root/'ui/browser.c'
+s=p.read_text()
+s='extern const char *vf_log_display(void);\nextern const char *vf_log_build(void);\nextern const char *vf_log_report(void);\nextern int vf_log_health(void);\n'+s
+s=s.replace('TR("Clear local logs","Limpar registros locais")','TR("Start new log session","Iniciar nova sessão de log")')
+s=s.replace('"ux0:data/VitaFlux/logs/diagnostics.txt"', 'vf_log_display()')
+s=s.replace('ui_text_wrapped(cx,447,FS_SMALL,COL_TEXT_MUTED,TR("Review the report before sharing. Nothing is sent automatically.","Revise o relatório antes de compartilhar. Nada é enviado automaticamente."),cw,FS_SMALL+4);return;', 'ui_text_clip(cx,441,FS_TINY,COL_TEXT_MUTED,vf_log_build(),cw);ui_text_clip(cx,462,FS_TINY,COL_TEXT_MUTED,vf_log_report(),cw);ui_text_clip(cx,483,FS_TINY,vf_log_health()<0?COL_RED:COL_TEXT_MUTED,vf_log_health()<0?TR("Log write failed","Falha de escrita"):vf_log_health()==3?TR("Log full: start a new session","Log cheio: inicie nova sessão"):vf_log_health()==2?TR("Legacy log unavailable; use session file","Log antigo indisponível; use o arquivo da sessão"):TR("Local log active","Log local ativo"),cw);return;')
+assert 'vf_log_display(),cw' in s and 'vf_log_report(),cw' in s
 p.write_text(s)

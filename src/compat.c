@@ -1,26 +1,110 @@
-/* Local diagnostics; only explicitly allowlisted formats are recorded. */
+/* Local, opt-in export; only known safe diagnostic formats reach storage. */
 #include "model/settings.h"
 #include "ui/imagecache.h"
 #include <psp2/io/stat.h>
 #include <psp2/io/fcntl.h>
+#include <psp2/io/dirent.h>
 #include <psp2/kernel/processmgr.h>
+#include <psp2/kernel/threadmgr.h>
+#include <psp2/kernel/rng.h>
+#include <psp2/rtc.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
-
-static const char path[]="ux0:data/VitaFlux/log.txt";
+#include <stdint.h>
+#ifndef VF_APP_VERSION
+#define VF_APP_VERSION "dev"
+#endif
+#ifndef VF_BUILD_ID
+#define VF_BUILD_ID "unknown"
+#endif
+#define LIMIT (512u*1024u)
+static const char primary[]="ux0:data/VitaFlux/logs";
+static const char fallback[]="ux0:data/VitaFlux-diagnostics";
+static const char alias[]="ux0:data/VitaFlux/log.txt";
 static const char prev[]="ux0:data/VitaFlux/log_prev.txt";
-static int ready;
-static unsigned written;
+static SceUID log_mux=-1;
+static char active[160],report[160],session[64];
+static unsigned written,seq,dropped;
+static int health=-1,mirror,op_status,verbose,perf;
+static int lock(void){return log_mux>=0&&sceKernelLockMutex(log_mux,1,NULL)>=0;}
+static void unlock(void){sceKernelUnlockMutex(log_mux,1);}
+static int write_all(SceUID fd,const char *data,unsigned n){
+ while(n){int r=sceIoWrite(fd,data,n);if(r<=0)return 0;data+=r;n-=(unsigned)r;}return 1;
+}
+static int put(const char *path,const char *data,unsigned n,int flags){
+ SceUID fd=sceIoOpen(path,SCE_O_WRONLY|flags,0600);if(fd<0)return 0;
+ int ok=write_all(fd,data,n);if(sceIoClose(fd)<0)ok=0;return ok;
+}
+static int own_log(const char *n){
+ if(strlen(n)!=37||strncmp(n,"session-",8)||n[24]!='-'||strcmp(n+33,".txt"))return 0;
+ for(unsigned i=8;i<33;i++){if(i==24)continue;char c=n[i];if(!((c>='0'&&c<='9')||(c>='a'&&c<='f')))return 0;}return 1;
+}
+/* Only delete our exact diagnostic filename pattern; preserve eight sessions. */
+static void prune(const char *dir){
+ for(unsigned pass=0;pass<32;pass++){
+  SceUID d=sceIoDopen(dir);if(d<0)return;
+  SceIoDirent e;char oldest[64]="";unsigned count=0;int r;
+  while(1){memset(&e,0,sizeof e);r=sceIoDread(d,&e);if(r<=0)break;
+   if(!own_log(e.d_name)||!SCE_S_ISREG(e.d_stat.st_mode))continue;
+   count++;if(strcmp(e.d_name,session)&&(!*oldest||strcmp(e.d_name,oldest)<0))snprintf(oldest,sizeof oldest,"%s",e.d_name);
+  }
+  sceIoDclose(d);if(count<=8||!*oldest||r<0)return;
+  char p[160];snprintf(p,sizeof p,"%s/%s",dir,oldest);if(sceIoRemove(p)<0)return;
+ }
+}
+static int make_session(const char *dir){
+ SceRtcTick tick={0};sceRtcGetCurrentTick(&tick);
+ unsigned rnd=0;if(sceKernelGetRandomNumber(&rnd,sizeof rnd)<0)rnd=(unsigned)sceKernelGetProcessTimeWide();
+ sceIoMkdir(dir,0777);
+ for(unsigned attempt=0;attempt<32;attempt++){
+  snprintf(session,sizeof session,"session-%016llx-%08x.txt",(unsigned long long)tick.tick,rnd+attempt);
+  snprintf(active,sizeof active,"%s/%s",dir,session);
+  char head[256];int n=snprintf(head,sizeof head,"VitaFlux %s build=%s session=%s\nLocal diagnostics; no credentials or messages.\n",VF_APP_VERSION,VF_BUILD_ID,session);
+  if(n<0||n>=(int)sizeof head)break;
+  SceUID fd=sceIoOpen(active,SCE_O_WRONLY|SCE_O_CREAT|SCE_O_EXCL,0600);
+  if(fd<0)continue;
+  int ok=write_all(fd,head,(unsigned)n);if(sceIoClose(fd)<0)ok=0;
+  if(!ok){sceIoRemove(active);break;}
+  written=(unsigned)n;seq=dropped=0;prune(dir);
+  snprintf(report,sizeof report,"%s/diagnostics.txt",dir);
+  /* Compatibility copy is optional; the unique session is authoritative. */
+  mirror=0;if(!strcmp(dir,primary)){
+   sceIoRemove(prev);sceIoRename(alias,prev);
+   mirror=put(alias,head,(unsigned)n,SCE_O_CREAT|SCE_O_TRUNC);
+  }
+  __atomic_store_n(&health,mirror||strcmp(dir,primary)?1:2,__ATOMIC_RELEASE);return 1;
+ }
+ active[0]=report[0]=0;return 0;
+}
 void vf_log_init(void){
- sceIoMkdir("ux0:data/VitaFlux",0777);
- SceIoStat st;
- if(sceIoGetstat(path,&st)>=0){sceIoRemove(prev);sceIoRename(path,prev);}
- FILE *f=fopen(path,"w");if(f){fputs("VitaFlux 01.14 diagnostics (no credentials or messages)\n",f);fclose(f);ready=1;}
+ log_mux=sceKernelCreateMutex("vf_log",0,0,NULL);
+ if(log_mux<0)return;
+ sceIoMkdir("ux0:data",0777);sceIoMkdir("ux0:data/VitaFlux",0777);
+ if(!make_session(primary)&&!make_session(fallback))__atomic_store_n(&health,-1,__ATOMIC_RELEASE);
+}
+int vf_log_health(void){return __atomic_load_n(&health,__ATOMIC_ACQUIRE);}
+const char *vf_log_build(void){return "VitaFlux " VF_APP_VERSION " / " VF_BUILD_ID;}
+const char *vf_log_display(void){
+ static char text[192];if(!lock())return "Logger unavailable";
+ if(vf_log_health()<0)snprintf(text,sizeof text,"Write failed: %s",*active?active:"no writable log directory");
+ else snprintf(text,sizeof text,"%s",active);
+ unlock();return text;
+}
+static void append_locked(const char *line,unsigned n){
+ if(vf_log_health()<0||!*active)return;
+ if(written+n>LIMIT-128){
+  dropped++;if(dropped==1){const char end[]="[log] session size limit reached; export or start a new log\n";if(put(active,end,sizeof end-1,SCE_O_APPEND)){written+=sizeof end-1;if(mirror&&!put(alias,end,sizeof end-1,SCE_O_APPEND))mirror=0;}}
+  __atomic_store_n(&health,3,__ATOMIC_RELEASE);return;
+ }
+ if(!put(active,line,n,SCE_O_APPEND)){__atomic_store_n(&health,-1,__ATOMIC_RELEASE);return;}
+ written+=n;
+ if(mirror&&!put(alias,line,n,SCE_O_APPEND)){mirror=0;__atomic_store_n(&health,2,__ATOMIC_RELEASE);}
 }
 static void emit(const char *fmt,va_list ap){
- if(!ready||written>=262144)return;
+ if(vf_log_health()<0)return;
  static const char *const safe[]={
+ "[log] new session requested","[voice] start request outgoing=%d","[voice] start rejected reason=%d","[voice] start queued","[voice] leave requested","[voice] gateway reset",
  "[https] resolving host","[https] DNS failed","[https] connect failed","[https] socket failed","[https] credential host rejected",
  "[https] handshake rc=-0x%04x","[https] HTTP %ld bytes=%d complete=%d","[tls] CA unavailable; refusing connection",
  "[tls] certificate verification failed","[tls] verify flags=0x%08x","[tls] handshake OK","[tls] PSA init failed",
@@ -36,7 +120,38 @@ static void emit(const char *fmt,va_list ap){
  else if(!strcmp(fmt,"[tls] CA bundle FAILED to load (%s); TLS connections will be refused"))snprintf(line,sizeof line,"[tls] CA bundle load failed");
  else if(allow)vsnprintf(line,sizeof line,fmt,ap);
  else return;
- FILE *f=fopen(path,"a");if(f){int n=fprintf(f,"%llu %s\n",sceKernelGetProcessTimeWide()/1000ull,line);if(n>0)written+=(unsigned)n;fclose(f);}
+
+ if(!lock())return;
+ char row[384];int n=snprintf(row,sizeof row,"%08u %llu %s\n",++seq,sceKernelGetProcessTimeWide()/1000ull,line);
+ if(n>0&&n<(int)sizeof row)append_locked(row,(unsigned)n);
+ unlock();
 }
 void console_logf(const char *fmt,...){va_list ap;va_start(ap,fmt);emit(fmt,ap);va_end(ap);}
 void console_dbgf(const char *fmt,...){va_list ap;va_start(ap,fmt);emit(fmt,ap);va_end(ap);}
+int console_verbose(void){return __atomic_load_n(&verbose,__ATOMIC_RELAXED);}
+void console_set_verbose(int on){__atomic_store_n(&verbose,!!on,__ATOMIC_RELAXED);}
+int console_perf_logging(void){return __atomic_load_n(&perf,__ATOMIC_RELAXED);}
+void console_set_perf_logging(int on){__atomic_store_n(&perf,!!on,__ATOMIC_RELAXED);}
+int console_request_status(void){return __atomic_load_n(&op_status,__ATOMIC_ACQUIRE);}
+int console_request_export(void){
+ if(!lock())return 0;
+ int ok=0;char tmp[180];snprintf(tmp,sizeof tmp,"%s.tmp",report);
+ if(*active&&*report){
+  SceUID in=sceIoOpen(active,SCE_O_RDONLY,0);
+  if(in>=0){
+   SceUID out=sceIoOpen(tmp,SCE_O_WRONLY|SCE_O_CREAT|SCE_O_TRUNC,0600);
+   if(out>=0){char b[4096];int n;ok=1;while((n=sceIoRead(in,b,sizeof b))>0)if(!write_all(out,b,(unsigned)n)){ok=0;break;}if(n<0)ok=0;if(sceIoClose(out)<0)ok=0;}
+   sceIoClose(in);
+   if(ok){sceIoRemove(report);ok=sceIoRename(tmp,report)>=0;}if(!ok)sceIoRemove(tmp);
+  }
+ }
+ __atomic_store_n(&op_status,ok?2:-1,__ATOMIC_RELEASE);unlock();return ok;
+}
+int console_request_clear(void){
+ if(!lock())return 0;
+ int ok=make_session(primary)||make_session(fallback);
+ if(!ok)__atomic_store_n(&health,-1,__ATOMIC_RELEASE);
+ __atomic_store_n(&op_status,ok?2:-1,__ATOMIC_RELEASE);unlock();
+ if(ok)console_logf("[log] new session requested");return ok;
+}
+const char *vf_log_report(void){static char text[160];if(!lock())return "";snprintf(text,sizeof text,"%s",report);unlock();return text;}

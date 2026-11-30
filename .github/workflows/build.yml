@@ -45,7 +45,7 @@ jobs:
         run: python3 scripts/prepare-port.py && python3 scripts/prepare-vault.py
       - name: Compile
         run: |
-          docker run --rm -v "$PWD:/workspace" -w /workspace vitasdk/vitasdk:2026.08 bash scripts/build-vita.sh
+          docker run --rm -e VF_BUILD_ID="$GITHUB_SHA" -v "$PWD:/workspace" -w /workspace vitasdk/vitasdk:2026.08 bash scripts/build-vita.sh
           sudo chown -R "$(id -u):$(id -g)" build
       - name: Validate
         run: |
@@ -54,6 +54,8 @@ jobs:
           unzip -Z1 build/VitaFlux.vpk | grep -Fx sce_sys/param.sfo
           unzip -Z1 build/VitaFlux.vpk | grep -Fx sce_sys/icon0.png
           unzip -p build/VitaFlux.vpk sce_sys/icon0.png | cmp - sce_sys/icon0.png
+          arm_build_id="${GITHUB_SHA:0:12}"
+          strings build/vitaflux | grep -F "VitaFlux 01.15 / $arm_build_id"
           (cd build && sha256sum VitaFlux.vpk > VitaFlux.vpk.sha256)
       - uses: actions/upload-artifact@v4
         if: failure()
@@ -63,7 +65,7 @@ jobs:
           if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         with:
-          name: VitaFlux
+          name: VitaFlux-01.15-${{ github.run_number }}
           path: |
             build/VitaFlux.vpk
             build/VitaFlux.vpk.sha256
