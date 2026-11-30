@@ -22,6 +22,9 @@
 static vf_session session;
 static SceUID mux=-1;
 static int gw_ready;
+static int upload_cancel;
+void vf_upload_reset(void){__atomic_store_n(&upload_cancel,0,__ATOMIC_RELEASE);}
+void vf_upload_cancel(void){__atomic_store_n(&upload_cancel,1,__ATOMIC_RELEASE);}
 static char gw_ca[256];
 int vf_media_auth(char *out,size_t cap){if(!vf_token(session.token)||cap<sizeof session.token+16)return 0;return snprintf(out,cap,"Authorization: %s",session.token)>0;}
 static const char *str(json_t *j,const char *k){const char *s=json_string_value(json_object_get(j,k));return s?s:"";}
@@ -66,6 +69,7 @@ static void parse_message(json_t *j,message *m){
  cp(m->author,sizeof m->author,name(a));cp(m->author_id,sizeof m->author_id,str(a,"id"));cp(m->avatar,sizeof m->avatar,str(a,"avatar"));
  cp(m->content,sizeof m->content,str(j,"content"));cp(m->timestamp,sizeof m->timestamp,str(j,"timestamp"));
  m->is_bot=json_is_true(json_object_get(a,"bot"));m->type=(int)json_integer_value(json_object_get(j,"type"));m->edited=*str(j,"edited_timestamp")!=0;parse_assets(j,m);
+ json_t *snap=json_object_get(json_array_get(json_object_get(j,"message_snapshots"),0),"message");if(json_is_object(snap)){if(!m->content[0])snprintf(m->content,sizeof m->content,"[Forwarded] %s",str(snap,"content"));if(!m->has_image&&!m->has_video&&!m->has_audio&&!m->has_file)parse_assets(snap,m);}
  json_t *rs=json_object_get(j,"reactions");size_t ri;json_t *rv;json_array_foreach(rs,ri,rv){if(m->reaction_count>=MAX_REACTIONS)break;json_t *e=json_object_get(rv,"emoji");reaction *rr=&m->reactions[m->reaction_count++];cp(rr->name,sizeof rr->name,str(e,"name"));cp(rr->emoji_id,sizeof rr->emoji_id,str(e,"id"));rr->animated=json_is_true(json_object_get(e,"animated"));rr->me=json_is_true(json_object_get(rv,"me"));rr->count=(int)json_integer_value(json_object_get(rv,"count"));}
  json_t *ref=json_object_get(j,"referenced_message");if(json_is_object(ref)){m->is_reply=true;cp(m->reply_author,sizeof m->reply_author,name(json_object_get(ref,"author")));cp(m->reply_content,sizeof m->reply_content,str(ref,"content"));cp(m->reply_to_id,sizeof m->reply_to_id,str(ref,"id"));}
 }
@@ -201,7 +205,7 @@ int discord_send_bytes(const char *cid,const char *content,const void *data,int 
  snprintf(ct,sizeof ct,"Content-Type: multipart/form-data; boundary=%s",boundary);
  unsigned char *body=malloc((size_t)n+len+t);if(!body){vf_clear(auth,sizeof auth);return -1;}
  memcpy(body,prefix,n);memcpy(body+n,data,len);memcpy(body+n+len,tail,t);
- const char *headers[]={auth,ct,"Accept: application/json",NULL};unsigned char *out=NULL;int outn=0;long http=0;
+ const char *headers[]={auth,ct,"Accept: application/json","X-Fluxer-Features: channel_threads",NULL};unsigned char *out=NULL;int outn=0;long http=0;
  net_lock();int rc=https_request("POST",url,ca,headers,body,n+len+t,&out,&outn,&http,1024*1024);net_unlock();
  vf_clear(auth,sizeof auth);vf_clear(body,(size_t)n+len+t);free(body);
  if(rc==0&&http>=200&&http<300&&out){json_t *j=json_loadb((char*)out,outn,JSON_REJECT_DUPLICATES,NULL);if(j){message m;parse_message(j,&m);if(vf_id(m.id)){store_lock();if(!strcmp(cid,store_open_channel()))upsert_msg(&m);store_unlock();}json_decref(j);}}
@@ -211,7 +215,7 @@ int discord_send_bytes(const char *cid,const char *content,const void *data,int 
 /* File upload: stream selected file without allocating its full size. */
 typedef struct {SceUID fd;const char *prefix,*tail;int pn,tn,size,pos;discord_upload_progress progress;} vf_upload;
 static int file_reader(void *ctx,unsigned char *buf,int cap){
- vf_upload *u=ctx;int off=u->pos,n=0;
+ vf_upload *u=ctx;if(__atomic_load_n(&upload_cancel,__ATOMIC_ACQUIRE))return -1;int off=u->pos,n=0;
  if(off<u->pn){n=u->pn-off;if(n>cap)n=cap;memcpy(buf,u->prefix+off,n);}
  else if(off<u->pn+u->size){n=u->pn+u->size-off;if(n>cap)n=cap;n=sceIoRead(u->fd,buf,n);}
  else{off-=u->pn+u->size;n=u->tn-off;if(n>cap)n=cap;if(n>0)memcpy(buf,u->tail+off,n);}
@@ -237,7 +241,7 @@ static int upload_file(const char *cid,const char *content,const char *path,cons
  net_lock();int rc=https_request_stream("POST",url,ca,headers,pn+tn+u.size,file_reader,file_progress,&u,&http,1024*1024);net_unlock();sceIoClose(fd);vf_clear(auth,sizeof auth);
  console_logf("[media] file upload HTTP=%ld transport=%d",http,rc);return rc<0?-1:(int)http;
 }
-int discord_send_file(const char *cid,const char *content,const char *path,const char *token,const char *ca){return upload_file(cid,content,path,ca,NULL);}
+int discord_send_file(const char *cid,const char *content,const char *path,const char *token,const char *ca){vf_upload_reset();return upload_file(cid,content,path,ca,NULL);}
 int discord_send_video(const char *cid,const char *path,const char *token,const char *ca,discord_upload_progress progress){return upload_file(cid,"",path,ca,progress);}
 static int owned_body(const char *method,const char *path,json_t *b){if(!b)return -1;int rc=request_status(method,path,b);json_decref(b);return rc;}
 int discord_get_me(const char *token,const char *ca,discord_user *out){if(!out)return -1;int rc;json_t *j=call("GET","/v1/users/@me",NULL,&rc);if(j){memset(out,0,sizeof *out);cp(out->id,sizeof out->id,str(j,"id"));cp(out->username,sizeof out->username,str(j,"username"));cp(out->global_name,sizeof out->global_name,str(j,"global_name"));cp(out->avatar,sizeof out->avatar,str(j,"avatar"));json_decref(j);}return rc;}
@@ -314,7 +318,7 @@ static void gw_dispatch(const char *event,json_t *d){
  else if(!strcmp(event,"MESSAGE_ACK")){const char *id=str(d,"message_id");if(vf_id(cid)&&vf_id(id))store_ack_read(cid,id);}
  else if(!strcmp(event,"PRESENCE_UPDATE")){apply_presence(d);store_touch();}
  else if(!strcmp(event,"TYPING_START")&&vf_id(cid)&&!strcmp(cid,store_open_channel())){const char *uid=str(d,"user_id");if(vf_id(uid)&&strcmp(uid,store_me_id())){char nick[80]="",avatar[40]="";store_user_identity(uid,nick,avatar);store_set_typing(cid,*nick?nick:"Someone",gw_now());}}
- else if(!strcmp(event,"CHANNEL_CREATE")&&vf_id(mid)&&!store_find_channel(mid)){int type=(int)json_integer_value(json_object_get(d,"type"));if(type==CH_DM||type==CH_GROUP_DM)add_dm(d);else{guild *g=store_find_guild(str(d,"guild_id"));if(g)store_add_channel(g,mid,str(d,"name"),type,(int)json_integer_value(json_object_get(d,"position")),str(d,"parent_id"),str(d,"last_message_id"));}store_touch();}
+ else if((!strcmp(event,"CHANNEL_CREATE")||!strcmp(event,"THREAD_CREATE"))&&vf_id(mid)&&!store_find_channel(mid)){int type=(int)json_integer_value(json_object_get(d,"type"));if(type==CH_DM||type==CH_GROUP_DM)add_dm(d);else{guild *g=store_find_guild(str(d,"guild_id"));if(g)store_add_channel(g,mid,str(d,"name"),type,(int)json_integer_value(json_object_get(d,"position")),str(d,"parent_id"),str(d,"last_message_id"));}store_touch();}
  else if(!strcmp(event,"USER_UPDATE")&&!strcmp(mid,store_me_id())){store_set_me(str(d,"username"),str(d,"global_name"),mid,str(d,"avatar"));store_touch();}
  else if(!strcmp(event,"USER_NOTE_UPDATE")){const char *uid=str(d,"id");if(vf_id(uid))store_set_note(uid,str(d,"note"));}
  store_unlock();
@@ -347,7 +351,7 @@ static int gateway_worker(SceSize n,void *arg){
     if(bytes>0){
      json_t *j=json_loadb(buf,bytes,JSON_REJECT_DUPLICATES,NULL);if(!j)break;
      int op=(int)json_integer_value(json_object_get(j,"op"));json_t *d=json_object_get(j,"d");int close=0;
-     if(op==10&&!identified){json_int_t iv=json_integer_value(json_object_get(d,"heartbeat_interval"));if(iv<1000||iv>120000)close=1;else{interval=(unsigned)iv;next=now+interval;json_t *id=json_pack("{s:i,s:{s:s,s:{s:s,s:s,s:s}}}","op",2,"d","token",session.token,"properties","os","PlayStation Vita","browser","VitaFlux","device","PS Vita");if(ws_json(w,id)<0)close=1;identified=1;}}
+     if(op==10&&!identified){json_int_t iv=json_integer_value(json_object_get(d,"heartbeat_interval"));if(iv<1000||iv>120000)close=1;else{interval=(unsigned)iv;next=now+interval;json_t *id=json_pack("{s:i,s:{s:s,s:i,s:{s:s,s:s,s:s}}}","op",2,"d","token",session.token,"flags",4,"properties","os","PlayStation Vita","browser","VitaFlux","device","PS Vita");if(ws_json(w,id)<0)close=1;identified=1;}}
      else if(op==0){json_t *s=json_object_get(j,"s");if(json_is_integer(s))seq=json_integer_value(s);const char *ev=str(j,"t");gw_dispatch(ev,d);if(!strcmp(ev,"READY")){ready=1;backoff=3;__atomic_store_n(&gw_ready,1,__ATOMIC_RELEASE);__atomic_store_n(&gw_state,2,__ATOMIC_RELEASE);console_logf("[gateway] ready");}}
      else if(op==11)awaiting=0;
      else if(op==1)next=now;
@@ -374,3 +378,29 @@ const char *gateway_status(void){int s=__atomic_load_n(&gw_state,__ATOMIC_ACQUIR
 void gateway_request_members(const char *gid,const char *cid){if(gw_commands<0||!vf_id(gid)||!vf_id(cid))return;sceKernelLockMutex(gw_commands,1,NULL);if(strcmp(gid,gw_member_guild)||strcmp(cid,gw_member_channel)){cp(gw_member_guild,sizeof gw_member_guild,gid);cp(gw_member_channel,sizeof gw_member_channel,cid);gw_members_dirty=1;}sceKernelUnlockMutex(gw_commands,1);}
 void gateway_set_status(const char *s){if(gw_commands<0||!s||(strcmp(s,"online")&&strcmp(s,"idle")&&strcmp(s,"dnd")&&strcmp(s,"invisible")))return;sceKernelLockMutex(gw_commands,1,NULL);cp(gw_status_value,sizeof gw_status_value,s);gw_presence_dirty=1;sceKernelUnlockMutex(gw_commands,1);}
 void gateway_set_custom_status(const char *s){if(gw_commands<0||!s||strlen(s)>128)return;sceKernelLockMutex(gw_commands,1,NULL);cp(gw_custom,sizeof gw_custom,s);gw_custom_dirty=1;sceKernelUnlockMutex(gw_commands,1);}
+
+int discord_set_guild_muted(const char *gid,int muted,const char *t,const char *c){if(!vf_id(gid))return -1;char path[128];snprintf(path,sizeof path,"/v1/users/@me/guilds/%s/settings",gid);return owned_body("PATCH",path,json_pack("{s:b,s:n}","muted",!!muted,"mute_config"));}
+int discord_crosspost(const char *cid,const char *mid,const char *t,const char *c){if(!vf_id(cid)||!vf_id(mid))return -1;char path[140];snprintf(path,sizeof path,"/v1/channels/%s/messages/%s/crosspost",cid,mid);return owned_body("POST",path,json_object());}
+int discord_forward_message(const char *to,const char *from,const char *mid,const char *t,const char *c){if(!vf_id(to)||!vf_id(from)||!vf_id(mid))return -1;char path[100];snprintf(path,sizeof path,"/v1/channels/%s/messages",to);return owned_body("POST",path,json_pack("{s:{s:i,s:s,s:s},s:{s:[]}}","message_reference","type",1,"channel_id",from,"message_id",mid,"allowed_mentions","parse"));}
+int discord_create_thread(const char *cid,const char *mid,const char *name,const char *t,const char *c){if(!vf_id(cid)||!vf_id(mid)||!name||!*name)return -1;char path[150];snprintf(path,sizeof path,"/v1/channels/%s/messages/%s/threads",cid,mid);return owned_body("POST",path,json_pack("{s:s}","name",name));}
+int discord_create_forum_post(const char *fid,const char *title,const char *content,const char *tag,const char *t,const char *c){
+ if(!vf_id(fid)||!title||!*title||!content||!*content||(tag&&*tag&&!vf_id(tag)))return -1;char path[100];snprintf(path,sizeof path,"/v1/channels/%s/threads",fid);
+ json_t *b=json_pack("{s:s,s:{s:s,s:{s:[]}}}","name",title,"message","content",content,"allowed_mentions","parse");if(!b)return -1;if(tag&&*tag)json_object_set_new(b,"applied_tags",json_pack("[s]",tag));return owned_body("POST",path,b);
+}
+int discord_get_forum_tags(const char *fid,char ids[][24],char names[][40],int max,const char *t,const char *c){
+ if(!vf_id(fid)||!ids||!names||max<1)return -1;char path[100];snprintf(path,sizeof path,"/v1/channels/%s",fid);int rc,n=0;json_t *j=call("GET",path,NULL,&rc);if(!j)return -1;
+ size_t i;json_t *v;json_array_foreach(json_object_get(j,"available_tags"),i,v){if(n>=max)break;if(vf_id(str(v,"id"))){cp(ids[n],24,str(v,"id"));cp(names[n],40,str(v,"name"));n++;}}json_decref(j);return n;
+}
+int discord_get_active_threads(const char *gid,const char *parent,channel *out,int max,const char *t,const char *c){
+ if(!vf_id(parent)||!out||max<1)return -1;int n=0;
+ for(int offset=0;offset<100&&n<max;offset+=25){
+  char path[160];snprintf(path,sizeof path,"/v1/channels/%s/threads/search?archived=false&limit=25&offset=%d",parent,offset);int rc;json_t *j=call("GET",path,NULL,&rc);
+  if(!j||rc!=200){if(j)json_decref(j);return n?n:-1;}
+  json_t *a=json_object_get(j,"threads");size_t i;json_t *v;json_array_foreach(a,i,v){if(n>=max)break;if(!vf_id(str(v,"id")))continue;channel *ch=&out[n++];memset(ch,0,sizeof *ch);cp(ch->id,sizeof ch->id,str(v,"id"));cp(ch->name,sizeof ch->name,str(v,"name"));cp(ch->parent_id,sizeof ch->parent_id,parent);cp(ch->last_message_id,sizeof ch->last_message_id,str(v,"last_message_id"));ch->type=(int)json_integer_value(json_object_get(v,"type"));}
+  int more=json_is_true(json_object_get(j,"has_more"));json_decref(j);if(!more)break;
+ }return n;
+}
+int discord_discover(const char *query,discord_discovery_guild *out,int cap,const char *t,const char *c){
+ if(!out||cap<=0)return -1;char enc[200]="",path[320];if(query&&*query&&!pct(query,enc,sizeof enc))return -1;snprintf(path,sizeof path,"/v1/discovery/guilds?limit=%d%s%s",cap>48?48:cap,*enc?"&query=":"",enc);
+ int rc,n=0;json_t *j=call("GET",path,NULL,&rc);if(!j)return -1;size_t i;json_t *v;json_array_foreach(json_object_get(j,"guilds"),i,v){if(n>=cap)break;if(!vf_id(str(v,"id")))continue;discord_discovery_guild *g=&out[n++];memset(g,0,sizeof *g);cp(g->id,sizeof g->id,str(v,"id"));cp(g->name,sizeof g->name,str(v,"name"));cp(g->description,sizeof g->description,str(v,"description"));cp(g->icon,sizeof g->icon,str(v,"icon"));cp(g->splash,sizeof g->splash,str(v,"banner"));g->members=(int)json_integer_value(json_object_get(v,"member_count"));g->online=(int)json_integer_value(json_object_get(v,"online_count"));}json_decref(j);return n;
+}

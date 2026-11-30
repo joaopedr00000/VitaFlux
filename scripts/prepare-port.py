@@ -155,3 +155,30 @@ for rel,signature in [('ui/photo.c','bool photo_pick(char *out, size_t out_cap)\
     assert signature in s
     s=s.replace(signature,signature+'\n    vita2d_wait_rendering_done();')
     p.write_text(s)
+
+# A dedicated file picker scans only the user-controlled media folder, never
+# session/account storage. Reuse the video progress modal for all local files.
+p=root/'ui/browser.c'
+s=p.read_text()
+s=s.replace('#include "ui/browser.h"','#include "ui/browser.h"\nextern void vf_upload_reset(void);\nextern void vf_upload_cancel(void);')
+s=s.replace('#define ATTACH_COUNT 5','#define ATTACH_COUNT 6')
+s=s.replace('static int s_video_mode,s_video_pct,s_video_http;', 'static int s_file_picker;\nstatic int s_video_mode,s_video_pct,s_video_http;')
+s=s.replace('if(len<4||strcasecmp(ent.d_name+len-4,".mp4")||ent.d_stat.st_size<=0)continue;','if((!s_file_picker&&(len<4||strcasecmp(ent.d_name+len-4,".mp4")))||ent.d_stat.st_size<=0)continue;')
+s=s.replace('    video_upload_progress(0,(int)v->size);','    vf_upload_reset();\n    video_upload_progress(0,(int)v->size);')
+s=s.replace('static void attach_video(void){','static void attach_local_files(int files){')
+s=s.replace('    audio_player_close();\n    s_video_n=s_video_sel=s_video_scroll=s_video_scanned=0;','    audio_player_close();s_file_picker=files;\n    s_video_n=s_video_sel=s_video_scroll=s_video_scanned=0;')
+s=s.replace('    video_scan("ux0:video",0);video_scan("ux0:picture",0);video_scan("ux0:data/VitaFlux/media",0);','    sceIoMkdir("ux0:data/VitaFlux/media",0777);\n    if(!files){video_scan("ux0:video",0);video_scan("ux0:picture",0);}\n    video_scan("ux0:data/VitaFlux/media",0);')
+s=s.replace('void browser_video_modal_input(unsigned pressed','static void attach_video(void){attach_local_files(0);}\nstatic void attach_files(void){attach_local_files(1);}\nvoid browser_video_modal_input(unsigned pressed')
+s=s.replace('if(mode==2)return; /* No interaction, including cancel, until HTTP completes. */','if(mode==2){if((pressed&SCE_CTRL_CIRCLE)||(tap&&tap_y>=458))vf_upload_cancel();return;}')
+s=s.replace('else if(i==4)attach_video();}','else if(i==4)attach_video();else if(i==5)attach_files();}')
+s=s.replace('else if (IN_AR(s_attach_r[4])) { attachment_pick(4); }','else if (IN_AR(s_attach_r[4])) { attachment_pick(4); }\n            else if (IN_AR(s_attach_r[5])) { attachment_pick(5); }')
+s=s.replace('int cw = 440, ch = 298,','int cw = 440, ch = 346,')
+s=s.replace('TR("Video library","Galeria de vídeos")};','TR("Video library","Galeria de vídeos"),TR("Local files","Arquivos locais")};')
+s=s.replace('ui_text_bold(40,25,FS_TITLE,COL_TEXT_BRIGHT,TR("Video library","Galeria de vídeos"));','ui_text_bold(40,25,FS_TITLE,COL_TEXT_BRIGHT,s_file_picker?TR("Local files","Arquivos locais"):TR("Video library","Galeria de vídeos"));')
+s=s.replace('TR("MP4 only - up to 20 MB","Apenas MP4 - até 20 MB"),880','s_file_picker?"ux0:data/VitaFlux/media - 20 MB":TR("MP4 only - up to 20 MB","Apenas MP4 - até 20 MB"),880')
+s=s.replace('TR("No MP4 videos found in the local gallery.","Nenhum vídeo MP4 encontrado na galeria local."),880','s_file_picker?TR("Copy files to ux0:data/VitaFlux/media","Copie arquivos para ux0:data/VitaFlux/media"):TR("No MP4 videos found in the local gallery.","Nenhum vídeo MP4 encontrado na galeria local."),880')
+s=s.replace('TR("Send video (X)","Enviar vídeo (X)")','TR("Send file (X)","Enviar arquivo (X)")').replace('TR("Video upload","Envio de vídeo")','TR("File upload","Envio de arquivo")').replace('TR("Video sent successfully.","Vídeo enviado com sucesso.")','TR("File sent successfully.","Arquivo enviado com sucesso.")').replace('TR("Video exceeds the upload limit.","Vídeo excede o limite de envio.")','TR("File exceeds the upload limit.","Arquivo excede o limite de envio.")')
+s=s.replace('TR("Uploading video. Navigation is paused.","Enviando vídeo. Navegação suspensa.")','TR("Uploading. O: cancel transfer.","Enviando. O: cancelar transferência.")')
+s=s.replace('ui_text(120,310,FS_BODY,COL_TEXT_BRIGHT,progress);','ui_text(120,310,FS_BODY,COL_TEXT_BRIGHT,progress);\n        ui_text(120,475,FS_BODY,COL_TEXT_MUTED,TR("O: cancel","O: cancelar"));')
+assert 'static void attach_files(void)' in s and 'attachment_pick(5)' in s
+p.write_text(s)

@@ -20,27 +20,9 @@ int discord_superprops_b64(char *out, size_t cap) { return -1; }
 int discord_auth_preflight(const char *cacert_path, char *fingerprint, size_t fp_cap,
                            char *cookies, size_t ck_cap) { return -1; }
 int discord_ring_call(const char *channel_id,const char *token,const char *cacert_path) { return -1; }
-int discord_discover(const char *query,discord_discovery_guild *out,int cap,const char *token,const char *ca) { return -1; }
 int discord_create_poll(const char *channel_id,const char *question,const char answers[][56],int count,int hours,int multi,const char *token,const char *ca) { return -1; }
 int discord_poll_vote(const char *channel_id, const char *message_id, int answer_id,
                       const char *token, const char *cacert_path) { return -1; }
-int discord_create_forum_post(const char *forum_id, const char *title,
-                              const char *content, const char *tag_id,
-                              const char *token, const char *cacert_path) { return -1; }
-int discord_get_forum_tags(const char *forum_id, char ids[][24], char names[][40],
-                           int max, const char *token, const char *cacert_path) { return -1; }
-int discord_get_active_threads(const char *guild_id, const char *parent_id,
-                               channel *out, int max, const char *token,
-                               const char *cacert_path) { return -1; }
-int discord_set_guild_muted(const char *guild_id, int muted,
-                            const char *token, const char *cacert_path) { return -1; }
-int discord_create_thread(const char *channel_id, const char *message_id,
-                          const char *name, const char *token, const char *cacert_path) { return -1; }
-int discord_crosspost(const char *channel_id, const char *message_id,
-                      const char *token, const char *cacert_path) { return -1; }
-int discord_forward_message(const char *to_channel_id, const char *from_channel_id,
-                            const char *message_id, const char *token,
-                            const char *cacert_path) { return -1; }
 void discord_call_summary(message *out,const char *ended_timestamp,int ended) {  }
 void discord_call_participants(message *out,json_t *call) {  }
 void gateway_voice_update(const char *guild_id, const char *channel_id) {  }

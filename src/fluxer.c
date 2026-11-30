@@ -15,7 +15,7 @@ static json_t *request(vf_session *s,const char *method,const char *url,json_t *
  char ca[256],header[540];net_app_path(ca,sizeof ca,"data/cacert.pem");
  if(auth&&!vf_token(s->token)){s->http=401;return NULL;}
  snprintf(header,sizeof header,"Authorization: %s",auth?s->token:"");
- const char *headers[]={"User-Agent: VitaFlux/0.1 (PlayStation Vita)","Accept: application/json","Content-Type: application/json",auth?header:NULL,NULL};
+ const char *headers[]={"User-Agent: VitaFlux/0.1 (PlayStation Vita)","Accept: application/json","Content-Type: application/json","X-Fluxer-Features: channel_threads",auth?header:NULL,NULL};
  char *data=body?json_dumps(body,JSON_COMPACT):NULL;if(body&&!data)return NULL;
  unsigned char *out=NULL;int len=0;s->http=0;
  net_lock();ca_bundle_init(ca);console_dbgf("[api] request started auth=%d",auth);int rc=https_request(method,url,ca,headers,(const unsigned char*)data,data?(int)strlen(data):0,&out,&len,&s->http,1024*1024);net_unlock();console_logf("[api] transport=%d HTTP=%ld bytes=%d",rc,s->http,len);
