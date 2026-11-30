@@ -182,3 +182,26 @@ s=s.replace('TR("Uploading video. Navigation is paused.","Enviando vídeo. Naveg
 s=s.replace('ui_text(120,310,FS_BODY,COL_TEXT_BRIGHT,progress);','ui_text(120,310,FS_BODY,COL_TEXT_BRIGHT,progress);\n        ui_text(120,475,FS_BODY,COL_TEXT_MUTED,TR("O: cancel","O: cancelar"));')
 assert 'static void attach_files(void)' in s and 'attachment_pick(5)' in s
 p.write_text(s)
+
+# Expose the result of ordinary photo/camera uploads as well as file uploads.
+p=root/'ui/browser.c'
+s=p.read_text()
+s=s.replace('static int s_uploading;  // an upload is in flight','static int s_uploading;  // an upload is in flight\nstatic int s_upload_result;')
+s=s.replace('console_logf("[record] attachment upload HTTP=%d",code);','console_logf("[record] attachment upload HTTP=%d",code);\n    __atomic_store_n(&s_upload_result,code?code:-1,__ATOMIC_RELEASE);')
+# Render-thread toast, rather than modifying UI state from upload worker.
+needle='void browser_gpu_maintenance(void)'
+assert needle in s
+idx=s.index('{',s.index(needle))
+s=s[:idx+1]+'''
+    int upload_result=__atomic_exchange_n(&s_upload_result,0,__ATOMIC_ACQ_REL);
+    if(upload_result){char msg[96];
+        if(upload_result>=200&&upload_result<300)snprintf(msg,sizeof msg,"%s",TR("Attachment sent","Anexo enviado"));
+        else if(upload_result==-2||upload_result==413)snprintf(msg,sizeof msg,"%s",TR("File exceeds upload limit","Arquivo excede o limite de envio"));
+        else if(upload_result==-3)snprintf(msg,sizeof msg,"%s",TR("Upload cancelled","Envio cancelado"));
+        else snprintf(msg,sizeof msg,TR("Upload failed (%d). See log.txt","Falha no envio (%d). Veja log.txt"),upload_result);
+        set_toast(msg);
+    }
+'''+s[idx+1:]
+s=s.replace('else if(rc==-2||rc==413)snprintf(detail','else if(rc==-3)snprintf(detail,sizeof detail,"%s",TR("Transfer cancelled.","Transferência cancelada."));\n        else if(rc==-2||rc==413)snprintf(detail')
+s=s.replace('if (!photo_pick(path, sizeof(path))) return;  // cancelled / unavailable','if (!photo_pick(path, sizeof(path))) {console_logf("[photo] picker cancelled or failed");return;}')
+p.write_text(s)

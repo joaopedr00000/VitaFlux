@@ -188,61 +188,66 @@ int vf_port_start(const vf_session *s,const char *ca){
 }
 
 static const char *media_type(const char *f){if(ext_is(f,".wav"))return "audio/wav";if(ext_is(f,".jpg")||ext_is(f,".jpeg"))return "image/jpeg";if(ext_is(f,".png"))return "image/png";if(ext_is(f,".gif"))return "image/gif";if(ext_is(f,".webp"))return "image/webp";if(ext_is(f,".mp4"))return "video/mp4";if(ext_is(f,".ogg")||ext_is(f,".opus"))return "audio/ogg";return "application/octet-stream";}
-/* Direct multipart upload for explicit recordings and other small attachments. */
-int discord_send_bytes(const char *cid,const char *content,const void *data,int len,const char *filename,const char *token,const char *ca){
- (void)token;if(!vf_id(cid)||!data||len<=0||len>8*1024*1024||!filename||strlen(filename)>63||strpbrk(filename,"\r\n\"/\\")||!vf_token(session.token))return -1;
+/* Common multipart body for audio, camera, gallery and local files.
+ * Keep one bounded allocation and use the already tested HTTPS POST transport. */
+#define VF_UPLOAD_LIMIT 20000000
+#define VF_UPLOAD_CHUNK 4096
+extern int vf_https_upload(const char *url,const char *ca,const char *const *headers,const unsigned char *body,int len,unsigned char **out,int *outn,long *http,discord_upload_progress progress);
+int vf_upload_cancelled(void){return __atomic_load_n(&upload_cancel,__ATOMIC_ACQUIRE);}
+static int multipart_send(const char *cid,const char *content,const void *data,SceUID fd,int len,const char *filename,const char *ca,discord_upload_progress progress){
+ if(!vf_id(cid)||(!data&&fd<0)||len<=0||len>VF_UPLOAD_LIMIT||!filename||!*filename||strlen(filename)>63||strpbrk(filename,"\r\n\"/\\")||!vf_token(session.token)){console_logf("[upload] invalid arguments");return -1;}
  unsigned char rnd[16];if(sceKernelGetRandomNumber(rnd,sizeof rnd)<0)return -1;
  char boundary[48]="VitaFlux";for(int i=0;i<16;i++)snprintf(boundary+8+i*2,3,"%02x",rnd[i]);
  json_t *meta=json_pack("{s:s,s:[{s:i,s:s}],s:{s:[]}}","content",content?content:"","attachments","id",0,"filename",filename,"allowed_mentions","parse");
  if(!meta)return -1;char *payload=json_dumps(meta,JSON_COMPACT);json_decref(meta);if(!payload)return -1;
- const char *mime=media_type(filename);
  char prefix[8192],tail[80],ct[128],url[1024],auth[544];
- int n=snprintf(prefix,sizeof prefix,"--%s\r\nContent-Disposition: form-data; name=\"payload_json\"\r\nContent-Type: application/json\r\n\r\n%s\r\n--%s\r\nContent-Disposition: form-data; name=\"files[0]\"; filename=\"%s\"\r\nContent-Type: %s\r\n\r\n",boundary,payload,boundary,filename,mime);
+ int n=snprintf(prefix,sizeof prefix,"--%s\r\nContent-Disposition: form-data; name=\"payload_json\"\r\nContent-Type: application/json\r\n\r\n%s\r\n--%s\r\nContent-Disposition: form-data; name=\"files[0]\"; filename=\"%s\"\r\nContent-Type: %s\r\n\r\n",boundary,payload,boundary,filename,media_type(filename));
  vf_clear(payload,strlen(payload));free(payload);
  int t=snprintf(tail,sizeof tail,"\r\n--%s--\r\n",boundary);
  if(n<0||n>=(int)sizeof prefix||t<0||t>=(int)sizeof tail||!vf_media_auth(auth,sizeof auth))return -1;
- if(snprintf(url,sizeof url,"%s/v1/channels/%s/messages",session.api,cid)>=(int)sizeof url){vf_clear(auth,sizeof auth);return -1;}
+ int u=snprintf(url,sizeof url,"%s/v1/channels/%s/messages",session.api,cid);
+ if(u<0||u>=(int)sizeof url){vf_clear(auth,sizeof auth);return -1;}
  snprintf(ct,sizeof ct,"Content-Type: multipart/form-data; boundary=%s",boundary);
- unsigned char *body=malloc((size_t)n+len+t);if(!body){vf_clear(auth,sizeof auth);return -1;}
- memcpy(body,prefix,n);memcpy(body+n,data,len);memcpy(body+n+len,tail,t);
+ size_t total=(size_t)n+len+t;
+ unsigned char *body=malloc(total);if(!body){vf_clear(auth,sizeof auth);console_logf("[upload] allocation failed bytes=%u",(unsigned)total);return -1;}
+ memcpy(body,prefix,n);
+ if(data)memcpy(body+n,data,len);
+ else{int off=0;while(off<len&&!vf_upload_cancelled()){int want=len-off;if(want>65536)want=65536;int got=sceIoRead(fd,body+n+off,want);if(got<=0){console_logf("[upload] file read failed rc=%d offset=%d",got,off);break;}off+=got;}if(off!=len){vf_clear(body,total);free(body);vf_clear(auth,sizeof auth);return -1;}}
+ memcpy(body+n+len,tail,t);
  const char *headers[]={auth,ct,"Accept: application/json","X-Fluxer-Features: channel_threads",NULL};unsigned char *out=NULL;int outn=0;long http=0;
- net_lock();int rc=https_request("POST",url,ca,headers,body,n+len+t,&out,&outn,&http,1024*1024);net_unlock();
- vf_clear(auth,sizeof auth);vf_clear(body,(size_t)n+len+t);free(body);
+ console_logf("[upload] begin source=%d bytes=%d",fd>=0?1:0,len);
+ int rc=-1;
+ net_lock();if(!vf_upload_cancelled())rc=vf_https_upload(url,ca,headers,body,(int)total,&out,&outn,&http,progress);net_unlock();
+ vf_clear(auth,sizeof auth);vf_clear(body,total);free(body);
  if(rc==0&&http>=200&&http<300&&out){json_t *j=json_loadb((char*)out,outn,JSON_REJECT_DUPLICATES,NULL);if(j){message m;parse_message(j,&m);if(vf_id(m.id)){store_lock();if(!strcmp(cid,store_open_channel()))upsert_msg(&m);store_unlock();}json_decref(j);}}
- if(out){vf_clear(out,outn>0?(size_t)outn:0);free(out);}console_logf("[media] upload HTTP=%ld transport=%d",http,rc);return rc<0?-1:(int)http;
+ if(out){/* log numeric API error only; never log the response or local path */
+  if(http>=400){json_t *j=json_loadb((char*)out,outn,0,NULL);if(j){console_logf("[upload] api error code=%d",(int)json_integer_value(json_object_get(j,"code")));json_decref(j);}}
+  vf_clear(out,outn>0?(size_t)outn:0);free(out);}
+ console_logf("[media] upload HTTP=%ld transport=%d",http,rc);
+ if(http>=400&&http<=599)return (int)http;
+ if(vf_upload_cancelled()&&rc<0)return -3;
+ return rc<0?-1:(int)http;
 }
-
-/* File upload: stream selected file without allocating its full size. */
-typedef struct {SceUID fd;const char *prefix,*tail;int pn,tn,size,pos;discord_upload_progress progress;} vf_upload;
-static int file_reader(void *ctx,unsigned char *buf,int cap){
- vf_upload *u=ctx;if(__atomic_load_n(&upload_cancel,__ATOMIC_ACQUIRE))return -1;int off=u->pos,n=0;
- if(off<u->pn){n=u->pn-off;if(n>cap)n=cap;memcpy(buf,u->prefix+off,n);}
- else if(off<u->pn+u->size){n=u->pn+u->size-off;if(n>cap)n=cap;n=sceIoRead(u->fd,buf,n);}
- else{off-=u->pn+u->size;n=u->tn-off;if(n>cap)n=cap;if(n>0)memcpy(buf,u->tail+off,n);}
- if(n>0)u->pos+=n;return n;
+int discord_send_bytes(const char *cid,const char *content,const void *data,int len,const char *filename,const char *token,const char *ca){
+ (void)token;vf_upload_reset();return multipart_send(cid,content,data,-1,len,filename,ca,NULL);
 }
-static void file_progress(void *ctx,int sent,int total){vf_upload *u=ctx;if(u->progress)u->progress(sent,total);}
 static int upload_file(const char *cid,const char *content,const char *path,const char *ca,discord_upload_progress progress){
- if(!vf_id(cid)||!path||strncmp(path,"ux0:",4)||strstr(path,"/../")||strpbrk(path,"\r\n"))return -1;
- SceIoStat st;memset(&st,0,sizeof st);if(sceIoGetstat(path,&st)<0||st.st_size<=0||st.st_size>20000000)return -1;
+ if(!vf_id(cid)||!path||strncmp(path,"ux0:",4)||strstr(path,"/../")||strpbrk(path,"\r\n")){console_logf("[upload] invalid path");return -1;}
+ SceIoStat st;memset(&st,0,sizeof st);int sr=sceIoGetstat(path,&st);
+ if(sr<0){console_logf("[upload] stat failed rc=%d",sr);return -1;}
+ if(!SCE_S_ISREG(st.st_mode)||st.st_size<=0){console_logf("[upload] not regular file");return -1;}
+ if(st.st_size>VF_UPLOAD_LIMIT){console_logf("[upload] size limit exceeded");return -2;}
  const char *base=strrchr(path,'/');base=base?base+1:path+4;char file[64];size_t j=0;
- for(size_t i=0;base[i]&&j<sizeof file-1;i++){unsigned char c=base[i];file[j++]=(c>=32&&c<127&&c!='"'&&c!='\\'&&c!='/'&&c!=':')?c:'_';}file[j]=0;if(!j)return -1;
- unsigned char rnd[16];if(sceKernelGetRandomNumber(rnd,sizeof rnd)<0)return -1;
- char boundary[48]="VitaFlux";for(int i=0;i<16;i++)snprintf(boundary+8+i*2,3,"%02x",rnd[i]);
- json_t *b=json_pack("{s:s,s:[{s:i,s:s}],s:{s:[]}}","content",content?content:"","attachments","id",0,"filename",file,"allowed_mentions","parse");
- if(!b)return -1;char *payload=json_dumps(b,JSON_COMPACT);json_decref(b);if(!payload)return -1;
- char prefix[8192],tail[80],ct[128],url[1024],auth[544];
- int pn=snprintf(prefix,sizeof prefix,"--%s\r\nContent-Disposition: form-data; name=\"payload_json\"\r\nContent-Type: application/json\r\n\r\n%s\r\n--%s\r\nContent-Disposition: form-data; name=\"files[0]\"; filename=\"%s\"\r\nContent-Type: %s\r\n\r\n",boundary,payload,boundary,file,media_type(file));free(payload);
- int tn=snprintf(tail,sizeof tail,"\r\n--%s--\r\n",boundary);
- if(pn<0||pn>=(int)sizeof prefix||tn<0||tn>=(int)sizeof tail||!vf_media_auth(auth,sizeof auth))return -1;
- snprintf(url,sizeof url,"%s/v1/channels/%s/messages",session.api,cid);snprintf(ct,sizeof ct,"Content-Type: multipart/form-data; boundary=%s",boundary);
- SceUID fd=sceIoOpen(path,SCE_O_RDONLY,0);if(fd<0){vf_clear(auth,sizeof auth);return -1;}
- vf_upload u={fd,prefix,tail,pn,tn,(int)st.st_size,0,progress};const char *headers[]={auth,ct,"Accept: application/json",NULL};long http=0;
- net_lock();int rc=https_request_stream("POST",url,ca,headers,pn+tn+u.size,file_reader,file_progress,&u,&http,1024*1024);net_unlock();sceIoClose(fd);vf_clear(auth,sizeof auth);
- console_logf("[media] file upload HTTP=%ld transport=%d",http,rc);return rc<0?-1:(int)http;
+ /* Preserve the extension when the original basename is long. */
+ const char *ext=strrchr(base,'.');size_t suffix=ext&&strlen(ext)<12?strlen(ext):0;
+ size_t stem=strlen(base)-suffix;if(stem>sizeof file-1-suffix)stem=sizeof file-1-suffix;
+ for(size_t i=0;i<stem;i++){unsigned char c=base[i];file[j++]=(c>=32&&c<127&&c!='"'&&c!='\\'&&c!='/'&&c!=':')?c:'_';}
+ for(size_t i=0;i<suffix;i++){unsigned char c=ext[i];file[j++]=(c>=32&&c<127&&c!='"'&&c!='\\'&&c!='/'&&c!=':')?c:'_';}file[j]=0;if(!j)return -1;
+ SceUID fd=sceIoOpen(path,SCE_O_RDONLY,0);if(fd<0){console_logf("[upload] open failed rc=%d",fd);return -1;}
+ int rc=multipart_send(cid,content,NULL,fd,(int)st.st_size,file,ca,progress);sceIoClose(fd);return rc;
 }
-int discord_send_file(const char *cid,const char *content,const char *path,const char *token,const char *ca){vf_upload_reset();return upload_file(cid,content,path,ca,NULL);}
-int discord_send_video(const char *cid,const char *path,const char *token,const char *ca,discord_upload_progress progress){return upload_file(cid,"",path,ca,progress);}
+int discord_send_file(const char *cid,const char *content,const char *path,const char *token,const char *ca){(void)token;vf_upload_reset();return upload_file(cid,content,path,ca,NULL);}
+int discord_send_video(const char *cid,const char *path,const char *token,const char *ca,discord_upload_progress progress){(void)token;return upload_file(cid,"",path,ca,progress);}
 static int owned_body(const char *method,const char *path,json_t *b){if(!b)return -1;int rc=request_status(method,path,b);json_decref(b);return rc;}
 int discord_get_me(const char *token,const char *ca,discord_user *out){if(!out)return -1;int rc;json_t *j=call("GET","/v1/users/@me",NULL,&rc);if(j){memset(out,0,sizeof *out);cp(out->id,sizeof out->id,str(j,"id"));cp(out->username,sizeof out->username,str(j,"username"));cp(out->global_name,sizeof out->global_name,str(j,"global_name"));cp(out->avatar,sizeof out->avatar,str(j,"avatar"));json_decref(j);}return rc;}
 void discord_json_to_message(json_t *j,message *out){if(out)parse_message(j,out);}

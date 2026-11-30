@@ -1,0 +1,3 @@
+# Upload repair 01.12
+
+01.11 hardware report: gallery photos, videos and local files fail; audio attachments and image display work. Replace separate file streaming path with the same multipart format, buffered HTTPS POST, response handling and message upsert as audio; one bounded allocation (20 MB plus headers). Send in 4 KiB chunks, progress and cancellation retained. No automatic retries to avoid duplicate sends. Add numeric diagnostics for stat/open/read/allocation, HTTP status and API error code; no file paths, contents or credentials. Show ordinary attachment upload status on render thread. Failure cause not proven without a 01.11 log; retest on device. All prior features preserved.

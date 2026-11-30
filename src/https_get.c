@@ -275,7 +275,18 @@ static int do_request(const char *method, const char *url, const char *cacert_pa
     if ((body||reader) && body_len > 0 && append_header(req, sizeof req, &rl, "Content-Length: %d\r\n", body_len)) goto done;
     if (append_header(req, sizeof req, &rl, "Accept-Encoding: identity\r\nConnection: close\r\n\r\n")) goto done;
     if (ssl_write_all(&ssl, (const unsigned char *)req, rl) != 0) goto done;
-    if (body && body_len > 0 && ssl_write_all(&ssl, body, body_len) != 0) goto done;
+    if(body&&body_len>0){
+        if(sent_cb){
+            extern int vf_upload_cancelled(void);
+            int sent=0;unsigned long long upload_end=deadline_ms()+180000;
+            while(sent<body_len&&deadline_ms()<upload_end&&!vf_upload_cancelled()){
+                int want=body_len-sent;if(want>4096)want=4096;
+                if(ssl_write_all(&ssl,body+sent,want)!=0)break;
+                sent+=want;sent_cb(reader_ctx,sent,body_len);
+            }
+            if(sent!=body_len){console_logf("[upload] TLS write incomplete sent=%d total=%d",sent,body_len);goto done;}
+        }else if(ssl_write_all(&ssl,body,body_len)!=0)goto done;
+    }
     if(reader){
         unsigned char *chunk=malloc(16384);if(!chunk)goto done;
         int sent=0;unsigned long long upload_end=deadline_ms()+180000;
@@ -429,4 +440,12 @@ int https_request_stream(const char *method,const char *url,const char *ca,const
     if(!reader)return -1;
     int rc=do_request(method,url,ca,headers,NULL,body_len,&o,&n,http_code,max_bytes,0,0,0,NULL,0,NULL,reader,progress,ctx);
     free(o);return rc;
+}
+
+typedef void (*vf_progress_cb)(int,int);
+static void vf_progress_adapter(void *ctx,int sent,int total){vf_progress_cb *cb=ctx;if(*cb)(*cb)(sent,total);}
+int vf_https_upload(const char *url,const char *ca,const char *const *headers,const unsigned char *body,int len,unsigned char **out,int *outn,long *http,vf_progress_cb progress){
+ if(!out||!outn||!http||!body||len<=0||len>20010000)return -1;
+ *out=NULL;*outn=0;*http=0;
+ return do_request("POST",url,ca,headers,body,len,out,outn,http,1024*1024,0,0,0,NULL,0,NULL,NULL,vf_progress_adapter,&progress);
 }
