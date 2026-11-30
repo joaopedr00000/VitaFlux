@@ -68,7 +68,8 @@ const char * voice_status(void) { return vf_voice_lab_status(); }
 void voice_on_server(const char *token, const char *endpoint,
                      const char *session_id, const char *guild_id,
                      const char *channel_id) {  }
-int voice_audio_selftest(void) { return -1; }
+int vf_voice_codec_selftest(void);
+int voice_audio_selftest(void) { return vf_voice_codec_selftest(); }
 int voice_audio_start(int udp_fd, unsigned ssrc,
                        const unsigned char secret_key[32], const char *mode,
                        void (*on_speaking)(int on)) { return -1; }
