@@ -1,7 +1,7 @@
 name: VitaFlux CI
 on:
   push:
-    branches: [main]
+    branches: [main, voice-lab-1]
   pull_request:
   workflow_dispatch:
 permissions:
@@ -62,7 +62,7 @@ jobs:
           if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         with:
-          name: VitaFlux
+          name: ${{ github.ref_name == 'voice-lab-1' && 'VitaFlux-Voice-Lab-1' || 'VitaFlux' }}
           path: |
             build/VitaFlux.vpk
             build/VitaFlux.vpk.sha256
