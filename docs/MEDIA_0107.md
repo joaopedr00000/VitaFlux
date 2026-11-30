@@ -1,0 +1,3 @@
+# Media 01.07
+
+Adds documented authenticated attachment reads on the official API, without redirects or token exposure to the public media host. Adds image-specific resize/animation requests and original URL fallback, embed proxy/media mapping, diagnostic counts, 12 retained animation frames within the existing GPU budget, local microphone loopback and native WAV capture with direct multipart attachment upload. WAV is an ordinary audio attachment, not the special Fluxer voice-message flag. Calls remain unavailable until LiveKit/WebRTC transport is implemented. Playback remains limited to existing WAV/Ogg Opus and compatible MP4. No real-device validation yet. Logs contain status/counts only.

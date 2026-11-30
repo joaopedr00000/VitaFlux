@@ -32,7 +32,7 @@ p=root/'ui/imagecache.c'
 s=p.read_text().replace('ux0:data/discord','ux0:data/VitaFlux')
 s=s.replace('#include "ui/imagecache.h"','#include "ui/imagecache.h"\\n#include "media_policy.h"'.replace('\\n','\n'))
 s=s.replace('#define GPU_BUDGET (24u * 1024u * 1024u)','#define GPU_BUDGET (12u * 1024u * 1024u)')
-s=s.replace('#define MAX_FRAMES  16','#define MAX_FRAMES  4').replace('#define QUEUE_MAX 16','#define QUEUE_MAX 8')
+s=s.replace('#define MAX_FRAMES  16','#define MAX_FRAMES  12').replace('#define QUEUE_MAX 16','#define QUEUE_MAX 8')
 s=s.replace('if (!url || !url[0] || strlen(url)>=IMG_URL_CAP || strncmp(url,"https://",8)) return NULL;','if (!vf_media_url(url)) return NULL;')
 s=s.replace('(long long)w*h>4000000','(long long)w*h>1048576')
 p.write_text(s)
@@ -46,4 +46,17 @@ s=s.replace('void video_play(const char *url, const char *cacert_path)\\n{'.repl
 # Fence decoder texture writes and avoid huge video files in this experimental port.
 s=s.replace('#define VID_MAX_BYTES (32 * 1024 * 1024)','#define VID_MAX_BYTES (16 * 1024 * 1024)')
 s=s.replace('unsigned char *dst = vita2d_texture_get_datap(t);','vita2d_wait_rendering_done();\\n    unsigned char *dst = vita2d_texture_get_datap(t);'.replace('\\n','\n'))
+p.write_text(s)
+
+# Image-specific transforms: keep animation and shrink large previews at the proxy.
+p=root/'ui/imagecache.c'
+s=p.read_text()
+s=s.replace('int rc = https_get_mbedtls(url, s_cacert, out, outn, &code, IMG_MAX_BYTES);','''char preview[2304];const char *target=url;
+    if(strstr(url,"/attachments/")||strstr(url,"/external/")){
+        int n=snprintf(preview,sizeof preview,"%s%swidth=320&format=webp&animated=true",url,strchr(url,'?')?"&":"?");
+        if(n>0&&n<(int)sizeof preview)target=preview;
+    }
+    int rc = https_get_mbedtls(target, s_cacert, out, outn, &code, IMG_MAX_BYTES);
+    if(rc!=0&&target!=url){free(*out);*out=NULL;*outn=0;rc=https_get_mbedtls(url,s_cacert,out,outn,&code,IMG_MAX_BYTES);}''')
+s=s.replace('if(s_run&&!imagecache_paused())made = decode_to_rgba(&s_cache[idx], bytes, n);','if(s_run&&!imagecache_paused())made = decode_to_rgba(&s_cache[idx], bytes, n);\\n            console_dbgf("[img] decode result=%d bytes=%d",made,n);')
 p.write_text(s)

@@ -29,9 +29,6 @@ int discord_send_video(const char *channel_id,const char *file_path,
 int discord_send_file(const char *channel_id, const char *content,
                       const char *file_path, const char *token,
                       const char *cacert_path) { return -1; }
-int discord_send_bytes(const char *channel_id, const char *content,
-                       const void *data, int len, const char *filename,
-                       const char *token, const char *cacert_path) { return -1; }
 int discord_react(const char *channel_id, const char *message_id,
                   const char *emoji, bool add, const char *token,
                   const char *cacert_path) { return -1; }
@@ -148,13 +145,8 @@ unsigned voice_audio_received(void) { return 0; }
 int voice_audio_local_speaking(void) { return 0; }
 int voice_audio_remote_speaking(unsigned ssrc) { return 0; }
 void voice_audio_cue(int enter) {  }
-int voice_mic_test_start(void) { return -1; }
-void voice_mic_test_stop(void) {  }
-int voice_mic_test_active(void) { return 0; }
-int voice_mic_test_level(void) { return 0; }
 bool photo_pick(char *out, size_t out_cap) { return false; }
 bool camera_capture(unsigned char **out, int *out_len) { return false; }
-int record_voice_attachment(unsigned char **data,int *len) { return -1; }
 void console_init(vita2d_pgf *font) {  }
 void console_set_verbose(int on) {  }
 int console_verbose(void) { return 0; }

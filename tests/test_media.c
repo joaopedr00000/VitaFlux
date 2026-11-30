@@ -10,5 +10,10 @@ int main(void){
  assert(!vf_media_url("https://fluxerusercontent.com:443/attachments/test"));
  assert(!vf_media_url("https://fluxerusercontent.com/attachments/test\r\nX:"));
  assert(!vf_media_url("https://fluxerusercontent.com/_metrics"));
+ assert(vf_api_attachment("https://fluxer.com/api/v1/channels/123/attachments/456/voice.wav?mid=789"));
+ assert(vf_media_url("https://api.fluxer.app/v1/channels/123/attachments/456/a.png"));
+ assert(!vf_api_attachment("https://fluxer.com/api/v1/channels/123/messages"));
+ assert(!vf_api_attachment("https://fluxer.com/api/v1/channels/123/attachments/456/../evil"));
+ assert(!vf_api_attachment("https://evil.test/api/v1/channels/123/attachments/456/a.png"));
  return 0;
 }
