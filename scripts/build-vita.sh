@@ -41,6 +41,7 @@ cmake --build /tmp/vita-toolchain/build --target vita-elf-create -j2
 converter=/tmp/vita-toolchain/build/src/vita-elf-create
 test -x "$converter"
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DVITA_ELF_CREATE="$converter"
-cmake --build build --target vitaflux -j2
+ # Continue independent targets after an error to collect all portability failures in one run.
+cmake --build build --target vitaflux -j4 -- -k
 arm-vita-eabi-readelf -r build/vitaflux > build/relocations.txt
 cmake --build build -j2
