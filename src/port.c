@@ -317,7 +317,10 @@ static int gw_run,gw_auth_bad,gw_state,gw_presence_dirty,gw_custom_dirty,gw_memb
 static char gw_status_value[16]="online",gw_custom[129],gw_member_guild[24],gw_member_channel[24];
 /* Voice Lab 1: signaling only. A single Gateway worker owns the probe.
  * The microphone, media transport and ringing are deliberately disabled. */
-static int lab_request,lab_result;
+int vf_lk_begin(const char *endpoint,const char *token,const char *cacert);
+int vf_lk_result(void);
+void vf_lk_cancel(void);
+static int lab_request,lab_result,lab_media_probe;
 static char lab_gid[24],lab_cid[24],lab_conn[128];
 static int lab_phase; /* worker only: 0 idle, 1 awaiting grant, 2 awaiting leave */
 static unsigned long long lab_deadline;
@@ -329,9 +332,9 @@ static int ws_json(ws_client *w,json_t *j){
  size_t n=strlen(s);int rc=n>16384?-1:ws_send_text(w,s,(int)n);vf_clear(s,n);free(s);return rc;
 }
 static void lab_finish(int result){
- lab_phase=0;lab_conn[0]=0;lab_deadline=0;lab_grant_ok=0;
+ vf_lk_cancel();lab_phase=0;lab_conn[0]=0;lab_deadline=0;lab_grant_ok=0;lab_media_probe=0;
  __atomic_store_n(&lab_result,result,__ATOMIC_RELEASE);
- console_logf("[voice-lab] result=%d (1=grant+leave,2=cancel,3=timeout,4=disconnect,5=invalid grant)",result);
+ console_logf("[voice-lab] result=%d (1=livekit join+offer+leave,2=cancel,3=timeout,4=disconnect,5=invalid grant,6=livekit failure)",result);
 }
 int vf_voice_lab_start(const char *gid,const char *cid){
  if(gw_commands<0||!__atomic_load_n(&gw_ready,__ATOMIC_ACQUIRE)||!vf_id(cid)||(gid&&*gid&&!vf_id(gid)))return -1;
@@ -349,12 +352,12 @@ void vf_voice_lab_cancel(void){
 }
 int vf_voice_lab_active(void){return __atomic_load_n(&lab_result,__ATOMIC_ACQUIRE)==-1;}
 const char *vf_voice_lab_channel(void){return lab_ui_channel;}
-const char *vf_voice_lab_status(void){return "Voice Lab: signaling only";}
+const char *vf_voice_lab_status(void){return "Voice Lab 2: LiveKit negotiation";}
 void vf_voice_lab_tick(void){
  int result=__atomic_load_n(&lab_result,__ATOMIC_ACQUIRE);
  if(result<=0)return;
  if(!__atomic_compare_exchange_n(&lab_result,&result,0,0,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE))return;
- browser_notify(result==1?"Voice Lab: grant and leave confirmed. No audio yet.":result==2?"Voice Lab: cancelled.":result==5?"Voice Lab: unsupported grant; left channel.":"Voice Lab: signaling incomplete. See log.txt.");
+ browser_notify(result==1?"LiveKit join and offer confirmed. No audio yet.":result==2?"Voice Lab: cancelled.":result==5?"Voice Lab: unsupported grant; left channel.":result==6?"LiveKit signaling failed; left channel.":"Voice Lab: signaling incomplete. See log.txt.");
 }
 static json_t *lab_payload(int leave){
  json_t *d=json_object();
@@ -376,9 +379,10 @@ static void lab_event(const char *event,json_t *d){
   const char *endpoint=str(d,"endpoint");
   lab_grant_ok=!strncmp(endpoint,"wss://",6)&&*str(d,"token")&&!json_is_true(json_object_get(d,"p2p"));
   console_logf("[voice-lab] grant received secure_livekit=%d key_present=%d p2p=%d",lab_grant_ok,*str(d,"e2ee_key")!=0,json_is_true(json_object_get(d,"p2p")));
-  /* Never copy, persist, or print the token, endpoint or media key. */
+  if(lab_grant_ok){lab_media_probe=vf_lk_begin(endpoint,str(d,"token"),gw_ca)==0?1:-1;lab_deadline=gw_now()+45000;}
+  /* Grant used only by the TLS probe, not persisted; no audio or keys used. */
  }else if(lab_phase==2&&!strcmp(event,"VOICE_STATE_UPDATE")&&*lab_conn&&!strcmp(connection,lab_conn)&&json_is_null(json_object_get(d,"channel_id"))){
-  lab_finish(lab_grant_ok==2?2:lab_grant_ok?1:5);
+  lab_finish(lab_grant_ok==2?2:!lab_grant_ok?5:lab_media_probe==2?1:6);
  }
 }
 static int lab_drain(ws_client *w){
@@ -391,13 +395,14 @@ static int lab_drain(ws_client *w){
  if(request==2){
   if(!lab_phase){lab_finish(2);return 0;}
   if(!*lab_conn){lab_finish(2);return -1;} /* reset session instead of broad leave */
-  lab_grant_ok=2;
+  vf_lk_cancel();lab_grant_ok=2;
  }
- if(lab_phase==1&&*lab_conn){
+ if(lab_phase==1&&*lab_conn&&lab_grant_ok==1&&lab_media_probe==1){int r=vf_lk_result();if(r)lab_media_probe=r==1?2:-1;}
+ if(lab_phase==1&&*lab_conn&&(!lab_grant_ok||lab_grant_ok==2||lab_media_probe!=1)){
   if(ws_json(w,lab_payload(1))<0){lab_finish(4);return -1;}
   lab_phase=2;lab_deadline=gw_now()+10000;console_logf("[voice-lab] targeted leave sent");
  }
- if(lab_phase&&gw_now()>=lab_deadline){lab_finish(3);return -1;}
+ if(lab_phase&&gw_now()>=lab_deadline){if(lab_phase==1&&*lab_conn){vf_lk_cancel();lab_media_probe=-1;if(ws_json(w,lab_payload(1))<0){lab_finish(4);return -1;}lab_phase=2;lab_deadline=gw_now()+10000;}else{lab_finish(3);return -1;}}
  return 0;
 }
 static void lab_disconnected(void){
