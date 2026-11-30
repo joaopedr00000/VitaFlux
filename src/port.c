@@ -315,7 +315,7 @@ int discord_member_role(const char *g,const char *u,const char *role,int add,con
 static SceUID gw_thread=-1,gw_commands=-1;
 static int gw_run,gw_auth_bad,gw_state,gw_presence_dirty,gw_custom_dirty,gw_members_dirty;
 static char gw_status_value[16]="online",gw_custom[129],gw_member_guild[24],gw_member_channel[24];
-/* Voice Lab 1: signaling only. A single Gateway worker owns the probe.
+/* Voice Lab 2: Fluxer and LiveKit signaling only. A single Gateway worker owns the probe.
  * The microphone, media transport and ringing are deliberately disabled. */
 int vf_lk_begin(const char *endpoint,const char *token,const char *cacert);
 int vf_lk_result(void);
@@ -368,13 +368,14 @@ static json_t *lab_payload(int leave){
  json_object_set_new(d,"self_deaf",json_true())<0||
  json_object_set_new(d,"self_video",json_false())<0||
  json_object_set_new(d,"self_stream",json_false())<0||
+ json_object_set_new(d,"p2p",json_false())<0||
  (leave&&json_object_set_new(d,"connection_id",json_string(lab_conn))<0)){json_decref(d);return NULL;}
  return json_pack("{s:i,s:o}","op",4,"d",d);
 }
 static void lab_event(const char *event,json_t *d){
  if(!lab_phase)return;
  const char *connection=str(d,"connection_id");
- if(lab_phase==1&&!strcmp(event,"VOICE_SERVER_UPDATE")&&!strcmp(str(d,"channel_id"),lab_cid)&&!strcmp(str(d,"guild_id"),lab_gid)&&*connection&&strlen(connection)<sizeof lab_conn){
+ if(lab_phase==1&&!*lab_conn&&!strcmp(event,"VOICE_SERVER_UPDATE")&&!strcmp(str(d,"channel_id"),lab_cid)&&!strcmp(str(d,"guild_id"),lab_gid)&&*connection&&strlen(connection)<sizeof lab_conn){
   cp(lab_conn,sizeof lab_conn,connection);
   const char *endpoint=str(d,"endpoint");
   lab_grant_ok=!strncmp(endpoint,"wss://",6)&&*str(d,"token")&&!json_is_true(json_object_get(d,"p2p"));
