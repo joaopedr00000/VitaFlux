@@ -227,3 +227,8 @@ s=s.replace('else if (IN_AR(s_attach_r[1])) { s_attach_open = 0; attach_camera()
 s=s.replace('else if(upload_result==-3)snprintf','else if(upload_result==-4)snprintf(msg,sizeof msg,"%s",TR("Unsupported attachment path","Caminho de anexo não permitido"));\n        else if(upload_result==-5)snprintf(msg,sizeof msg,"%s",TR("Cannot read selected file","Não foi possível ler o arquivo"));\n        else if(upload_result==-3)snprintf')
 s=s.replace('else if(rc==-3)snprintf(detail','else if(rc==-4)snprintf(detail,sizeof detail,"%s",TR("Unsupported attachment path.","Caminho de anexo não permitido."));\n        else if(rc==-5)snprintf(detail,sizeof detail,"%s",TR("Cannot read selected file.","Não foi possível ler o arquivo."));\n        else if(rc==-3)snprintf(detail')
 p.write_text(s)
+
+# Voice Lab 1 is not a call client. Label explicit phone actions accurately.
+p=root/'ui/browser.c'
+s=p.read_text().replace('Start voice chat','Test voice signaling').replace('Iniciar chamada de voz','Testar sinalização de voz').replace('Private call unavailable','Voice Lab unavailable').replace('Chamada privada indisponível','Laboratório de voz indisponível')
+p.write_text(s)
