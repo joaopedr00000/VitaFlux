@@ -34,7 +34,7 @@ static void parse_assets(json_t *j,message *m){
   else if(!m->has_audio&&!m->has_video&&(audio||video)){m->has_audio=audio;m->has_video=video;cp(m->video_url,sizeof m->video_url,url);cp(m->file_name,sizeof m->file_name,file);m->file_size=json_integer_value(json_object_get(a,"size"));if(video){m->img_w=dimension(a,"width");m->img_h=dimension(a,"height");}}
   else if(!m->has_file&&!m->has_audio&&!m->has_video&&!image){m->has_file=true;cp(m->file_name,sizeof m->file_name,file);m->file_size=json_integer_value(json_object_get(a,"size"));}
  }
- if(m->has_audio||m->has_video)m->has_file=false;
+ if(m->has_audio)m->has_file=true;else if(m->has_video)m->has_file=false;
  if(!m->has_image&&!m->has_video){json_t *emb=json_array_get(json_object_get(j,"embeds"),0);json_t *im=json_object_get(emb,"image");if(!im)im=json_object_get(emb,"thumbnail");const char *url=asset_url(im);if(*url&&strlen(url)<sizeof m->image_url){m->has_image=true;cp(m->image_url,sizeof m->image_url,url);m->img_w=dimension(im,"width");m->img_h=dimension(im,"height");}}
 }
 static void parse_message(json_t *j,message *m){

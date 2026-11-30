@@ -21,6 +21,8 @@ void vf_log_init(void);
 #include "ui/ui.h"
 #include "ui/theme.h"
 #include "ui/inlinekbd.h"
+/* Match the upstream client heap budget for the complete store and media decoders. */
+unsigned int _newlib_heap_size_user = 192 * 1024 * 1024;
 static vf_session s;
 static json_t *guilds,*channels,*messages;
 static char status[160]="Press X to connect",user[96],channelid[24];

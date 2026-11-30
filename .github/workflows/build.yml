@@ -23,6 +23,7 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y libjansson-dev libmbedtls-dev
       - run: python3 scripts/prepare-vault.py && bash tests/host_vault.sh
       - run: cc -std=c11 -Wall -Wextra -Werror -Isrc src/fluxer_model.c tests/test_model.c -ljansson -o /tmp/test-model && /tmp/test-model
+      - run: cc -std=c11 -Wall -Wextra -Werror -Isrc tests/test_media.c -o /tmp/test-media && /tmp/test-media
   vita-build:
     needs: host-tests
     runs-on: ubuntu-24.04
