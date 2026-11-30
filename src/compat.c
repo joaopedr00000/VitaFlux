@@ -7,7 +7,7 @@
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
-app_settings g_settings={.language=1,.font_size=1};
+
 static const char path[]="ux0:data/VitaFlux/log.txt";
 static const char prev[]="ux0:data/VitaFlux/log_prev.txt";
 static int ready;
@@ -16,7 +16,7 @@ void vf_log_init(void){
  sceIoMkdir("ux0:data/VitaFlux",0777);
  SceIoStat st;
  if(sceIoGetstat(path,&st)>=0){sceIoRemove(prev);sceIoRename(path,prev);}
- FILE *f=fopen(path,"w");if(f){fputs("VitaFlux 01.02 diagnostics (no credentials or messages)\n",f);fclose(f);ready=1;}
+ FILE *f=fopen(path,"w");if(f){fputs("VitaFlux 01.03 diagnostics (no credentials or messages)\n",f);fclose(f);ready=1;}
 }
 static void emit(const char *fmt,va_list ap){
  if(!ready||written>=65536)return;

@@ -30,6 +30,8 @@ jobs:
           persist-credentials: false
       - name: Adapt shared keyboard branding
         run: sed -i 's/u"Discord"/u"VitaFlux"/g' upstream/src/ui/inlinekbd.c
+      - name: Prepare full upstream UI port
+        run: python3 scripts/prepare-port.py
       - name: Compile
         run: |
           docker run --rm -v "$PWD:/workspace" -w /workspace vitasdk/vitasdk:2026.08 bash scripts/build-vita.sh

@@ -6,19 +6,33 @@ project(VitaFlux C)
 include("$ENV{VITASDK}/share/vita.cmake" REQUIRED)
 set(CMAKE_C_STANDARD 11)
 set(BASE "${CMAKE_SOURCE_DIR}/upstream")
-add_executable(vitaflux src/main.c src/fluxer.c src/fluxer_model.c src/compat.c
+add_executable(vitaflux src/main.c src/fluxer.c src/fluxer_model.c src/compat.c src/port.c src/port_pending.c
+ ${BASE}/src/ui/browser.c ${BASE}/src/model/store.c ${BASE}/src/model/settings.c ${BASE}/src/ui/phosphor.c ${BASE}/src/ui/ime.c ${BASE}/src/util/clipboard.c
  ${BASE}/src/net_common.c src/https_get.c ${BASE}/src/tls/ca_bundle.c ${BASE}/src/tls/vita_mbedtls_port.c
  ${BASE}/src/ui/ui.c ${BASE}/src/ui/theme.c ${BASE}/src/ui/inlinekbd.c ${BASE}/src/model/i18n.c)
-target_include_directories(vitaflux PRIVATE src ${BASE}/src ${BASE}/third_party/mbedtls/include "$ENV{VITASDK}/arm-vita-eabi/include/freetype2")
+set(PI_NAMES chat-circle users compass notepad plus gear microphone microphone-slash phone phone-disconnect push-pin magnifying-glass caret-left caret-right hash user shield paint-brush monitor translate code sign-out smiley image at x list text-aa arrow-down speaker-slash speaker-high headphones headphones-slash star star-fill)
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/phosphor_data.h" "static const char *const pi_svg[] = {\n")
+foreach(PI IN LISTS PI_NAMES)
+  file(READ "${BASE}/third_party/phosphor/${PI}.svg" SVG)
+  string(REPLACE "currentColor" "#ffffff" SVG "${SVG}")
+  string(REPLACE "\n" "" SVG "${SVG}")
+  string(REPLACE "\r" "" SVG "${SVG}")
+  string(REPLACE "\"" "\\\"" SVG "${SVG}")
+  file(APPEND "${CMAKE_CURRENT_BINARY_DIR}/phosphor_data.h" "\"${SVG}\",\n")
+endforeach()
+file(APPEND "${CMAKE_CURRENT_BINARY_DIR}/phosphor_data.h" "};\n")
+target_include_directories(vitaflux PRIVATE ${CMAKE_CURRENT_BINARY_DIR} ${BASE}/third_party src ${BASE}/src ${BASE}/third_party/mbedtls/include "$ENV{VITASDK}/arm-vita-eabi/include/freetype2")
 target_compile_definitions(vitaflux PRIVATE APP_TITLEID="VFLX00001")
 target_compile_options(vitaflux PRIVATE -O2 -Wall -fno-pic -fno-pie)
 target_link_options(vitaflux PRIVATE "-Wl,--defsym=__sce_headroom=0x4000")
-target_link_libraries(vitaflux PRIVATE jansson ${BASE}/third_party/mbedtls/lib/libmbedtls.a ${BASE}/third_party/mbedtls/lib/libmbedx509.a ${BASE}/third_party/mbedtls/lib/libmbedcrypto.a vita2d freetype png jpeg z pthread bz2 SceNet_stub SceNetCtl_stub SceLibKernel_stub SceKernelThreadMgr_stub SceKernelModulemgr_stub SceSysmodule_stub SceProcessmgr_stub SceIofilemgr_stub SceRtc_stub SceCommonDialog_stub SceIme_stub SceDisplay_stub SceGxm_stub SceCtrl_stub ScePgf_stub ScePvf_stub SceAppMgr_stub SceAppUtil_stub SceSysmem_stub m)
+target_link_libraries(vitaflux PRIVATE jansson ${BASE}/third_party/mbedtls/lib/libmbedtls.a ${BASE}/third_party/mbedtls/lib/libmbedx509.a ${BASE}/third_party/mbedtls/lib/libmbedcrypto.a vita2d freetype png jpeg z pthread bz2 SceNet_stub SceNetCtl_stub SceLibKernel_stub SceKernelThreadMgr_stub SceKernelModulemgr_stub SceSysmodule_stub SceProcessmgr_stub SceIofilemgr_stub SceRtc_stub SceCommonDialog_stub SceIme_stub SceDisplay_stub SceGxm_stub SceCtrl_stub ScePgf_stub ScePvf_stub SceAppMgr_stub SceAppUtil_stub SceSysmem_stub SceTouch_stub SceClipboard_stub m)
 vita_create_self(eboot.bin vitaflux)
-vita_create_vpk(VitaFlux.vpk VFLX00001 eboot.bin VERSION "01.02" NAME "VitaFlux"
+vita_create_vpk(VitaFlux.vpk VFLX00001 eboot.bin VERSION "01.03" NAME "VitaFlux"
  FILE sce_sys/icon0.png sce_sys/icon0.png
  FILE ${BASE}/assets/cacert.pem data/cacert.pem
  FILE ${BASE}/assets/fonts/Inter-Regular.ttf data/fonts/Inter-Regular.ttf
  FILE ${BASE}/assets/fonts/Inter-SemiBold.ttf data/fonts/Inter-SemiBold.ttf
  FILE ${BASE}/assets/emoji_atlas.png data/emoji_atlas.png
- FILE ${BASE}/LICENSE data/upstream-license.txt)
+ FILE ${BASE}/LICENSE data/upstream-license.txt
+ FILE ${BASE}/third_party/licenses/Phosphor.txt data/licenses/Phosphor.txt
+ FILE ${BASE}/third_party/licenses/NanoSVG.txt data/licenses/NanoSVG.txt)

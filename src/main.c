@@ -7,6 +7,10 @@
 #include <stdlib.h>
 #include <string.h>
 #include "fluxer.h"
+#include "port.h"
+#include "ui/browser.h"
+#include "model/store.h"
+#include <psp2/touch.h>
 #include "console.h"
 void vf_log_init(void);
 #include "net_common.h"
@@ -25,7 +29,7 @@ static void reset(json_t **p,json_t *v){if(*p)json_decref(*p);*p=v;}
 static void err(const char *what){if(s.http==-10)snprintf(status,sizeof status,"%s: Wi-Fi disconnected",what);else if(s.http==-12)snprintf(status,sizeof status,"%s: invalid server document",what);else if(s.http<0)snprintf(status,sizeof status,"%s: network error %ld (see log.txt)",what,s.http);else snprintf(status,sizeof status,"%s: HTTP %ld",what,s.http);if(s.http==401&&s.token[0]){vf_clear(s.token,sizeof s.token);stage=0;reset(&guilds,NULL);reset(&channels,NULL);reset(&messages,NULL);}}
 static void guild_list(void){json_t *j=vf_request(&s,"GET","/v1/users/@me/guilds",NULL,1);if(!json_is_array(j)){if(j)json_decref(j);err("Communities");return;}reset(&guilds,j);gi=ci=mi=0;stage=2;snprintf(status,sizeof status,"Connected / X opens community");}
 static void begin(void){if(!vf_discover(&s)){err("Discovery");return;}json_t *b=json_object(),*j=vf_request(&s,"POST","/v1/auth/handoff/initiate",b,0);json_decref(b);if(!j||!vf_handoff(&s,j)){if(j)json_decref(j);err("Sign-in initiation");return;}json_decref(j);stage=1;last_poll=0;snprintf(status,sizeof status,"Approve on an already signed-in Fluxer device");}
-static void poll(void){unsigned long long t=sceKernelGetProcessTimeWide()/1000ull;if(last_poll&&t-last_poll<2500)return;last_poll=t;char path[128];snprintf(path,sizeof path,"/v1/auth/handoff/%s/status",s.code);json_t *b=json_pack("{s:s}","poll_secret",s.secret),*j=vf_request(&s,"POST",path,b,0);json_decref(b);if(!j){err("Check approval");return;}int rc=vf_poll(&s,j);json_decref(j);if(rc==0){snprintf(status,sizeof status,"Still pending. Press X after approval.");return;}if(rc<0){stage=0;vf_clear(s.secret,sizeof s.secret);vf_clear(s.code,sizeof s.code);snprintf(status,sizeof status,"Sign-in ended; start again.");return;}stage=2;j=vf_request(&s,"GET","/v1/users/@me",NULL,1);if(!j){err("Profile");return;}snprintf(user,sizeof user,"%s",field(j,"username"));json_decref(j);guild_list();}
+static void poll(void){unsigned long long t=sceKernelGetProcessTimeWide()/1000ull;if(last_poll&&t-last_poll<2500)return;last_poll=t;char path[128];snprintf(path,sizeof path,"/v1/auth/handoff/%s/status",s.code);json_t *b=json_pack("{s:s}","poll_secret",s.secret),*j=vf_request(&s,"POST",path,b,0);json_decref(b);if(!j){err("Check approval");return;}int rc=vf_poll(&s,j);json_decref(j);if(rc==0){snprintf(status,sizeof status,"Still pending. Press X after approval.");return;}if(rc<0){stage=0;vf_clear(s.secret,sizeof s.secret);vf_clear(s.code,sizeof s.code);snprintf(status,sizeof status,"Sign-in ended; start again.");return;}char ca[256];net_app_path(ca,sizeof ca,"data/cacert.pem");if(vf_port_start(&s,ca)<0){snprintf(status,sizeof status,"UI initialization failed");stage=0;vf_clear(s.token,sizeof s.token);return;}stage=2;}
 static void cancel(void){if(s.code[0]&&s.secret[0]){char path[128];snprintf(path,sizeof path,"/v1/auth/handoff/%s",s.code);json_t *b=json_pack("{s:s}","poll_secret",s.secret),*j=vf_request(&s,"DELETE",path,b,0);json_decref(b);if(j)json_decref(j);}vf_clear(s.secret,sizeof s.secret);vf_clear(s.code,sizeof s.code);stage=0;snprintf(status,sizeof status,"Cancelled");}
 static void open_guild(int dm){char path[160];if(dm)snprintf(path,sizeof path,"/v1/users/@me/channels");else{const char *id=field(json_array_get(guilds,gi),"id");if(!vf_id(id))return;snprintf(path,sizeof path,"/v1/guilds/%s/channels",id);}json_t *j=vf_request(&s,"GET",path,NULL,1);if(!json_is_array(j)){if(j)json_decref(j);err("Channels");return;}json_t *a=json_array();size_t i;json_t *v;json_array_foreach(j,i,v){int type=(int)json_integer_value(json_object_get(v,"type"));if(vf_id(field(v,"id"))&&(type==0||type==1||type==3||type==5))json_array_append(a,v);if(json_array_size(a)>=200)break;}json_decref(j);reset(&channels,a);reset(&messages,NULL);channelid[0]=0;ci=mi=0;focus=1;snprintf(status,sizeof status,"Select a text channel");}
 static void refresh(void){if(!vf_id(channelid))return;char p[128];snprintf(p,sizeof p,"/v1/channels/%s/messages?limit=30",channelid);json_t *j=vf_request(&s,"GET",p,NULL,1);if(!json_is_array(j)){if(j)json_decref(j);err("Messages");return;}reset(&messages,j);mi=0;focus=2;snprintf(status,sizeof status,"Loaded / SELECT refresh / Square compose");}
@@ -33,6 +37,7 @@ static void open_channel(void){const char *id=field(json_array_get(channels,ci),
 static void send_msg(const char *msg){if(!vf_id(channelid)||!*msg)return;char p[128];snprintf(p,sizeof p,"/v1/channels/%s/messages",channelid);json_t *b=json_pack("{s:s,s:{s:[]}}","content",msg,"allowed_mentions","parse");if(!b)return;json_t *j=vf_request(&s,"POST",p,b,1);json_decref(b);if(!j){err("Send failed; not retried");return;}json_decref(j);refresh();}
 static const char *ch_name(json_t *c){const char *name=field(c,"name");if(*name)return name;name=field(json_array_get(json_object_get(c,"recipients"),0),"username");return *name?name:"Direct message";}
 static void draw(void){
+ if(stage==2){vita2d_set_clear_color(COL_CHAT);vita2d_start_drawing();vita2d_clear_screen();if(browser_video_modal_active())browser_video_modal_draw();else browser_draw();vita2d_end_drawing();inlinekbd_present();vita2d_swap_buffers();return;}
  vita2d_set_clear_color(COL_CHAT);vita2d_start_drawing();vita2d_clear_screen();
  ui_rect(0,0,960,52,COL_TOPBAR);ui_avatar_placeholder(30,26,19,"F",COL_BLURPLE);ui_text_bold(59,12,FS_TITLE,COL_TEXT_BRIGHT,"VitaFlux");ui_text_clip(680,16,FS_SMALL,COL_TEXT_MUTED,stage==2?user:"Independent Fluxer client",260);
  if(stage<2){ui_rounded_rect(120,100,720,320,14,COL_ELEVATED);ui_text_bold(150,130,FS_TITLE,COL_TEXT_BRIGHT,stage==1?"Link this device":"Connect to Fluxer");ui_text_clip(150,185,FS_BODY,COL_TEXT,status,660);if(stage==1){ui_text_bold(150,230,38,COL_BLURPLE,s.code);ui_text(150,300,FS_SMALL,COL_TEXT_MUTED,"Enter this code on your signed-in Fluxer device.");ui_text(150,330,FS_SMALL,COL_TEXT_MUTED,"X Check approval / O Cancel");}else ui_text(150,245,FS_BODY,COL_TEXT_MUTED,"X Start secure sign-in");}
@@ -50,13 +55,20 @@ static void draw(void){
 int main(void){
  vf_log_init();console_logf("[ui] startup");
  if(vita2d_init()<0)return 1;char a[256],b[256],c[256];net_app_path(a,sizeof a,"data/fonts/Inter-Regular.ttf");net_app_path(b,sizeof b,"data/fonts/Inter-SemiBold.ttf");net_app_path(c,sizeof c,"data/emoji_atlas.png");if(!ui_init(a,b,c)){vita2d_fini();return 1;}
- theme_apply_all();g_pal.blurple=RGBA8(88,135,255,255);int net=net_init();console_logf("[net] init=%d",net);if(net<0)snprintf(status,sizeof status,"Network init failed");unsigned prev=0;int run=1;
+ settings_load();int net=net_init();console_logf("[net] init=%d",net);if(net<0)snprintf(status,sizeof status,"Network init failed");unsigned prev=0;int run=1;int down=0,sx=0,sy=0,py=0,drag=0;sceCtrlSetSamplingMode(SCE_CTRL_MODE_ANALOG);sceTouchSetSamplingState(SCE_TOUCH_PORT_FRONT,SCE_TOUCH_SAMPLING_STATE_START);
  while(run){SceCtrlData p={0};sceCtrlPeekBufferPositive(0,&p,1);unsigned e=p.buttons&~prev;prev=p.buttons;
- if(inlinekbd_active()){int result=inlinekbd_pump();if(result==1&&compose)send_msg(inlinekbd_text());if(result){compose=0;inlinekbd_wipe();}}
- else if(stage<2){if(e&SCE_CTRL_CIRCLE){if(stage==1)cancel();else run=0;}else if(e&SCE_CTRL_CROSS&&net>=0){if(stage==0)begin();else poll();}}
- else{if(e&SCE_CTRL_CIRCLE){run=0;}if(e&SCE_CTRL_LTRIGGER)focus=(focus+2)%3;if(e&SCE_CTRL_RTRIGGER)focus=(focus+1)%3;int d=(e&SCE_CTRL_UP)?-1:(e&SCE_CTRL_DOWN)?1:0;int *idx=focus==0?&gi:focus==1?&ci:&mi;int n=count(focus==0?guilds:focus==1?channels:messages);if(d&&n){*idx+=d;if(*idx<0)*idx=0;if(*idx>=n)*idx=n-1;}
- if(e&SCE_CTRL_CROSS){if(focus==0)open_guild(0);else if(focus==1)open_channel();}
- if(e&SCE_CTRL_TRIANGLE)open_guild(1);if(e&SCE_CTRL_SELECT){if(channelid[0])refresh();else guild_list();}if(e&SCE_CTRL_SQUARE&&channelid[0]){compose=inlinekbd_open("");}if(e&SCE_CTRL_START){light=!light;theme_set(light);g_pal.blurple=RGBA8(88,135,255,255);}}
- draw();}
+ if(stage<2){if(e&SCE_CTRL_CIRCLE){if(stage==1)cancel();else run=0;}else if(e&SCE_CTRL_CROSS&&net>=0){if(stage==0)begin();else poll();}}
+ else{
+ browser_gpu_maintenance();
+ SceTouchData t={0};int touch=sceTouchPeek(SCE_TOUCH_PORT_FRONT,&t,1)>0&&t.reportNum>0;
+ if(browser_video_modal_active()){browser_video_modal_input(e,touch?t.report[0].x/2:0,touch?t.report[0].y/2:0,touch&&!down);down=touch;}
+ else if(!inlinekbd_active()){
+ if(e&SCE_CTRL_SELECT)vf_browser_refresh();else browser_input(e,p.buttons,(int)p.ly-128);
+ if(touch){int x=t.report[0].x/2,y=t.report[0].y/2;if(!down){sx=x;sy=py=y;drag=0;}else if(abs(y-sy)>10){drag=1;browser_touch(x,y,y-py,false);py=y;}}else if(down&&!drag)browser_touch(sx,sy,0,true);down=touch;
+ }else{if(touch&&!down&&!inlinekbd_system_modal())inlinekbd_format_touch(t.report[0].x/2,t.report[0].y/2);down=touch;}
+ if(browser_wants_logout()||browser_wants_add_account()){run=0;}
+ }
+ draw();if(stage==2)browser_ime_pump();}
+ if(stage==2){console_logf("[ui] exit");sceKernelExitProcess(0);return 0;}
  if(stage==1)cancel();if(s.token[0]){json_t *j=vf_request(&s,"POST","/v1/auth/logout",NULL,1);if(j)json_decref(j);}vf_clear(&s,sizeof s);reset(&guilds,NULL);reset(&channels,NULL);reset(&messages,NULL);inlinekbd_close();if(net>=0)net_finish();ui_fini();vita2d_fini();console_logf("[ui] exit");sceKernelExitProcess(0);return 0;
 }
