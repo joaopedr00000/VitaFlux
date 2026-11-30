@@ -68,3 +68,26 @@ s=s[:a]+'''extern "C" int vf_rtc_cleanup_checked(void) {
 }
 void rtcCleanup() { (void)vf_rtc_cleanup_checked(); }'''+s[b:]
 p.write_text(s)
+
+# Monotonic Vita timer for Mbed TLS; wall clock changes cannot alter DTLS delays.
+p=mb/'library/timing.c'
+change(p,'#if !defined(_WIN32) && !defined(MBEDTLS_PLATFORM_IS_UNIXLIKE)', '#if !defined(_WIN32) && !defined(MBEDTLS_PLATFORM_IS_UNIXLIKE) && !defined(__vita__)')
+change(p,'#if defined(_WIN32) && !defined(EFIX64) && !defined(EFI32)', '''#if defined(__vita__)
+#include <psp2/kernel/processmgr.h>
+#include <stdint.h>
+#include <string.h>
+#elif defined(_WIN32) && !defined(EFIX64) && !defined(EFI32)''')
+# Only the second occurrence remains unchanged after the platform-header patch.
+change(p,'#if defined(_WIN32) && !defined(EFIX64) && !defined(EFI32)', '''#if defined(__vita__)
+unsigned long mbedtls_timing_get_timer(struct mbedtls_timing_hr_time *val, int reset)
+{
+    uint64_t now = sceKernelGetProcessTimeWide(), start = 0;
+    if (reset) {
+        memcpy(val, &now, sizeof now);
+        return 0;
+    }
+    memcpy(&start, val, sizeof start);
+    uint64_t ms = now >= start ? (now - start) / 1000u : 0;
+    return ms > 0xffffffffu ? 0xfffffffful : (unsigned long) ms;
+}
+#elif defined(_WIN32) && !defined(EFIX64) && !defined(EFI32)''')
