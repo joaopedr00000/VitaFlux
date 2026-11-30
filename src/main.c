@@ -25,24 +25,64 @@ void vf_log_init(void);
 unsigned int _newlib_heap_size_user = 192 * 1024 * 1024;
 static vf_session s;
 static json_t *guilds,*channels,*messages;
-static char status[160]="Press X to connect",user[96],channelid[24];
+static char status[160]="Connecting to Fluxer...",user[96],channelid[24];
 static int stage=0,focus=0,gi=0,ci=0,mi=0,light=0,compose=0;
-static unsigned long long last_poll;
-static int vault_ok, resume_once;
+static int vault_ok;
 static int enter_home(void){char ca[256];net_app_path(ca,sizeof ca,"data/cacert.pem");if(vf_port_start(&s,ca)<0){snprintf(status,sizeof status,"UI initialization failed; saved session retained");stage=0;return 0;}imagecache_init(ca);console_logf("[media] image cache started");stage=2;return 1;}
-static void resume_saved(void){
- if(!vf_token(s.token))return;
- console_logf("[vault] restoring session");
- if(!vf_discover(&s)){snprintf(status,sizeof status,"Saved login kept. X retry connection.");return;}
- json_t *j=vf_request(&s,"GET","/v1/users/@me",NULL,1);
- if(j&&json_is_object(j)){json_decref(j);console_logf("[vault] session accepted");enter_home();return;}if(j)json_decref(j);
- if(s.http==401){console_logf("[vault] session rejected HTTP 401");tokenstore_clear();vf_clear(s.token,sizeof s.token);snprintf(status,sizeof status,"Session expired. X link again.");}
- else{console_logf("[vault] restore deferred HTTP=%ld",s.http);snprintf(status,sizeof status,"Saved login kept. X retry connection.");}
+/* Login requests run on a worker; UI and vault ownership remain on main. */
+static vf_session auth_copy;
+static SceUID auth_thread=-1;
+static int auth_done,auth_result,auth_kind,auth_cancelled,auth_auto=1,auth_failures;
+static unsigned long long auth_next;
+static unsigned long long clock_ms(void){return sceKernelGetProcessTimeWide()/1000ull;}
+enum {AUTH_RESUME=1,AUTH_BEGIN,AUTH_POLL};
+static int auth_worker(SceSize n,void *arg){
+ (void)n;(void)arg;json_t *j=NULL,*body=NULL;int result=-1;
+ if(auth_kind==AUTH_RESUME){
+  if(vf_discover(&auth_copy)){j=vf_request(&auth_copy,"GET","/v1/users/@me",NULL,1);if(json_is_object(j))result=1;else if(auth_copy.http==401)result=-2;}
+ }else if(auth_kind==AUTH_BEGIN){
+  if(vf_discover(&auth_copy)){body=json_object();if(body)j=vf_request(&auth_copy,"POST","/v1/auth/handoff/initiate",body,0);if(j&&vf_handoff(&auth_copy,j))result=1;}
+ }else{
+  char path[128];snprintf(path,sizeof path,"/v1/auth/handoff/%s/status",auth_copy.code);
+  body=json_pack("{s:s}","poll_secret",auth_copy.secret);
+  if(body)j=vf_request(&auth_copy,"POST",path,body,0);
+  if(j)result=vf_poll(&auth_copy,j);else if(auth_copy.http==404||auth_copy.http==410)result=-2;
+ }
+ if(j)json_decref(j);if(body)json_decref(body);
+ auth_result=result;__atomic_store_n(&auth_done,1,__ATOMIC_RELEASE);return 0;
 }
-static void persist_login(void){
- int saved=vault_ok&&tokenstore_save(s.token);
- console_logf("[vault] save result=%d",saved);
- if(enter_home()&&!saved)browser_notify("Session not saved: check storage and log.txt");
+static void auth_start(int kind){
+ if(auth_thread>=0)return;
+ auth_copy=s;auth_kind=kind;auth_cancelled=0;__atomic_store_n(&auth_done,0,__ATOMIC_RELEASE);
+ auth_thread=sceKernelCreateThread("vf_auth",auth_worker,0x60,0x40000,0,0,NULL);
+ if(auth_thread<0||sceKernelStartThread(auth_thread,0,NULL)<0){if(auth_thread>=0)sceKernelDeleteThread(auth_thread);auth_thread=-1;vf_clear(&auth_copy,sizeof auth_copy);auth_next=clock_ms()+5000;return;}
+ if(kind!=AUTH_POLL)snprintf(status,sizeof status,kind==AUTH_RESUME?"Restoring saved session...":"Connecting to Fluxer...");
+}
+static void auth_tick(void){
+ unsigned long long now=clock_ms();
+ if(auth_thread>=0){
+  if(!__atomic_load_n(&auth_done,__ATOMIC_ACQUIRE))return;
+  sceKernelWaitThreadEnd(auth_thread,NULL,NULL);sceKernelDeleteThread(auth_thread);auth_thread=-1;
+  int kind=auth_kind,rc=auth_result;
+  if(auth_cancelled){vf_clear(&auth_copy,sizeof auth_copy);return;}
+  s=auth_copy;vf_clear(&auth_copy,sizeof auth_copy);
+  if(rc==1){
+   auth_failures=0;
+   if(kind==AUTH_BEGIN){stage=1;auth_next=now+2500;snprintf(status,sizeof status,"Approve on an already signed-in Fluxer device");return;}
+   if(kind==AUTH_POLL){int saved=vault_ok&&tokenstore_save(s.token);console_logf("[vault] save result=%d",saved);if(enter_home()&&!saved)browser_notify("Session not saved: check storage and log.txt");}
+   else{console_logf("[vault] session accepted");enter_home();}
+   auth_next=now+5000;return;
+  }
+  if(kind==AUTH_RESUME&&rc==-2){tokenstore_clear();vf_clear(s.token,sizeof s.token);auth_next=now+1000;snprintf(status,sizeof status,"Session expired. Linking again...");return;}
+  if(kind==AUTH_POLL&&rc==-2){stage=0;vf_clear(s.secret,sizeof s.secret);vf_clear(s.code,sizeof s.code);auth_auto=0;snprintf(status,sizeof status,"Sign-in ended. X to link again.");return;}
+  if(kind==AUTH_POLL&&rc==0){auth_failures=0;auth_next=now+2500;snprintf(status,sizeof status,"Waiting for approval automatically...");return;}
+  if(auth_failures<5)auth_failures++;unsigned delay=2000u<<auth_failures;if(delay>30000)delay=30000;
+  auth_next=now+delay;if(s.blocked_until>auth_next)auth_next=s.blocked_until;
+  snprintf(status,sizeof status,"Connection interrupted. Retrying automatically.");
+  console_logf("[auth] retry HTTP=%ld",s.http);
+ }
+ if(!auth_auto||stage>=2||now<auth_next)return;
+ auth_start(stage==1?AUTH_POLL:vf_token(s.token)?AUTH_RESUME:AUTH_BEGIN);
 }
 
 static const char *field(json_t *j,const char *k){const char *v=json_string_value(json_object_get(j,k));return v?v:"";}
@@ -50,9 +90,7 @@ static int count(json_t *j){size_t n=json_array_size(j);return n>200?200:(int)n;
 static void reset(json_t **p,json_t *v){if(*p)json_decref(*p);*p=v;}
 static void err(const char *what){if(s.http==-10)snprintf(status,sizeof status,"%s: Wi-Fi disconnected",what);else if(s.http==-12)snprintf(status,sizeof status,"%s: invalid server document",what);else if(s.http<0)snprintf(status,sizeof status,"%s: network error %ld (see log.txt)",what,s.http);else snprintf(status,sizeof status,"%s: HTTP %ld",what,s.http);if(s.http==401&&s.token[0]){vf_clear(s.token,sizeof s.token);stage=0;reset(&guilds,NULL);reset(&channels,NULL);reset(&messages,NULL);}}
 static void guild_list(void){json_t *j=vf_request(&s,"GET","/v1/users/@me/guilds",NULL,1);if(!json_is_array(j)){if(j)json_decref(j);err("Communities");return;}reset(&guilds,j);gi=ci=mi=0;stage=2;snprintf(status,sizeof status,"Connected / X opens community");}
-static void begin(void){if(!vf_discover(&s)){err("Discovery");return;}json_t *b=json_object(),*j=vf_request(&s,"POST","/v1/auth/handoff/initiate",b,0);json_decref(b);if(!j||!vf_handoff(&s,j)){if(j)json_decref(j);err("Sign-in initiation");return;}json_decref(j);stage=1;last_poll=0;snprintf(status,sizeof status,"Approve on an already signed-in Fluxer device");}
-static void poll(void){unsigned long long t=sceKernelGetProcessTimeWide()/1000ull;if(last_poll&&t-last_poll<2500)return;last_poll=t;char path[128];snprintf(path,sizeof path,"/v1/auth/handoff/%s/status",s.code);json_t *b=json_pack("{s:s}","poll_secret",s.secret),*j=vf_request(&s,"POST",path,b,0);json_decref(b);if(!j){err("Check approval");return;}int rc=vf_poll(&s,j);json_decref(j);if(rc==0){snprintf(status,sizeof status,"Still pending. Press X after approval.");return;}if(rc<0){stage=0;vf_clear(s.secret,sizeof s.secret);vf_clear(s.code,sizeof s.code);snprintf(status,sizeof status,"Sign-in ended; start again.");return;}persist_login();}
-static void cancel(void){if(s.code[0]&&s.secret[0]){char path[128];snprintf(path,sizeof path,"/v1/auth/handoff/%s",s.code);json_t *b=json_pack("{s:s}","poll_secret",s.secret),*j=vf_request(&s,"DELETE",path,b,0);json_decref(b);if(j)json_decref(j);}vf_clear(s.secret,sizeof s.secret);vf_clear(s.code,sizeof s.code);stage=0;snprintf(status,sizeof status,"Cancelled");}
+static void cancel(void){auth_auto=0;auth_cancelled=1;vf_clear(s.secret,sizeof s.secret);vf_clear(s.code,sizeof s.code);stage=0;snprintf(status,sizeof status,"Cancelled. X to link again.");}
 static void open_guild(int dm){char path[160];if(dm)snprintf(path,sizeof path,"/v1/users/@me/channels");else{const char *id=field(json_array_get(guilds,gi),"id");if(!vf_id(id))return;snprintf(path,sizeof path,"/v1/guilds/%s/channels",id);}json_t *j=vf_request(&s,"GET",path,NULL,1);if(!json_is_array(j)){if(j)json_decref(j);err("Channels");return;}json_t *a=json_array();size_t i;json_t *v;json_array_foreach(j,i,v){int type=(int)json_integer_value(json_object_get(v,"type"));if(vf_id(field(v,"id"))&&(type==0||type==1||type==3||type==5))json_array_append(a,v);if(json_array_size(a)>=200)break;}json_decref(j);reset(&channels,a);reset(&messages,NULL);channelid[0]=0;ci=mi=0;focus=1;snprintf(status,sizeof status,"Select a text channel");}
 static void refresh(void){if(!vf_id(channelid))return;char p[128];snprintf(p,sizeof p,"/v1/channels/%s/messages?limit=30",channelid);json_t *j=vf_request(&s,"GET",p,NULL,1);if(!json_is_array(j)){if(j)json_decref(j);err("Messages");return;}reset(&messages,j);mi=0;focus=2;snprintf(status,sizeof status,"Loaded / SELECT refresh / Square compose");}
 static void open_channel(void){const char *id=field(json_array_get(channels,ci),"id");if(!vf_id(id))return;snprintf(channelid,sizeof channelid,"%s",id);refresh();}
@@ -76,7 +114,7 @@ static void draw(void){
  }
  vita2d_set_clear_color(COL_CHAT);vita2d_start_drawing();vita2d_clear_screen();
  ui_rect(0,0,960,52,COL_TOPBAR);ui_avatar_placeholder(30,26,19,"F",COL_BLURPLE);ui_text_bold(59,12,FS_TITLE,COL_TEXT_BRIGHT,"VitaFlux");ui_text_clip(680,16,FS_SMALL,COL_TEXT_MUTED,stage==2?user:"Independent Fluxer client",260);
- if(stage<2){ui_rounded_rect(120,100,720,320,14,COL_ELEVATED);ui_text_bold(150,130,FS_TITLE,COL_TEXT_BRIGHT,stage==1?"Link this device":"Connect to Fluxer");ui_text_clip(150,185,FS_BODY,COL_TEXT,status,660);if(stage==1){ui_text_bold(150,230,38,COL_BLURPLE,s.code);ui_text(150,300,FS_SMALL,COL_TEXT_MUTED,"Enter this code on your signed-in Fluxer device.");ui_text(150,330,FS_SMALL,COL_TEXT_MUTED,"X Check approval / O Cancel");}else ui_text(150,245,FS_BODY,COL_TEXT_MUTED,vf_token(s.token)?"X Retry saved session":"X Start secure sign-in");}
+ if(stage<2){ui_rounded_rect(120,100,720,320,14,COL_ELEVATED);ui_text_bold(150,130,FS_TITLE,COL_TEXT_BRIGHT,stage==1?"Link this device":"Connect to Fluxer");ui_text_clip(150,185,FS_BODY,COL_TEXT,status,660);if(stage==1){ui_text_bold(150,230,38,COL_BLURPLE,s.code);ui_text(150,300,FS_SMALL,COL_TEXT_MUTED,"Enter this code on your signed-in Fluxer device.");ui_text(150,330,FS_SMALL,COL_TEXT_MUTED,"Approval checked automatically / O Cancel");}else ui_text(150,245,FS_BODY,COL_TEXT_MUTED,auth_auto?"Connecting automatically...":"X Start secure sign-in");}
  else{ui_rect(0,52,76,447,COL_GUILDBAR);ui_rect(76,52,234,447,COL_SIDEBAR);ui_rect(310,52,650,46,COL_TOPBAR);
   int gt=gi>6?gi-6:0;for(int i=gt;i<count(guilds)&&i<gt+7;i++){int y=84+(i-gt)*56;json_t *g=json_array_get(guilds,i);if(i==gi&&focus==0)ui_rounded_rect(5,y-24,65,49,8,COL_SELECTED);ui_avatar_placeholder(37,y,20,field(g,"name"),i==gi?COL_BLURPLE:COL_ELEVATED);}
   ui_text_bold_clip(90,67,FS_HEADER,COL_TEXT_BRIGHT,field(json_array_get(guilds,gi),"name"),210);
@@ -93,9 +131,9 @@ int main(void){
  sceKernelChangeThreadCpuAffinityMask(sceKernelGetThreadId(),SCE_KERNEL_CPU_MASK_USER_0);
  if(vita2d_init_advanced_with_msaa(16*1024*1024,SCE_GXM_MULTISAMPLE_2X)<0){console_logf("[gpu] init failed");return 1;}
  console_logf("[gpu] pool=16 MiB MSAA=2x");char a[256],b[256],c[256];net_app_path(a,sizeof a,"data/fonts/Inter-Regular.ttf");net_app_path(b,sizeof b,"data/fonts/Inter-SemiBold.ttf");net_app_path(c,sizeof c,"data/emoji_atlas.png");if(!ui_init(a,b,c)){vita2d_fini();return 1;}
- settings_load();vault_ok=storage_prepare()&&tokenstore_open(NULL,true);console_logf("[vault] open result=%d",vault_ok);if(vault_ok&&tokenstore_load(s.token,sizeof s.token)&&vf_token(s.token)){resume_once=1;snprintf(status,sizeof status,"Restoring saved session...");}else{vf_clear(s.token,sizeof s.token);if(!vault_ok)snprintf(status,sizeof status,"Storage unavailable; login may be temporary");}int net=net_init();console_logf("[net] init=%d",net);if(net<0)snprintf(status,sizeof status,"Network init failed");unsigned prev=0;int run=1;int down=0,sx=0,sy=0,py=0,drag=0;sceCtrlSetSamplingMode(SCE_CTRL_MODE_ANALOG);sceTouchSetSamplingState(SCE_TOUCH_PORT_FRONT,SCE_TOUCH_SAMPLING_STATE_START);
+ settings_load();vault_ok=storage_prepare()&&tokenstore_open(NULL,true);console_logf("[vault] open result=%d",vault_ok);if(vault_ok&&tokenstore_load(s.token,sizeof s.token)&&vf_token(s.token)){snprintf(status,sizeof status,"Restoring saved session...");}else{vf_clear(s.token,sizeof s.token);if(!vault_ok)snprintf(status,sizeof status,"Storage unavailable; login may be temporary");}int net=net_init();console_logf("[net] init=%d",net);if(net<0)snprintf(status,sizeof status,"Network init failed");unsigned prev=0;int run=1;int down=0,sx=0,sy=0,py=0,drag=0;sceCtrlSetSamplingMode(SCE_CTRL_MODE_ANALOG);sceTouchSetSamplingState(SCE_TOUCH_PORT_FRONT,SCE_TOUCH_SAMPLING_STATE_START);
  while(run){SceCtrlData p={0};sceCtrlPeekBufferPositive(0,&p,1);unsigned e=p.buttons&~prev;prev=p.buttons;
- if(stage<2){if(e&SCE_CTRL_CIRCLE){if(stage==1)cancel();else run=0;}else if(e&SCE_CTRL_CROSS&&net>=0){if(stage==0){if(vf_token(s.token))resume_saved();else begin();}else poll();}}
+ if(stage<2){if(e&SCE_CTRL_CIRCLE){if(stage==1||auth_thread>=0)cancel();else run=0;}else if(e&SCE_CTRL_CROSS){auth_auto=1;auth_next=0;}if(net>=0)auth_tick();}
  else{
  store_lock();int ready=store_ready();store_unlock();
  if(!ready){draw();sceKernelDelayThread(16000);continue;}
@@ -117,7 +155,7 @@ int main(void){
  }else{if(touch&&!down&&!inlinekbd_system_modal())inlinekbd_format_touch(t.report[0].x/2,t.report[0].y/2);down=touch;}
  if(browser_wants_logout()){char check[512]={0};if(vault_ok)tokenstore_clear();if(vault_ok&&tokenstore_load(check,sizeof check)){vf_clear(check,sizeof check);browser_notify("Could not clear saved session; try again");}else{vf_clear(check,sizeof check);console_logf("[vault] explicit logout");json_t *j=vf_request(&s,"POST","/v1/auth/logout",NULL,1);if(j)json_decref(j);run=0;}}else if(browser_wants_add_account()){browser_notify("Account switching not available yet");}
  }
- draw();if(stage==2)browser_ime_pump();if(resume_once&&stage==0&&net>=0){resume_once=0;resume_saved();}}
+ draw();if(stage==2)browser_ime_pump();}
  if(stage==2){tokenstore_lock();vf_clear(&s,sizeof s);console_logf("[ui] exit");sceKernelExitProcess(0);return 0;}
- if(stage==1)cancel();tokenstore_lock();vf_clear(&s,sizeof s);reset(&guilds,NULL);reset(&channels,NULL);reset(&messages,NULL);inlinekbd_close();if(net>=0)net_finish();ui_fini();vita2d_fini();console_logf("[ui] exit");sceKernelExitProcess(0);return 0;
+ if(auth_thread>=0){auth_cancelled=1;sceKernelWaitThreadEnd(auth_thread,NULL,NULL);sceKernelDeleteThread(auth_thread);vf_clear(&auth_copy,sizeof auth_copy);}if(stage==1)cancel();tokenstore_lock();vf_clear(&s,sizeof s);reset(&guilds,NULL);reset(&channels,NULL);reset(&messages,NULL);inlinekbd_close();if(net>=0)net_finish();ui_fini();vita2d_fini();console_logf("[ui] exit");sceKernelExitProcess(0);return 0;
 }

@@ -5,6 +5,7 @@
 #include "ui/browser.h"
 #include "console.h"
 #include <psp2/kernel/threadmgr.h>
+#include <psp2/kernel/processmgr.h>
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -73,13 +74,14 @@ static int history(const char *cid,const char *anchor,unsigned gen,int older){
 }
 int discord_get_messages(const char *cid,const char *around,const char *token,const char *ca,unsigned gen){return history(cid,around,gen,0);}
 int discord_get_messages_before(const char *cid,const char *before,const char *token,const char *ca,unsigned gen){return history(cid,before,gen,1);}
+static void upsert_msg(const message *m);
 static int send(const char *cid,const char *text,const char *reply){
  if(!vf_id(cid)||!text||!*text||(reply&&!vf_id(reply)))return -1;
  char p[128];snprintf(p,sizeof p,"/v1/channels/%s/messages",cid);
  json_t *body=json_pack("{s:s,s:{s:[]}}","content",text,"allowed_mentions","parse");if(!body)return -1;
  if(reply)json_object_set_new(body,"message_reference",json_pack("{s:s,s:s}","message_id",reply,"channel_id",cid));
  int rc;json_t *j=call("POST",p,body,&rc);json_decref(body);
- if(j){message m;parse_message(j,&m);if(vf_id(m.id)){store_lock();if(!strcmp(cid,store_open_channel()))store_push_message(&m);store_unlock();}json_decref(j);}return rc;
+ if(j){message m;parse_message(j,&m);if(vf_id(m.id)){store_lock();if(!strcmp(cid,store_open_channel()))upsert_msg(&m);store_unlock();}json_decref(j);}return rc;
 }
 int discord_send_message(const char *cid,const char *content,const char *token,const char *ca){return send(cid,content,NULL);}
 int discord_send_reply(const char *cid,const char *content,const char *reply,const char *token,const char *ca){return send(cid,content,reply);}
@@ -101,6 +103,58 @@ int discord_open_dm(const char *uid,char *out,size_t cap,const char *token,const
  if(!vf_id(uid)||!out||cap<24)return -1;json_t *body=json_pack("{s:s}","recipient_id",uid);if(!body)return -1;int rc;json_t *j=call("POST","/v1/users/@me/channels",body,&rc);json_decref(body);
  if(j){const char *id=str(j,"id");if(vf_id(id)){cp(out,cap,id);store_lock();if(!store_find_channel(id))add_dm(j);store_unlock();}else rc=-1;json_decref(j);}return rc;
 }
+/* Polling fallback until the Fluxer Gateway is ported. All requests are
+ * read-only and serialized with foreground REST. No history reset. */
+static int idcmp(const char *a,const char *b){size_t x=strlen(a),y=strlen(b);return x!=y?(x>y?1:-1):strcmp(a,b);}
+static void upsert_msg(const message *m){
+ int n=0;message *ms=store_messages(&n);
+ for(int i=0;i<n;i++)if(!strcmp(ms[i].id,m->id)){if(memcmp(&ms[i],m,sizeof *m)){ms[i]=*m;store_touch();}return;}
+ if(!n||idcmp(m->id,ms[n-1].id)>0)store_push_message(m);
+}
+static int sync_chat(void){
+ char cid[24];unsigned gen,rev;int busy;
+ store_lock();cp(cid,sizeof cid,store_open_channel());gen=store_open_generation();rev=store_msg_rev();busy=store_msg_loading();store_unlock();
+ if(busy||!vf_id(cid))return 0;
+ char path[96];snprintf(path,sizeof path,"/v1/channels/%s/messages?limit=50",cid);
+ int rc;json_t *j=call("GET",path,NULL,&rc);
+ if(!json_is_array(j)){if(j)json_decref(j);return rc;}
+ int n=(int)json_array_size(j);if(n>50){json_decref(j);return -1;}
+ /* Reject stale replies if foreground send, reload, or channel switch won. */
+ store_lock();
+ if(gen!=store_open_generation()||strcmp(cid,store_open_channel())||rev!=store_msg_rev()||store_msg_loading()){store_unlock();json_decref(j);return 200;}
+ int count=0;message *ms=store_messages(&count);char newest[24]="";if(count)cp(newest,sizeof newest,ms[count-1].id);
+ // Only reconcile deletions in the authoritative window, never earlier history.
+ const char *low=n?str(json_array_get(j,n-1),"id"):"";
+ if(vf_id(low)){
+  for(int i=count-1;i>=0;i--){if(idcmp(ms[i].id,low)<0)continue;int found=0;for(int k=0;k<n;k++)if(!strcmp(ms[i].id,str(json_array_get(j,k),"id"))){found=1;break;}if(!found){char id[24];cp(id,sizeof id,ms[i].id);store_delete_message(id);}}
+ }else if(!n){store_clear_messages();}
+ int added=0;
+ for(int k=n-1;k>=0;k--){message m;parse_message(json_array_get(j,k),&m);if(!vf_id(m.id))continue;if(!newest[0]||idcmp(m.id,newest)>0)added++;upsert_msg(&m);}
+ if(n){const char *mid=str(json_array_get(j,0),"id");channel *c=store_find_channel(cid);if(c&&vf_id(mid)&&idcmp(mid,c->last_message_id)>0){cp(c->last_message_id,sizeof c->last_message_id,mid);store_touch();}}
+ store_unlock();json_decref(j);if(added)console_logf("[sync] new messages=%d",added);return 200;
+}
+static int sync_dms(void){
+ int rc;json_t *j=call("GET","/v1/users/@me/channels",NULL,&rc);
+ if(!json_is_array(j)){if(j)json_decref(j);return rc;}
+ size_t i;json_t *v;store_lock();
+ json_array_foreach(j,i,v){const char *id=str(v,"id"),*last=str(v,"last_message_id");if(!vf_id(id))continue;channel *c=store_find_channel(id);
+  if(!c){add_dm(v);store_touch();continue;}
+  if(vf_id(last)&&idcmp(last,c->last_message_id)>0){if(strcmp(id,store_open_channel()))store_bump_unread(id,last,false);else{cp(c->last_message_id,sizeof c->last_message_id,last);store_touch();}}
+ }
+ store_unlock();json_decref(j);return 200;
+}
+static int sync_worker(SceSize n,void *arg){
+ (void)n;(void)arg;unsigned delay=5000;unsigned long long nextdm=0;
+ for(;;){
+  sceKernelDelayThread(delay*1000);
+  if(!net_is_connected()){delay=10000;continue;}
+  int rc=sync_chat();unsigned long long now=sceKernelGetProcessTimeWide()/1000ull;
+  if(rc!=429&&rc!=401&&now>=nextdm){int d=sync_dms();nextdm=now+30000;if(d!=200)rc=d;}
+  if(rc==401){console_logf("[sync] session rejected");break;}
+  if(rc==429||rc<0||rc>=500){delay=delay<30000?delay*2:60000;if(delay>60000)delay=60000;}else delay=5000;
+ }
+ return sceKernelExitDeleteThread(0);
+}
 static int bootstrap(SceSize n,void *arg){
  (void)n;(void)arg;int rc;json_t *j=call("GET","/v1/users/@me",NULL,&rc);
  if(j){store_lock();store_set_me(str(j,"username"),str(j,"global_name"),str(j,"id"),str(j,"avatar"));store_unlock();json_decref(j);}
@@ -114,7 +168,7 @@ static int bootstrap(SceSize n,void *arg){
  char p[100];snprintf(p,sizeof p,"/v1/guilds/%s/channels",ids[k]);json_t *a=call("GET",p,NULL,&rc);if(json_is_array(a)){store_lock();guild *g=store_find_guild(ids[k]);if(g){size_t z;json_t *c;json_array_foreach(a,z,c){const char *id=str(c,"id");if(!vf_id(id))continue;store_add_channel(g,id,str(c,"name"),(int)json_integer_value(json_object_get(c,"type")),(int)json_integer_value(json_object_get(c,"position")),str(c,"parent_id"),str(c,"last_message_id"));}}store_touch();store_unlock();}if(a)json_decref(a);if(rc==429||rc==401)break;
  }
  }if(j)json_decref(j);
- store_lock();store_set_ready(true);store_touch();store_unlock();console_logf("[port] bootstrap finished");return sceKernelExitDeleteThread(0);
+ store_lock();store_set_ready(true);store_touch();store_unlock();console_logf("[port] bootstrap finished");SceUID t=sceKernelCreateThread("vf_sync",sync_worker,0x75,0x40000,0,SCE_KERNEL_CPU_MASK_USER_1,NULL);if(t>=0&&sceKernelStartThread(t,0,NULL)<0)sceKernelDeleteThread(t);return sceKernelExitDeleteThread(0);
 }
 int vf_port_start(const vf_session *s,const char *ca){
  session=*s;mux=sceKernelCreateMutex("vf_rest",0,0,NULL);if(mux<0)return -1;store_init();browser_init(s->token,ca);
@@ -141,6 +195,6 @@ int discord_send_bytes(const char *cid,const char *content,const void *data,int 
  const char *headers[]={auth,ct,"Accept: application/json",NULL};unsigned char *out=NULL;int outn=0;long http=0;
  net_lock();int rc=https_request("POST",url,ca,headers,body,n+len+t,&out,&outn,&http,1024*1024);net_unlock();
  vf_clear(auth,sizeof auth);vf_clear(body,(size_t)n+len+t);free(body);
- if(rc==0&&http>=200&&http<300&&out){json_t *j=json_loadb((char*)out,outn,JSON_REJECT_DUPLICATES,NULL);if(j){message m;parse_message(j,&m);if(vf_id(m.id)){store_lock();if(!strcmp(cid,store_open_channel()))store_push_message(&m);store_unlock();}json_decref(j);}}
+ if(rc==0&&http>=200&&http<300&&out){json_t *j=json_loadb((char*)out,outn,JSON_REJECT_DUPLICATES,NULL);if(j){message m;parse_message(j,&m);if(vf_id(m.id)){store_lock();if(!strcmp(cid,store_open_channel()))upsert_msg(&m);store_unlock();}json_decref(j);}}
  if(out){vf_clear(out,outn>0?(size_t)outn:0);free(out);}console_logf("[media] upload HTTP=%ld transport=%d",http,rc);return rc<0?-1:(int)http;
 }
