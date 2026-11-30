@@ -163,7 +163,7 @@ static int tx_worker(SceSize n,void *arg){
  }
  SAVE(&mic_available,0);SAVE(&local_speaking,0);if(mic>=0)sceAudioInReleasePort(mic);opus_encoder_destroy(enc);vf_clear(frame,sizeof frame);vf_clear(input,sizeof input);return 0;
 }
-static int signal(ws_client *w,unsigned field,const void *data,size_t n){
+static int vf_rtc_send_signal(ws_client *w,unsigned field,const void *data,size_t n){
  if(n>SDP_MAX+512)return 0;
  unsigned char *out=malloc(n+16);if(!out)return 0;
  vf_writer x={out,0,n+16,1};vf_put_bytes(&x,field,data,n);int ok=x.ok&&ws_send_binary(w,out,(int)x.n)>=0;vf_clear(out,n+16);free(out);return ok;
@@ -177,7 +177,7 @@ static int send_event(ws_client *w,event *e){
   char *s=j?json_dumps(j,JSON_COMPACT):NULL;if(j)json_decref(j);if(!s){free(buf);return 0;}
   vf_put_text(&x,1,s);vf_put_num(&x,2,(unsigned)e->target);vf_clear(s,strlen(s));free(s);
  }
- int ok=x.ok&&signal(w,(unsigned)e->field,buf,x.n);vf_clear(buf,SDP_MAX+512);free(buf);return ok;
+ int ok=x.ok&&vf_rtc_send_signal(w,(unsigned)e->field,buf,x.n);vf_clear(buf,SDP_MAX+512);free(buf);return ok;
 }
 static int url_escape(char *out,size_t cap,const char *in){
  const char *hex="0123456789ABCDEF";size_t n=0;
@@ -222,7 +222,7 @@ static int join(call *c,vf_span body,ws_client *w){
  /* Add a muted microphone track and wait for the server's acknowledgement before SDP. */
  unsigned char b[128];vf_writer x={b,0,sizeof b,1};vf_put_text(&x,1,c->trackid);vf_put_text(&x,2,"microphone");vf_put_num(&x,3,0);vf_put_num(&x,6,1);vf_put_num(&x,8,2);vf_put_num(&x,13,1);
  console_logf("[rtc] join ice_servers=%d",c->ice_n);c->joined=1;
- return x.ok&&signal(w,4,b,x.n);
+ return x.ok&&vf_rtc_send_signal(w,4,b,x.n);
 }
 static int publish(call *c,vf_span body){
  vf_pb r={.rest=body};char cid[80]="",sid[128]="";int k;
@@ -300,7 +300,7 @@ int vf_native_voice_run(ws_client *w,int (*alive)(void *),void (*ready)(void *),
    c->workers_started=1;
   }
   if(c->workers_started&&!c->media&&LOAD(&c->rx_port)){c->media=1;SAVE(&media_ready,1);SAVE(&deafened,0);ready(opaque);console_logf("[rtc] secure media ready");}
-  if(c->media){int m=LOAD(&muted)||LOAD(&deafened);if(m!=c->last_mute){unsigned char b[160];vf_writer x={b,0,sizeof b,1};vf_put_text(&x,1,c->sid);vf_put_num(&x,2,m);if(!x.ok||!signal(w,5,b,x.n)){result=-8;break;}c->last_mute=m;}}
+  if(c->media){int m=LOAD(&muted)||LOAD(&deafened);if(m!=c->last_mute){unsigned char b[160];vf_writer x={b,0,sizeof b,1};vf_put_text(&x,1,c->sid);vf_put_num(&x,2,m);if(!x.ok||!vf_rtc_send_signal(w,5,b,x.n)){result=-8;break;}c->last_mute=m;}}
   if(c->media&&now()-last>=5000){last=now();console_logf("[rtc] packets tx=%u rx=%u",LOAD(&c->sent),LOAD(&received));}
   if(now()-ping>=5000){ping=now();unsigned char b[16];vf_writer x={b,0,sizeof b,1};vf_put_num(&x,14,ping);if(!x.ok||ws_send_binary(w,b,(int)x.n)<0)break;}
   sceKernelDelayThread(10000);
@@ -319,7 +319,7 @@ int vf_native_voice_run(ws_client *w,int (*alive)(void *),void (*ready)(void *),
  event pending;while(pop(c,&pending))clear_event(&pending);
  for(unsigned i=0;i<EVENT_MAX;i++)clear_event(&c->events[i]);
  if(buf){vf_clear(buf,cap);free(buf);}
- signal(w,8,NULL,0);
+ vf_rtc_send_signal(w,8,NULL,0);
  console_logf("[rtc] transport result=%d tx=%u rx=%u",result,LOAD(&c->sent),LOAD(&received));
  sceKernelDeleteMutex(c->mux);vf_clear(c,sizeof *c);free(c);return result;
 }
