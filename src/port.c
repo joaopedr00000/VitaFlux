@@ -26,6 +26,7 @@
 static void vf_voice_event(const char *event,json_t *d);
 static int vf_voice_drain(ws_client *w);
 static void vf_voice_disconnect(void);
+static void vf_voice_error(json_t *d);
 static vf_session session;
 static SceUID mux=-1;
 static int gw_ready;
@@ -390,7 +391,7 @@ static int gateway_worker(SceSize n,void *arg){
      else if(op==11)awaiting=0;
      else if(op==1)next=now;
      else if(op==7||op==9)close=1;
-     else if(op==4000){console_logf("[voice] gateway error opcode=%d",op);}
+     else if(op==12){vf_voice_error(d);}
      json_decref(j);if(close)break;
     }
     if(interval&&now>=next){if(awaiting)break;json_t *hb=json_object();if(!hb)break;json_object_set_new(hb,"op",json_integer(1));json_object_set_new(hb,"d",seq<0?json_null():json_integer(seq));if(ws_json(w,hb)<0)break;awaiting=1;next=now+interval;}
@@ -444,7 +445,7 @@ int discord_discover(const char *query,discord_discovery_guild *out,int cap,cons
  * No microphone capture or WebRTC media until the native media backend exists.
  * The gateway worker owns all call network operations. */
 enum {VL_IDLE,VL_QUEUED,VL_JOINING,VL_PROBE,VL_SIGNAL_OK,VL_FAILED,VL_LEAVING};
-static int vl_state,vl_pending,vl_outgoing,vl_ring_sent,vl_epoch,vl_probe_busy;
+static int vl_state,vl_pending,vl_outgoing,vl_ring_sent,vl_epoch,vl_probe_busy,vl_error;
 static unsigned long long vl_deadline,vl_incoming_until;
 static char vl_guild[24],vl_channel[24],vl_conn[129],vl_incoming[24],vl_decline[24];
 static char vl_me[24];
@@ -458,7 +459,7 @@ static int vl_start(const char *gid,const char *cid,int outgoing){
  if(!vl_is_ready()||!vf_id(cid)||(gid&&*gid&&!vf_id(gid)))return -1;
  store_lock();char me[24];cp(me,sizeof me,store_me_id());store_unlock();if(!vf_id(me))return -1;
  vl_lock();if(vl_state!=VL_IDLE||vl_probe_busy){vl_unlock();return -1;}
- cp(vl_me,sizeof vl_me,me);cp(vl_channel,sizeof vl_channel,cid);cp(vl_guild,sizeof vl_guild,gid?gid:"");vl_conn[0]=0;vl_incoming[0]=0;vl_peer_n=0;vl_outgoing=outgoing;vl_ring_sent=0;vl_epoch++;vl_state=VL_QUEUED;vl_pending=1;vl_deadline=gw_now()+35000;vl_unlock();return 0;
+ cp(vl_me,sizeof vl_me,me);cp(vl_channel,sizeof vl_channel,cid);cp(vl_guild,sizeof vl_guild,gid?gid:"");vl_conn[0]=0;vl_incoming[0]=0;vl_peer_n=0;vl_outgoing=outgoing;vl_ring_sent=0;vl_error=0;vl_epoch++;vl_state=VL_QUEUED;vl_pending=1;vl_deadline=gw_now()+35000;vl_unlock();return 0;
 }
 int voice_join(const char *gid,const char *cid,const char *t,const char *ca){return vl_start(gid,cid,0);}
 int voice_join_private(const char *cid,const char *t,const char *ca){return vl_start("",cid,1);}
@@ -469,8 +470,8 @@ int voice_connected(void){return 0;} /* never claim media connected */
 int voice_media_ready(void){return 0;}
 int voice_outgoing_waiting(void){return 0;} /* UI shows lab phase, not a false ringing status */
 const char *voice_channel_id(void){static char snapshot[24];if(gw_commands<0)return "";vl_lock();cp(snapshot,sizeof snapshot,vl_channel);vl_unlock();return snapshot;}
-const char *voice_status(void){if(gw_commands<0)return "Gateway unavailable";vl_lock();int state=vl_state;vl_unlock();
- switch(state){case VL_QUEUED:return "LAB: preparing call (no audio)";case VL_JOINING:return "LAB: waiting for voice grant";case VL_PROBE:return "LAB: testing LiveKit TLS";case VL_SIGNAL_OK:return "LAB: LiveKit signal OK - no audio";case VL_FAILED:return "LAB: failed - see log.txt";case VL_LEAVING:return "LAB: disconnecting";default:return "Voice lab inactive";}
+const char *voice_status(void){if(gw_commands<0)return "Gateway unavailable";vl_lock();int state=vl_state,error=vl_error;vl_unlock();
+ switch(state){case VL_QUEUED:return "LAB: preparing call (no audio)";case VL_JOINING:return "LAB: waiting for voice grant";case VL_PROBE:return "LAB: testing LiveKit TLS";case VL_SIGNAL_OK:return "LAB: LiveKit signal OK - no audio";case VL_FAILED:return error==1?"LAB: voice permission denied":error==2?"LAB: channel full":error==3?"LAB: P2P not supported":error==4?"LAB: encryption required":error==5?"LAB: voice grant failed":"LAB: failed - see log.txt";case VL_LEAVING:return "LAB: disconnecting";default:return "Voice lab inactive";}
 }
 int voice_ping_ms(void){return -1;}
 void voice_set_muted(int muted){(void)muted;} /* no native media yet */
@@ -579,3 +580,14 @@ static int vf_voice_drain(ws_client *w){
  return 0;
 }
 static void vf_voice_disconnect(void){if(gw_commands<0)return;vl_lock();vl_reset();vl_incoming[0]=vl_decline[0]=0;vl_unlock();}
+
+static void vf_voice_error(json_t *d){
+ const char *code=str(d,"code");int e=6;
+ if(!strcmp(code,"VOICE_PERMISSION_DENIED"))e=1;
+ else if(!strcmp(code,"VOICE_CHANNEL_FULL")||!strcmp(code,"VOICE_CONNECTION_LIMIT_REACHED"))e=2;
+ else if(!strcmp(code,"VOICE_P2P_CONSENT_REQUIRED")||!strcmp(code,"VOICE_P2P_UNAVAILABLE"))e=3;
+ else if(!strcmp(code,"VOICE_E2EE_REQUIRED"))e=4;
+ else if(!strcmp(code,"VOICE_TOKEN_FAILED"))e=5;
+ console_logf("[voice] gateway refusal class=%d",e);
+ vl_lock();if(vl_state==VL_JOINING){vl_error=e;vl_state=VL_FAILED;vl_deadline=gw_now()+8000;}vl_unlock();
+}
