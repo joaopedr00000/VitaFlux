@@ -11,6 +11,8 @@
 #include <stdlib.h>
 #include <strings.h>
 #include "media_policy.h"
+#include "upload_path.h"
+#include <psp2/apputil.h>
 #include "tls/https_get.h"
 #include "net_common.h"
 #include <psp2/kernel/rng.h>
@@ -231,20 +233,40 @@ static int multipart_send(const char *cid,const char *content,const void *data,S
 int discord_send_bytes(const char *cid,const char *content,const void *data,int len,const char *filename,const char *token,const char *ca){
  (void)token;vf_upload_reset();return multipart_send(cid,content,data,-1,len,filename,ca,NULL);
 }
-static int upload_file(const char *cid,const char *content,const char *path,const char *ca,discord_upload_progress progress){
- if(!vf_id(cid)||!path||strncmp(path,"ux0:",4)||strstr(path,"/../")||strpbrk(path,"\r\n")){console_logf("[upload] invalid path");return -1;}
- SceIoStat st;memset(&st,0,sizeof st);int sr=sceIoGetstat(path,&st);
- if(sr<0){console_logf("[upload] stat failed rc=%d",sr);return -1;}
- if(!SCE_S_ISREG(st.st_mode)||st.st_size<=0){console_logf("[upload] not regular file");return -1;}
- if(st.st_size>VF_UPLOAD_LIMIT){console_logf("[upload] size limit exceeded");return -2;}
- const char *base=strrchr(path,'/');base=base?base+1:path+4;char file[64];size_t j=0;
+/* Mount the public photo library only when opening the gallery. */
+static int photo_initialized;
+int vf_photo_mount(void){
+ if(!photo_initialized){
+  SceAppUtilInitParam init={0};SceAppUtilBootParam boot={0};
+  int rc=sceAppUtilInit(&init,&boot);console_logf("[photo] apputil init rc=%d",rc);photo_initialized=1;
+ }
+ int rc=sceAppUtilPhotoMount();console_logf("[photo] mount rc=%d",rc);return rc;
+}
+static int upload_file(const char *cid,const char *path_content,const char *path,const char *ca,discord_upload_progress progress){
+ if(!vf_id(cid)){console_logf("[upload] invalid channel");return -1;}
+ char normalized[1024];int kind=vf_upload_path(path,normalized,sizeof normalized);
+ if(!kind){console_logf("[upload] path rejected class=%d length=%u",path&&!strncmp(path,"ux0:",4)?1:path&&!strncmp(path,"photo0:",7)?2:0,path?(unsigned)strlen(path):0);return -4;}
+ console_logf("[upload] path accepted class=%d",kind);
+ if(kind==2)vf_photo_mount();
+ path=normalized;
+ SceUID fd=sceIoOpen(path,SCE_O_RDONLY,0);
+ if(fd<0&&kind==2){
+  /* Same explicitly selected photo via its physical gallery path. */
+  char alternate[1024];int n=snprintf(alternate,sizeof alternate,"ux0:picture/%s",path+7);
+  if(n>0&&n<(int)sizeof alternate)fd=sceIoOpen(alternate,SCE_O_RDONLY,0);
+ }
+ if(fd<0){console_logf("[upload] open failed rc=%d",fd);return -5;}
+ SceOff size=sceIoLseek(fd,0,SCE_SEEK_END);
+ if(size<=0||sceIoLseek(fd,0,SCE_SEEK_SET)<0){console_logf("[upload] seek failed");sceIoClose(fd);return -5;}
+ if(size>VF_UPLOAD_LIMIT){console_logf("[upload] size limit exceeded");sceIoClose(fd);return -2;}
+ console_logf("[upload] file ready bytes=%d",(int)size);
+ const char *base=strrchr(path,'/');base=base?base+1:strchr(path,':')+1;char file[64];size_t j=0;
  /* Preserve the extension when the original basename is long. */
  const char *ext=strrchr(base,'.');size_t suffix=ext&&strlen(ext)<12?strlen(ext):0;
  size_t stem=strlen(base)-suffix;if(stem>sizeof file-1-suffix)stem=sizeof file-1-suffix;
  for(size_t i=0;i<stem;i++){unsigned char c=base[i];file[j++]=(c>=32&&c<127&&c!='"'&&c!='\\'&&c!='/'&&c!=':')?c:'_';}
- for(size_t i=0;i<suffix;i++){unsigned char c=ext[i];file[j++]=(c>=32&&c<127&&c!='"'&&c!='\\'&&c!='/'&&c!=':')?c:'_';}file[j]=0;if(!j)return -1;
- SceUID fd=sceIoOpen(path,SCE_O_RDONLY,0);if(fd<0){console_logf("[upload] open failed rc=%d",fd);return -1;}
- int rc=multipart_send(cid,content,NULL,fd,(int)st.st_size,file,ca,progress);sceIoClose(fd);return rc;
+ for(size_t i=0;i<suffix;i++){unsigned char c=ext[i];file[j++]=(c>=32&&c<127&&c!='"'&&c!='\\'&&c!='/'&&c!=':')?c:'_';}file[j]=0;if(!j){sceIoClose(fd);return -1;}
+ int rc=multipart_send(cid,path_content,NULL,fd,(int)size,file,ca,progress);sceIoClose(fd);return rc;
 }
 int discord_send_file(const char *cid,const char *content,const char *path,const char *token,const char *ca){(void)token;vf_upload_reset();return upload_file(cid,content,path,ca,NULL);}
 int discord_send_video(const char *cid,const char *path,const char *token,const char *ca,discord_upload_progress progress){(void)token;return upload_file(cid,"",path,ca,progress);}

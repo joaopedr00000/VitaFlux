@@ -205,3 +205,25 @@ s=s[:idx+1]+'''
 s=s.replace('else if(rc==-2||rc==413)snprintf(detail','else if(rc==-3)snprintf(detail,sizeof detail,"%s",TR("Transfer cancelled.","Transferência cancelada."));\n        else if(rc==-2||rc==413)snprintf(detail')
 s=s.replace('if (!photo_pick(path, sizeof(path))) return;  // cancelled / unavailable','if (!photo_pick(path, sizeof(path))) {console_logf("[photo] picker cancelled or failed");return;}')
 p.write_text(s)
+
+# Mount the documented photo library before native selection. Keep file names
+# out of logs; record only numeric path classification at the upload boundary.
+p=root/'ui/photo.c'
+s=p.read_text().replace('#include "console.h"','#include "console.h"\nextern int vf_photo_mount(void);')
+s=s.replace('    vita2d_wait_rendering_done();\n    ClPhotoParam p;', '    vita2d_wait_rendering_done();\n    vf_photo_mount();\n    ClPhotoParam p;')
+s=s.replace('        snprintf(out, out_cap, "%s", (char *)s_item[0].fileData.fileName);\n        ok = out[0] != \'\0\';','        s_item[0].fileData.fileName[CL_PHOTO_MAX_FS_PATH-1]=0;\n        int n=snprintf(out,out_cap,"%s",(char *)s_item[0].fileData.fileName);\n        ok=n>0&&(size_t)n<out_cap;')
+p.write_text(s)
+p=root/'ui/browser.c'
+s=p.read_text().replace('extern void vf_upload_cancel(void);','extern void vf_upload_cancel(void);\nextern int vf_photo_mount(void);')
+# Scan public media mount for gallery files, and log empty or failed directories.
+s=s.replace('SceUID fd=sceIoDopen(root);if(fd<0)return;','SceUID fd=sceIoDopen(root);if(fd<0){if(depth==0)console_logf("[picker] directory open rc=%d",fd);return;}')
+s=s.replace('if(!files){video_scan("ux0:video",0);video_scan("ux0:picture",0);}','if(!files){vf_photo_mount();video_scan("ux0:video",0);video_scan("photo0:",0);if(!s_video_n)video_scan("ux0:picture",0);}')
+s=s.replace('    video_mode_set(1);\n}', '    console_logf("[picker] mode=%d files=%d scanned=%d",files,s_video_n,s_video_scanned);\n    video_mode_set(1);\n}')
+s=s.replace('static void video_upload_start(void){','static void video_upload_start(void){\n    console_logf("[picker] send selected=%d count=%d busy=%d",s_video_sel,s_video_n,__atomic_load_n(&s_uploading,__ATOMIC_ACQUIRE));')
+s=s.replace('static void attachment_pick(int i){s_attach_open=0;','static void attachment_pick(int i){console_logf("[picker] action=%d",i);s_attach_open=0;')
+s=s.replace('if (IN_AR(s_attach_r[0]))      { s_attach_open = 0; attach_photo();  }','if (IN_AR(s_attach_r[0]))      { attachment_pick(0); }')
+s=s.replace('else if (IN_AR(s_attach_r[1])) { s_attach_open = 0; attach_camera(); }','else if (IN_AR(s_attach_r[1])) { attachment_pick(1); }')
+# Meaningful error messages for rejected paths and inaccessible files.
+s=s.replace('else if(upload_result==-3)snprintf','else if(upload_result==-4)snprintf(msg,sizeof msg,"%s",TR("Unsupported attachment path","Caminho de anexo não permitido"));\n        else if(upload_result==-5)snprintf(msg,sizeof msg,"%s",TR("Cannot read selected file","Não foi possível ler o arquivo"));\n        else if(upload_result==-3)snprintf')
+s=s.replace('else if(rc==-3)snprintf(detail','else if(rc==-4)snprintf(detail,sizeof detail,"%s",TR("Unsupported attachment path.","Caminho de anexo não permitido."));\n        else if(rc==-5)snprintf(detail,sizeof detail,"%s",TR("Cannot read selected file.","Não foi possível ler o arquivo."));\n        else if(rc==-3)snprintf(detail')
+p.write_text(s)

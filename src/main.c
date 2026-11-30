@@ -140,7 +140,13 @@ int main(void){
  static int cache_account_ready=0;if(!cache_account_ready){char uid[24];store_lock();snprintf(uid,sizeof uid,"%s",store_me_id());store_unlock();if(vf_id(uid)){imagecache_set_account(uid);cache_account_ready=1;console_logf("[media] image cache account ready");}}
  browser_gpu_maintenance();imagecache_pump();
  SceTouchData t={0};int touch=sceTouchPeek(SCE_TOUCH_PORT_FRONT,&t,1)>0&&t.reportNum>0;
- if(browser_video_modal_active()){browser_video_modal_input(e,touch?t.report[0].x/2:0,touch?t.report[0].y/2:0,touch&&!down);down=touch;}
+ if(browser_video_modal_active()){
+ if(touch){int x=t.report[0].x*960/1920,y=t.report[0].y*544/1088;
+   if(!down){sx=x;sy=y;drag=0;}else if(abs(x-sx)>10||abs(y-sy)>10)drag=1;
+   down=1;
+ }else if(down){int tap=!drag;down=0;drag=0;if(tap)browser_video_modal_input(0,sx,sy,true);}
+ else browser_video_modal_input(e,0,0,false);
+}
  else if(!inlinekbd_active()){
  /* A touch gesture owns this frame, including release. Do not dispatch a
     second button action after a blocking recorder or native picker returns. */

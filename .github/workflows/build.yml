@@ -25,6 +25,7 @@ jobs:
       - run: cc -std=c11 -Wall -Wextra -Werror -Isrc src/fluxer_model.c tests/test_model.c -ljansson -o /tmp/test-model && /tmp/test-model
       - run: cc -std=c11 -Wall -Wextra -Werror -Isrc tests/test_media.c -o /tmp/test-media && /tmp/test-media
       - run: cc -std=c11 -Wall -Wextra -Werror -Isrc tests/test_pcm.c -o /tmp/test-pcm && /tmp/test-pcm
+      - run: cc -std=c11 -Wall -Wextra -Werror -Isrc tests/test_upload_path.c -o /tmp/test-upload-path && /tmp/test-upload-path
   vita-build:
     needs: host-tests
     runs-on: ubuntu-24.04
