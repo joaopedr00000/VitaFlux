@@ -19,7 +19,6 @@ int discord_superprops_json(char *out, size_t cap) { return -1; }
 int discord_superprops_b64(char *out, size_t cap) { return -1; }
 int discord_auth_preflight(const char *cacert_path, char *fingerprint, size_t fp_cap,
                            char *cookies, size_t ck_cap) { return -1; }
-int discord_ring_call(const char *channel_id,const char *token,const char *cacert_path) { return -1; }
 int discord_create_poll(const char *channel_id,const char *question,const char answers[][56],int count,int hours,int multi,const char *token,const char *ca) { return -1; }
 int discord_poll_vote(const char *channel_id, const char *message_id, int answer_id,
                       const char *token, const char *cacert_path) { return -1; }
@@ -28,31 +27,11 @@ void discord_call_participants(message *out,json_t *call) {  }
 void gateway_voice_update(const char *guild_id, const char *channel_id) {  }
 void gateway_voice_set_muted(int muted) {  }
 void gateway_voice_set_flags(int muted,int deafened) {  }
-void voice_peer_update(const char *id,const char *channel,int streaming,int video,int muted,int deafened) {  }
-int voice_peers(const char *channel,voice_peer *out,int max) { return 0; }
 int voice_peer_speaking(const char *id) { return 0; }
-int voice_peer_volume(const char *id) { return 0; }
 void voice_peer_set_volume(const char *id,int gain) {  }
 int voice_ssrc_volume(unsigned ssrc) { return 0; }
-int voice_ping_ms(void) { return 0; }
-void voice_incoming_update(const char *channel,int ringing) {  }
 void voice_call_ring_update(const char *channel,int ringing,int ended) {  }
-int voice_incoming(char *channel) { return 0; }
-int voice_outgoing_waiting(void) { return 0; }
-int voice_accept(const char *channel,const char *token,const char *ca) { return -1; }
-int voice_join(const char *guild_id, const char *channel_id,
-                const char *token, const char *cacert_path) { return -1; }
-void voice_leave(void) {  }
-int voice_join_private(const char *channel_id,const char *token,const char *cacert_path) { return -1; }
-int voice_media_ready(void) { return 0; }
-void voice_set_muted(int muted) {  }
-void voice_set_deafened(int deafened) {  }
-int voice_deafened(void) { return 0; }
 void voice_on_state(const char *channel_id,const char *session_id,const char *user_id) {  }
-int voice_active(void) { return 0; }
-int voice_connected(void) { return 0; }
-const char * voice_channel_id(void) { return ""; }
-const char * voice_status(void) { return "Not adapted for Fluxer"; }
 void voice_on_server(const char *token, const char *endpoint,
                      const char *session_id, const char *guild_id,
                      const char *channel_id) {  }
@@ -62,11 +41,9 @@ int voice_audio_start(int udp_fd, unsigned ssrc,
                        void (*on_speaking)(int on)) { return -1; }
 void voice_audio_stop(void) {  }
 void voice_audio_set_muted(int muted) {  }
-int voice_audio_muted(void) { return 0; }
 void voice_audio_ptt_set(int held) {  }
 int voice_audio_ptt_blocked(void) { return 0; }
 void voice_audio_set_deafened(int deafened) {  }
-int voice_audio_deafened(void) { return 0; }
 int voice_audio_mic_available(void) { return 0; }
 unsigned voice_audio_received(void) { return 0; }
 int voice_audio_local_speaking(void) { return 0; }

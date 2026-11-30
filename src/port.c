@@ -21,6 +21,11 @@
 #include <mbedtls/base64.h>
 #include "tls/ws_client.h"
 #include "gateway/gateway.h"
+#include "voice/voice.h"
+#include "livekit_probe.h"
+static void vf_voice_event(const char *event,json_t *d);
+static int vf_voice_drain(ws_client *w);
+static void vf_voice_disconnect(void);
 static vf_session session;
 static SceUID mux=-1;
 static int gw_ready;
@@ -325,6 +330,7 @@ static void apply_presence(json_t *d){const char *id=str(json_object_get(d,"user
 static void read_states(json_t *arr){size_t i;json_t *x;json_array_foreach(arr,i,x){const char *id=str(x,"id"),*mid=str(x,"last_message_id");channel *c=store_find_channel(id);if(!c||!vf_id(mid))continue;cp(c->last_read_id,sizeof c->last_read_id,mid);c->unread=idcmp(c->last_message_id,mid)>0;c->mentions=(int)json_integer_value(json_object_get(x,"mention_count"));if(c->unread)store_seed_dm_unread(c,1,false);}}
 static void gw_dispatch(const char *event,json_t *d){
  if(!json_is_object(d))return;store_lock();
+ vf_voice_event(event,d);
  const char *cid=str(d,"channel_id"),*mid=str(d,"id");
  if(!strcmp(event,"READY")){
   json_t *u=json_object_get(d,"user");if(vf_id(str(u,"id")))store_set_me(str(u,"username"),str(u,"global_name"),str(u,"id"),str(u,"avatar"));
@@ -362,6 +368,7 @@ static int gw_drain(ws_client *w){
  char status[16],custom[129],gid[24],cid[24];int pd,cd,md;
  sceKernelLockMutex(gw_commands,1,NULL);pd=gw_presence_dirty;cd=gw_custom_dirty;md=gw_members_dirty;gw_presence_dirty=gw_custom_dirty=gw_members_dirty=0;cp(status,sizeof status,gw_status_value);cp(custom,sizeof custom,gw_custom);cp(gid,sizeof gid,gw_member_guild);cp(cid,sizeof cid,gw_member_channel);sceKernelUnlockMutex(gw_commands,1);
  if(pd||cd){json_t *d=json_pack("{s:s,s:b}","status",status,"mobile",1);if(!d)return -1;if(cd)json_object_set_new(d,"custom_status",*custom?json_pack("{s:s}","text",custom):json_null());if(ws_json(w,json_pack("{s:i,s:o}","op",3,"d",d))<0)return -1;}
+ if(vf_voice_drain(w)<0)return -1;
  if(md)gw_member_fetch(gid,cid);
  return 0;
 }
@@ -383,13 +390,14 @@ static int gateway_worker(SceSize n,void *arg){
      else if(op==11)awaiting=0;
      else if(op==1)next=now;
      else if(op==7||op==9)close=1;
+     else if(op==4000){console_logf("[voice] gateway error opcode=%d",op);}
      json_decref(j);if(close)break;
     }
     if(interval&&now>=next){if(awaiting)break;json_t *hb=json_object();if(!hb)break;json_object_set_new(hb,"op",json_integer(1));json_object_set_new(hb,"d",seq<0?json_null():json_integer(seq));if(ws_json(w,hb)<0)break;awaiting=1;next=now+interval;}
     if(ready&&gw_drain(w)<0)break;
     if(!bytes)sceKernelDelayThread(40000);
    }
-   int code=ws_last_close_code(w);ws_close(w);if(buf){vf_clear(buf,cap);free(buf);}console_logf("[gateway] closed code=%d",code);
+   vf_voice_disconnect();int code=ws_last_close_code(w);ws_close(w);if(buf){vf_clear(buf,cap);free(buf);}console_logf("[gateway] closed code=%d",code);
    if(code==4004){__atomic_store_n(&gw_auth_bad,1,__ATOMIC_RELEASE);break;}
   }
   __atomic_store_n(&gw_ready,0,__ATOMIC_RELEASE);__atomic_store_n(&gw_state,0,__ATOMIC_RELEASE);
@@ -431,3 +439,143 @@ int discord_discover(const char *query,discord_discovery_guild *out,int cap,cons
  if(!out||cap<=0)return -1;char enc[200]="",path[320];if(query&&*query&&!pct(query,enc,sizeof enc))return -1;snprintf(path,sizeof path,"/v1/discovery/guilds?limit=%d%s%s",cap>48?48:cap,*enc?"&query=":"",enc);
  int rc,n=0;json_t *j=call("GET",path,NULL,&rc);if(!j)return -1;size_t i;json_t *v;json_array_foreach(json_object_get(j,"guilds"),i,v){if(n>=cap)break;if(!vf_id(str(v,"id")))continue;discord_discovery_guild *g=&out[n++];memset(g,0,sizeof *g);cp(g->id,sizeof g->id,str(v,"id"));cp(g->name,sizeof g->name,str(v,"name"));cp(g->description,sizeof g->description,str(v,"description"));cp(g->icon,sizeof g->icon,str(v,"icon"));cp(g->splash,sizeof g->splash,str(v,"banner"));g->members=(int)json_integer_value(json_object_get(v,"member_count"));g->online=(int)json_integer_value(json_object_get(v,"online_count"));}json_decref(j);return n;
 }
+
+/* Calls lab 01.14: actual Fluxer membership and LiveKit signal probe.
+ * No microphone capture or WebRTC media until the native media backend exists.
+ * The gateway worker owns all call network operations. */
+enum {VL_IDLE,VL_QUEUED,VL_JOINING,VL_PROBE,VL_SIGNAL_OK,VL_FAILED,VL_LEAVING};
+static int vl_state,vl_pending,vl_outgoing,vl_ring_sent,vl_epoch,vl_probe_busy;
+static unsigned long long vl_deadline,vl_incoming_until;
+static char vl_guild[24],vl_channel[24],vl_conn[129],vl_incoming[24],vl_decline[24];
+static char vl_me[24];
+static voice_peer vl_peers[32];
+static int vl_peer_n;
+static void vl_lock(void){sceKernelLockMutex(gw_commands,1,NULL);}
+static void vl_unlock(void){sceKernelUnlockMutex(gw_commands,1);}
+static void vl_reset(void){vl_state=VL_IDLE;vl_pending=0;vl_outgoing=vl_ring_sent=0;vl_channel[0]=vl_guild[0]=vl_conn[0]=0;vl_peer_n=0;vl_epoch++;}
+static int vl_is_ready(void){return gw_commands>=0&&__atomic_load_n(&gw_ready,__ATOMIC_ACQUIRE);}
+static int vl_start(const char *gid,const char *cid,int outgoing){
+ if(!vl_is_ready()||!vf_id(cid)||(gid&&*gid&&!vf_id(gid)))return -1;
+ store_lock();char me[24];cp(me,sizeof me,store_me_id());store_unlock();if(!vf_id(me))return -1;
+ vl_lock();if(vl_state!=VL_IDLE||vl_probe_busy){vl_unlock();return -1;}
+ cp(vl_me,sizeof vl_me,me);cp(vl_channel,sizeof vl_channel,cid);cp(vl_guild,sizeof vl_guild,gid?gid:"");vl_conn[0]=0;vl_incoming[0]=0;vl_peer_n=0;vl_outgoing=outgoing;vl_ring_sent=0;vl_epoch++;vl_state=VL_QUEUED;vl_pending=1;vl_deadline=gw_now()+35000;vl_unlock();return 0;
+}
+int voice_join(const char *gid,const char *cid,const char *t,const char *ca){return vl_start(gid,cid,0);}
+int voice_join_private(const char *cid,const char *t,const char *ca){return vl_start("",cid,1);}
+int voice_accept(const char *cid,const char *t,const char *ca){return vl_start("",cid,0);}
+void voice_leave(void){if(gw_commands<0)return;vl_lock();if(vl_state!=VL_IDLE){vl_pending=2;vl_state=VL_LEAVING;vl_deadline=gw_now()+10000;}vl_unlock();}
+int voice_active(void){if(gw_commands<0)return 0;vl_lock();int v=vl_state!=VL_IDLE;vl_unlock();return v;}
+int voice_connected(void){return 0;} /* never claim media connected */
+int voice_media_ready(void){return 0;}
+int voice_outgoing_waiting(void){return 0;} /* UI shows lab phase, not a false ringing status */
+const char *voice_channel_id(void){static char snapshot[24];if(gw_commands<0)return "";vl_lock();cp(snapshot,sizeof snapshot,vl_channel);vl_unlock();return snapshot;}
+const char *voice_status(void){if(gw_commands<0)return "Gateway unavailable";vl_lock();int state=vl_state;vl_unlock();
+ switch(state){case VL_QUEUED:return "LAB: preparing call (no audio)";case VL_JOINING:return "LAB: waiting for voice grant";case VL_PROBE:return "LAB: testing LiveKit TLS";case VL_SIGNAL_OK:return "LAB: LiveKit signal OK - no audio";case VL_FAILED:return "LAB: failed - see log.txt";case VL_LEAVING:return "LAB: disconnecting";default:return "Voice lab inactive";}
+}
+int voice_ping_ms(void){return -1;}
+void voice_set_muted(int muted){(void)muted;} /* no native media yet */
+void voice_set_deafened(int deafened){(void)deafened;}
+int voice_deafened(void){return 1;}
+int voice_audio_muted(void){return 1;}
+int voice_audio_deafened(void){return 1;}
+int voice_incoming(char *cid){if(gw_commands<0)return 0;vl_lock();int on=vl_state==VL_IDLE&&vl_incoming[0]&&gw_now()<vl_incoming_until;if(on&&cid)cp(cid,24,vl_incoming);vl_unlock();return on;}
+void voice_incoming_update(const char *cid,int ringing){if(gw_commands<0||!vf_id(cid))return;vl_lock();if(ringing){cp(vl_incoming,24,cid);vl_incoming_until=gw_now()+30000;}else if(!strcmp(cid,vl_incoming)){cp(vl_decline,24,cid);vl_incoming[0]=0;}vl_unlock();}
+static void vl_peer(const char *uid,const char *cid,int streaming,int video,int muted,int deaf){
+ if(!vf_id(uid))return;
+ int index=-1;for(int i=0;i<vl_peer_n;i++)if(!strcmp(uid,vl_peers[i].id)){index=i;break;}
+ if(!cid||strcmp(cid,vl_channel)){if(index>=0){vl_peers[index]=vl_peers[--vl_peer_n];}return;}
+ if(index<0){if(vl_peer_n>=32)return;index=vl_peer_n++;}
+ voice_peer *p=&vl_peers[index];memset(p,0,sizeof *p);cp(p->id,sizeof p->id,uid);cp(p->channel,sizeof p->channel,cid);p->streaming=streaming;p->video=video;p->muted=muted;p->deafened=deaf;
+}
+void voice_peer_update(const char *id,const char *cid,int stream,int video,int muted,int deaf){if(gw_commands<0)return;vl_lock();vl_peer(id,cid,stream,video,muted,deaf);vl_unlock();}
+int voice_peers(const char *cid,voice_peer *out,int max){if(gw_commands<0||!out||max<=0)return 0;vl_lock();int n=0;if(cid&&!strcmp(cid,vl_channel)){n=vl_peer_n<max?vl_peer_n:max;memcpy(out,vl_peers,(size_t)n*sizeof *out);}vl_unlock();return n;}
+int voice_peer_volume(const char *id){return 100;}
+static int vl_ring(const char *cid,int stop,int self_only){
+ if(!vf_id(cid))return -1;char path[128],me[24]="";snprintf(path,sizeof path,"/v1/channels/%s/call/%s",cid,stop?"stop-ringing":"ring");
+ if(self_only){store_lock();cp(me,sizeof me,store_me_id());store_unlock();if(!vf_id(me))return -1;}
+ return owned_body("POST",path,self_only?json_pack("{s:[s]}","recipients",me):json_object());
+}
+int discord_ring_call(const char *cid,const char *t,const char *c){return vl_ring(cid,0,0);}
+typedef struct {int epoch;char url[4096],ca[256];} vl_probe_job;
+static int vl_probe_worker(SceSize n,void *arg){
+ (void)n;vl_probe_job *job=*(vl_probe_job**)arg;
+ int result=-1;ws_client *w=ws_open(job->url,job->ca,NULL,"VitaFlux/0.1");
+ vf_clear(job->url,sizeof job->url);
+ if(w){
+  char *buf=NULL;size_t cap=0;unsigned long long until=gw_now()+8000;
+  while(gw_now()<until){
+   vl_lock();int running=vl_epoch==job->epoch&&vl_state==VL_PROBE;vl_unlock();if(!running)break;
+   int binary=0,bytes=ws_recv_ex(w,&buf,&cap,&binary);
+   if(bytes<0)break;if(bytes>0&&binary){int join=vf_lk_signal((unsigned char*)buf,(size_t)bytes);if(join==1){result=1;break;}if(join<0)break;}else if(bytes>0)break;
+   sceKernelDelayThread(30000);
+  }
+  ws_close(w);if(buf){vf_clear(buf,cap);free(buf);}
+ }
+ console_logf("[voice] livekit signal result=%d",result);
+ vl_lock();vl_probe_busy=0;if(vl_epoch==job->epoch&&vl_state==VL_PROBE){vl_state=result==1?VL_SIGNAL_OK:VL_FAILED;vl_deadline=gw_now()+8000;}vl_unlock();free(job);return sceKernelExitDeleteThread(0);
+}
+static void vf_voice_event(const char *event,json_t *d){
+ /* Called under store lock; never perform network I/O here. */
+ if(gw_commands<0)return;
+ const char *cid=str(d,"channel_id"),*uid=str(d,"user_id"),*me=store_me_id();
+ vl_lock();
+ if(!strcmp(event,"CALL_CREATE")||!strcmp(event,"CALL_UPDATE")){
+  if(vf_id(cid)){
+   int ring=0;size_t i;json_t *v;json_array_foreach(json_object_get(d,"ringing"),i,v)if(json_is_string(v)&&!strcmp(json_string_value(v),me))ring=1;
+   if(ring&&vl_state==VL_IDLE){cp(vl_incoming,24,cid);vl_incoming_until=gw_now()+30000;console_logf("[voice] incoming ring");}
+   else if(!ring&&!strcmp(vl_incoming,cid))vl_incoming[0]=0;
+   if(!strcmp(cid,vl_channel)){json_array_foreach(json_object_get(d,"voice_states"),i,v)vl_peer(str(v,"user_id"),cid,json_is_true(json_object_get(v,"self_stream")),json_is_true(json_object_get(v,"self_video")),json_is_true(json_object_get(v,"self_mute")),json_is_true(json_object_get(v,"self_deaf")));}
+  }
+ }else if(!strcmp(event,"CALL_DELETE")){
+  if(!strcmp(vl_incoming,cid))vl_incoming[0]=0;
+  if(vl_state!=VL_IDLE&&!strcmp(cid,vl_channel)){vl_pending=2;vl_state=VL_LEAVING;}
+ }else if(!strcmp(event,"VOICE_STATE_UPDATE")){
+  const char *conn=str(d,"connection_id");
+  if(vl_state!=VL_IDLE&&vf_id(uid)){
+   if(!strcmp(cid,vl_channel)){vl_peer(uid,cid,json_is_true(json_object_get(d,"self_stream")),json_is_true(json_object_get(d,"self_video")),json_is_true(json_object_get(d,"self_mute"))||json_is_true(json_object_get(d,"mute")),json_is_true(json_object_get(d,"self_deaf"))||json_is_true(json_object_get(d,"deaf")));
+    if(!strcmp(uid,vl_me)&&*vl_conn&&!strcmp(conn,vl_conn))console_logf("[voice] membership confirmed");
+   }else if(!strcmp(uid,vl_me)&&*vl_conn&&!strcmp(conn,vl_conn)){vl_reset();}
+   else if(!*cid)vl_peer(uid,"",0,0,0,0);
+  }
+ }else if(!strcmp(event,"VOICE_SERVER_UPDATE")&&vl_state==VL_JOINING&&!strcmp(cid,vl_channel)&&!strcmp(str(d,"guild_id"),vl_guild)){
+  const char *conn=str(d,"connection_id"),*endpoint=str(d,"endpoint"),*token=str(d,"token");
+  if(*conn&&strlen(conn)<sizeof vl_conn)cp(vl_conn,sizeof vl_conn,conn);
+  console_logf("[voice] grant p2p=%d encrypted=%d",json_is_true(json_object_get(d,"p2p")),*str(d,"e2ee_key")!=0);
+  if(!*vl_conn||json_is_true(json_object_get(d,"p2p"))||vl_probe_busy){vl_state=VL_FAILED;vl_deadline=gw_now()+5000;}
+  else{
+   vl_probe_job *j=calloc(1,sizeof *j);
+   if(j&&vf_lk_url(endpoint,token,j->url,sizeof j->url)){
+    j->epoch=vl_epoch;cp(j->ca,sizeof j->ca,gw_ca);
+    vl_state=VL_PROBE;vl_deadline=gw_now()+40000;vl_probe_busy=1;
+    SceUID t=sceKernelCreateThread("vf_lk_probe",vl_probe_worker,0x70,0x60000,0,SCE_KERNEL_CPU_MASK_USER_3,NULL);
+    if(t>=0&&sceKernelStartThread(t,sizeof j,&j)>=0){vl_unlock();return;}
+    if(t>=0)sceKernelDeleteThread(t);vl_probe_busy=0;
+   }
+   if(j){vf_clear(j,sizeof *j);free(j);}vl_state=VL_FAILED;vl_deadline=gw_now()+5000;console_logf("[voice] grant endpoint rejected or worker failed");
+  }
+ }
+ vl_unlock();
+}
+static int vf_voice_drain(ws_client *w){
+ char cid[24],gid[24],conn[129],decline[24];int cmd,ring,epoch;
+ vl_lock();
+ if(vl_state!=VL_IDLE&&gw_now()>=vl_deadline){if(vl_state==VL_JOINING||vl_state==VL_PROBE)console_logf("[voice] lab timeout");vl_pending=2;vl_state=VL_LEAVING;}
+ cmd=vl_pending;vl_pending=0;epoch=vl_epoch;ring=vl_outgoing;cp(cid,sizeof cid,vl_channel);cp(gid,sizeof gid,vl_guild);cp(conn,sizeof conn,vl_conn);cp(decline,sizeof decline,vl_decline);vl_decline[0]=0;vl_unlock();
+ if(*decline){int rc=vl_ring(decline,1,1);console_logf("[voice] decline HTTP=%d",rc);}
+ if(cmd==1){
+  if(ring){int rc=vl_ring(cid,0,0);console_logf("[voice] ring HTTP=%d",rc);vl_lock();if(vl_epoch==epoch){vl_ring_sent=rc>=200&&rc<300;if(!vl_ring_sent&&vl_state!=VL_LEAVING){vl_state=VL_FAILED;vl_deadline=gw_now()+5000;}}int valid=vl_epoch==epoch&&vl_state==VL_QUEUED;vl_unlock();if(!valid)return 0;}
+  vl_lock();if(vl_epoch!=epoch||vl_state!=VL_QUEUED){vl_unlock();return 0;}vl_state=VL_JOINING;vl_deadline=gw_now()+25000;vl_unlock();
+  json_t *d=json_pack("{s:o,s:s,s:b,s:b,s:b,s:b,s:b}","guild_id",*gid?json_string(gid):json_null(),"channel_id",cid,"self_mute",1,"self_deaf",1,"self_video",0,"self_stream",0,"p2p",0);
+  console_logf("[voice] join command");return ws_json(w,json_pack("{s:i,s:o}","op",4,"d",d));
+ }
+ if(cmd==2){
+  /* Without a grant, only disconnect this gateway session's pending voice membership. */
+  json_t *d=json_pack("{s:o,s:n,s:b,s:b}","guild_id",*conn&&*gid?json_string(gid):json_null(),"channel_id","self_mute",1,"self_deaf",1);
+  if(d&&*conn)json_object_set_new(d,"connection_id",json_string(conn));
+  int rc=ws_json(w,json_pack("{s:i,s:o}","op",4,"d",d));console_logf("[voice] leave command rc=%d",rc);
+  vl_lock();int stop=vl_ring_sent&&vl_epoch==epoch;if(vl_epoch==epoch)vl_reset();vl_unlock();
+  if(stop){int h=vl_ring(cid,1,0);console_logf("[voice] stop ring HTTP=%d",h);}return rc;
+ }
+ return 0;
+}
+static void vf_voice_disconnect(void){if(gw_commands<0)return;vl_lock();vl_reset();vl_incoming[0]=vl_decline[0]=0;vl_unlock();}

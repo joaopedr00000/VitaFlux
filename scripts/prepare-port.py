@@ -227,3 +227,15 @@ s=s.replace('else if (IN_AR(s_attach_r[1])) { s_attach_open = 0; attach_camera()
 s=s.replace('else if(upload_result==-3)snprintf','else if(upload_result==-4)snprintf(msg,sizeof msg,"%s",TR("Unsupported attachment path","Caminho de anexo não permitido"));\n        else if(upload_result==-5)snprintf(msg,sizeof msg,"%s",TR("Cannot read selected file","Não foi possível ler o arquivo"));\n        else if(upload_result==-3)snprintf')
 s=s.replace('else if(rc==-3)snprintf(detail','else if(rc==-4)snprintf(detail,sizeof detail,"%s",TR("Unsupported attachment path.","Caminho de anexo não permitido."));\n        else if(rc==-5)snprintf(detail,sizeof detail,"%s",TR("Cannot read selected file.","Não foi possível ler o arquivo."));\n        else if(rc==-3)snprintf(detail')
 p.write_text(s)
+
+# LiveKit URLs include a short-lived grant JWT, never log the query.
+p=root/'tls/ws_client.c'
+s=p.read_text().replace('char host[128], port[8], path[512];','char host[128], port[8], path[4096];').replace('char req[1024];','char req[8192];')
+p.write_text(s)
+p=root/'ui/browser.c'
+s=p.read_text()
+s=s.replace('TR("Private call unavailable","Chamada privada indisponível")','TR("Voice lab unavailable - see log.txt","Laboratório de voz indisponível - veja log.txt")')
+s=s.replace('else {s_call_panel=false;s_call_hang_armed=0;s_want_bottom=true;}','else {s_call_panel=true;s_call_hang_armed=0;s_want_bottom=true;}')
+s=s.replace('set_toast(TR("Voice join failed. See log.txt.","Falha ao entrar na chamada. Veja log.txt."));','set_toast(TR("Voice join failed. See log.txt.","Falha ao entrar na chamada. Veja log.txt."));\n        else {s_call_panel=true;s_call_controls=false;s_call_hang_armed=0;}')
+s=s.replace('TR("Voice media keys not ready","Chaves de mídia de voz não prontas")','TR("Voice LAB: signaling only, no audio","LAB de voz: apenas sinalização, sem áudio")')
+p.write_text(s)
