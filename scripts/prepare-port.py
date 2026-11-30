@@ -60,3 +60,37 @@ s=s.replace('int rc = https_get_mbedtls(url, s_cacert, out, outn, &code, IMG_MAX
     if(rc!=0&&target!=url){free(*out);*out=NULL;*outn=0;rc=https_get_mbedtls(url,s_cacert,out,outn,&code,IMG_MAX_BYTES);}''')
 s=s.replace('if(s_run&&!imagecache_paused())made = decode_to_rgba(&s_cache[idx], bytes, n);','if(s_run&&!imagecache_paused())made = decode_to_rgba(&s_cache[idx], bytes, n);\n            console_dbgf("[img] decode result=%d bytes=%d",made,n);')
 p.write_text(s)
+
+# Give recording an explicit composer button and isolate modal hit testing.
+p=root/'ui/browser.c'
+s=p.read_text()
+def change(old,new):
+    global s
+    assert s.count(old)==1, old
+    s=s.replace(old,new)
+change('if(x>=right-2*COMPOSE_SLOT){if(!__atomic_load_n(&s_uploading,__ATOMIC_ACQUIRE))attach_photo();return;}',
+       'if(x>=right-2*COMPOSE_SLOT){attach_recording();return;}')
+change('const phosphor_icon tools[]={PI_AT,PI_IMAGE,PI_SMILEY};',
+       'const phosphor_icon tools[]={PI_AT,PI_MICROPHONE,PI_SMILEY};')
+change('    if(!record_voice_attachment(&buf,&len))return;',
+       '    console_logf("[record] requested");\n    vita2d_wait_rendering_done();\n    if(!record_voice_attachment(&buf,&len)){console_logf("[record] cancelled or capture failed");return;}\n    console_logf("[record] captured bytes=%d",len);')
+# Resolve attachment selection before unrelated overlays; consume the entire tap.
+start=s.index('    // Attachment sheet: tap Photo Library / Camera')
+end=s.index('    if (s_search_open)',start)
+block=s[start:end]
+s=s[:start]+s[end:]
+anchor='    // Modal while composing: the inline keyboard owns input; ignore app taps.'
+assert s.count(anchor)==1
+s=s.replace(anchor,block+anchor)
+change('    if(s_attach_open){if(pressed&SCE_CTRL_CIRCLE)s_attach_open=0;else if(pressed&SCE_CTRL_UP)s_attach_sel=(s_attach_sel+ATTACH_COUNT-1)%ATTACH_COUNT;else if(pressed&SCE_CTRL_DOWN)s_attach_sel=(s_attach_sel+1)%ATTACH_COUNT;else if(pressed&SCE_CTRL_CROSS)attachment_pick(s_attach_sel);return;}',
+       '    if(s_attach_open){if(pressed&SCE_CTRL_CIRCLE)s_attach_open=0;else if(pressed&SCE_CTRL_UP)s_attach_sel=(s_attach_sel+ATTACH_COUNT-1)%ATTACH_COUNT;else if(pressed&SCE_CTRL_DOWN)s_attach_sel=(s_attach_sel+1)%ATTACH_COUNT;else if(pressed&SCE_CTRL_CROSS)attachment_pick(s_attach_sel);return;}')
+change('if(!s_menu&&!s_prof_open&&!s_settings_open&&!s_compose_active&&!s_discover_open&&!s_search_open&&!s_friends_open&&!s_lightbox_open&&!s_confirm_open&&!s_forward_open&&!s_mention_open){preview_pump();draw_preview();}',
+       'if(!s_attach_open&&!s_menu&&!s_prof_open&&!s_settings_open&&!s_compose_active&&!s_discover_open&&!s_search_open&&!s_friends_open&&!s_lightbox_open&&!s_confirm_open&&!s_forward_open&&!s_mention_open){preview_pump();draw_preview();}')
+# Upload status should be visible to the tester; no audio content in the log.
+change('console_dbgf("[ui] upload -> %d", code);','console_logf("[record] attachment upload HTTP=%d",code);')
+p.write_text(s)
+p=root/'media/record.c'
+s=p.read_text().replace('#include "media/record.h"','#include "media/record.h"\n#include "console.h"')
+s=s.replace('int count=0;if(port<0)','console_logf("[record] mic port=%d",port);\n int count=0;if(port<0)')
+s=s.replace('if(rc<0){r->error=rc;break;}','if(rc<0){console_logf("[record] input error=%d",rc);r->error=rc;break;}')
+p.write_text(s)

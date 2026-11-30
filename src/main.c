@@ -104,8 +104,16 @@ int main(void){
  SceTouchData t={0};int touch=sceTouchPeek(SCE_TOUCH_PORT_FRONT,&t,1)>0&&t.reportNum>0;
  if(browser_video_modal_active()){browser_video_modal_input(e,touch?t.report[0].x/2:0,touch?t.report[0].y/2:0,touch&&!down);down=touch;}
  else if(!inlinekbd_active()){
- if(e&SCE_CTRL_SELECT)vf_browser_refresh();else browser_input(e,p.buttons,(int)p.ly-128);
- if(touch){int x=t.report[0].x/2,y=t.report[0].y/2;if(!down){sx=x;sy=py=y;drag=0;}else if(abs(y-sy)>10){drag=1;browser_touch(x,y,y-py,false);py=y;}}else if(down&&!drag)browser_touch(sx,sy,0,true);down=touch;
+ /* A touch gesture owns this frame, including release. Do not dispatch a
+    second button action after a blocking recorder or native picker returns. */
+ if(touch||down){
+   if(touch){int x=t.report[0].x*960/1920,y=t.report[0].y*544/1088;
+     if(!down){sx=x;sy=py=y;drag=0;}else if(abs(y-sy)>10||abs(x-sx)>10){drag=1;browser_touch(x,y,y-py,false);py=y;}
+     down=1;
+   }else{int tap=!drag;down=0;drag=0;if(tap)browser_touch(sx,sy,0,true);}
+ }else{if(e&SCE_CTRL_SELECT)vf_browser_refresh();else browser_input(e,p.buttons,(int)p.ly-128);}
+ /* Re-sample after blocking modal handlers to discard the stop/send press. */
+ SceCtrlData after={0};sceCtrlPeekBufferPositive(0,&after,1);prev=after.buttons;
  }else{if(touch&&!down&&!inlinekbd_system_modal())inlinekbd_format_touch(t.report[0].x/2,t.report[0].y/2);down=touch;}
  if(browser_wants_logout()){char check[512]={0};if(vault_ok)tokenstore_clear();if(vault_ok&&tokenstore_load(check,sizeof check)){vf_clear(check,sizeof check);browser_notify("Could not clear saved session; try again");}else{vf_clear(check,sizeof check);console_logf("[vault] explicit logout");json_t *j=vf_request(&s,"POST","/v1/auth/logout",NULL,1);if(j)json_decref(j);run=0;}}else if(browser_wants_add_account()){browser_notify("Account switching not available yet");}
  }

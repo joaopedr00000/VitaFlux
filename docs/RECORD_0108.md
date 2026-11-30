@@ -1,0 +1,3 @@
+# Recording input 01.08
+
+Hardware 01.07 confirms microphone loopback, audio output, images and persistent login. User reports recording opens keyboard; exact trigger not yet isolated. Add a dedicated microphone button replacing the redundant photo shortcut (photo library remains in + attachment menu). Route attachment modal taps before other chat overlays and dispatch only one input class per frame. Re-sample physical buttons after modal return to avoid stale stop/send input. Record start, microphone port result, capture length and HTTP status without recording content. No changes to Fluxer login or voice-call backend. Hardware retest required.
