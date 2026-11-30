@@ -35,8 +35,6 @@ int discord_send_bytes(const char *channel_id, const char *content,
 int discord_react(const char *channel_id, const char *message_id,
                   const char *emoji, bool add, const char *token,
                   const char *cacert_path) { return -1; }
-int discord_ack_message(const char *channel_id, const char *message_id,
-                        const char *token, const char *cacert_path) { return -1; }
 int discord_get_user_profile(const char *user_id, const char *guild_id,
                              const char *token, const char *cacert_path,
                              char *bio, size_t bio_cap, unsigned *accent,
