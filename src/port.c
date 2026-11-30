@@ -548,7 +548,7 @@ static void vf_voice_event(const char *event,json_t *d){
    if(j&&vf_lk_url(endpoint,token,j->url,sizeof j->url)){
     j->epoch=vl_epoch;cp(j->ca,sizeof j->ca,gw_ca);
     vl_state=VL_PROBE;vl_deadline=gw_now()+40000;vl_probe_busy=1;
-    SceUID t=sceKernelCreateThread("vf_lk_probe",vl_probe_worker,0x70,0x60000,0,SCE_KERNEL_CPU_MASK_USER_3,NULL);
+    SceUID t=sceKernelCreateThread("vf_lk_probe",vl_probe_worker,0x70,0x60000,0,SCE_KERNEL_CPU_MASK_USER_1,NULL);
     if(t>=0&&sceKernelStartThread(t,sizeof j,&j)>=0){vl_unlock();return;}
     if(t>=0)sceKernelDeleteThread(t);vl_probe_busy=0;
    }
