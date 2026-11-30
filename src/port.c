@@ -336,7 +336,7 @@ static void lab_finish(int result){
 int vf_voice_lab_start(const char *gid,const char *cid){
  if(gw_commands<0||!__atomic_load_n(&gw_ready,__ATOMIC_ACQUIRE)||!vf_id(cid)||(gid&&*gid&&!vf_id(gid)))return -1;
  sceKernelLockMutex(gw_commands,1,NULL);
- if(lab_request||__atomic_load_n(&lab_result,__ATOMIC_ACQUIRE)==-1){sceKernelUnlockMutex(gw_commands,1);return -1;}
+ if(!__atomic_load_n(&gw_ready,__ATOMIC_ACQUIRE)||lab_request||__atomic_load_n(&lab_result,__ATOMIC_ACQUIRE)==-1){sceKernelUnlockMutex(gw_commands,1);return -1;}
  cp(lab_gid,sizeof lab_gid,gid?gid:"");cp(lab_cid,sizeof lab_cid,cid);cp(lab_ui_channel,sizeof lab_ui_channel,cid);
  __atomic_store_n(&lab_result,-1,__ATOMIC_RELEASE);lab_request=1;
  sceKernelUnlockMutex(gw_commands,1);console_logf("[voice-lab] requested (muted, deafened, no ringing)");return 0;
@@ -473,7 +473,7 @@ static int gateway_worker(SceSize n,void *arg){
     if(ready&&(lab_drain(w)<0||gw_drain(w)<0))break;
     if(!bytes)sceKernelDelayThread(40000);
    }
-   int code=ws_last_close_code(w);ws_close(w);if(buf){vf_clear(buf,cap);free(buf);}console_logf("[gateway] closed code=%d",code);lab_disconnected();
+   int code=ws_last_close_code(w);ws_close(w);if(buf){vf_clear(buf,cap);free(buf);}console_logf("[gateway] closed code=%d",code);__atomic_store_n(&gw_ready,0,__ATOMIC_RELEASE);lab_disconnected();
    if(code==4004){__atomic_store_n(&gw_auth_bad,1,__ATOMIC_RELEASE);break;}
   }
   __atomic_store_n(&gw_ready,0,__ATOMIC_RELEASE);__atomic_store_n(&gw_state,0,__ATOMIC_RELEASE);
