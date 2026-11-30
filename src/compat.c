@@ -16,7 +16,7 @@ void vf_log_init(void){
  sceIoMkdir("ux0:data/VitaFlux",0777);
  SceIoStat st;
  if(sceIoGetstat(path,&st)>=0){sceIoRemove(prev);sceIoRename(path,prev);}
- FILE *f=fopen(path,"w");if(f){fputs("VitaFlux 01.03 diagnostics (no credentials or messages)\n",f);fclose(f);ready=1;}
+ FILE *f=fopen(path,"w");if(f){fputs("VitaFlux 01.04 diagnostics (no credentials or messages)\n",f);fclose(f);ready=1;}
 }
 static void emit(const char *fmt,va_list ap){
  if(!ready||written>=65536)return;
@@ -25,7 +25,9 @@ static void emit(const char *fmt,va_list ap){
  "[https] handshake rc=-0x%04x","[https] HTTP %ld bytes=%d complete=%d","[tls] CA unavailable; refusing connection",
  "[tls] certificate verification failed","[tls] verify flags=0x%08x","[tls] handshake OK","[tls] PSA init failed",
  "[api] request started auth=%d","[api] transport=%d HTTP=%ld bytes=%d","[net] Wi-Fi not connected","[net] init=%d",
- "[discovery] api.fluxer.app","[discovery] invalid document or endpoint","[discovery] validated endpoints","[ui] startup","[ui] exit"
+ "[discovery] api.fluxer.app","[discovery] invalid document or endpoint","[discovery] validated endpoints","[ui] startup","[ui] exit",
+ "[gpu] init failed","[gpu] pool=16 MiB MSAA=2x","[gpu] browser ready=%d","[gpu] frame=%u begin","[gpu] frame=%u drawn","[gpu] frame=%u swapped",
+ "[port] bootstrap finished","[port] history begin older=%d","[port] history HTTP=%d","[port] history loaded=%d"
  };
  int allow=0;for(unsigned i=0;i<sizeof safe/sizeof safe[0];i++)if(!strcmp(fmt,safe[i])){allow=1;break;}
  char line[256];

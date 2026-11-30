@@ -1,0 +1,3 @@
+# 01.04 GPU stabilization
+
+Hardware report on 01.03: login, guild list and channel list passed; GPU crash afterwards; other functionality unvalidated. Restore upstream's 16 MiB vita2d vertex pool and 2x MSAA and core-0 render affinity. Serialize GPU frame reuse with wait_rendering_done, hold browser input/draw until bootstrap has completed, and record sampled frame stages plus history HTTP/count. No message bodies or tokens logged. These are targeted hypotheses, not a confirmed root cause; hardware retest required. If failure repeats, collect ux0:data/VitaFlux/log.txt and note the screen/action at crash. Full browser UI retained.

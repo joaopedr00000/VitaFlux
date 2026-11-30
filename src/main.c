@@ -37,7 +37,21 @@ static void open_channel(void){const char *id=field(json_array_get(channels,ci),
 static void send_msg(const char *msg){if(!vf_id(channelid)||!*msg)return;char p[128];snprintf(p,sizeof p,"/v1/channels/%s/messages",channelid);json_t *b=json_pack("{s:s,s:{s:[]}}","content",msg,"allowed_mentions","parse");if(!b)return;json_t *j=vf_request(&s,"POST",p,b,1);json_decref(b);if(!j){err("Send failed; not retried");return;}json_decref(j);refresh();}
 static const char *ch_name(json_t *c){const char *name=field(c,"name");if(*name)return name;name=field(json_array_get(json_object_get(c,"recipients"),0),"username");return *name?name:"Direct message";}
 static void draw(void){
- if(stage==2){vita2d_set_clear_color(COL_CHAT);vita2d_start_drawing();vita2d_clear_screen();if(browser_video_modal_active())browser_video_modal_draw();else browser_draw();vita2d_end_drawing();inlinekbd_present();vita2d_swap_buffers();return;}
+ static unsigned frames=0;static int was_ready=0;
+ if(stage==2){
+  store_lock();int ready=store_ready();store_unlock();
+  if(ready!=was_ready){frames=0;was_ready=ready;console_logf("[gpu] browser ready=%d",ready);}
+  unsigned n=++frames;int trace=n<=4||n%120==0;
+  if(trace)console_logf("[gpu] frame=%u begin",n);
+  vita2d_wait_rendering_done();
+  vita2d_set_clear_color(COL_CHAT);vita2d_start_drawing();vita2d_clear_screen();
+  if(!ready){ui_text(60,140,FS_HEADER,COL_TEXT_BRIGHT,"Loading Fluxer communities and channels...");ui_prime_glyphs();}
+  else if(browser_video_modal_active())browser_video_modal_draw();else browser_draw();
+  if(trace)console_logf("[gpu] frame=%u drawn",n);
+  vita2d_end_drawing();inlinekbd_present();vita2d_swap_buffers();
+  if(trace)console_logf("[gpu] frame=%u swapped",n);
+  return;
+ }
  vita2d_set_clear_color(COL_CHAT);vita2d_start_drawing();vita2d_clear_screen();
  ui_rect(0,0,960,52,COL_TOPBAR);ui_avatar_placeholder(30,26,19,"F",COL_BLURPLE);ui_text_bold(59,12,FS_TITLE,COL_TEXT_BRIGHT,"VitaFlux");ui_text_clip(680,16,FS_SMALL,COL_TEXT_MUTED,stage==2?user:"Independent Fluxer client",260);
  if(stage<2){ui_rounded_rect(120,100,720,320,14,COL_ELEVATED);ui_text_bold(150,130,FS_TITLE,COL_TEXT_BRIGHT,stage==1?"Link this device":"Connect to Fluxer");ui_text_clip(150,185,FS_BODY,COL_TEXT,status,660);if(stage==1){ui_text_bold(150,230,38,COL_BLURPLE,s.code);ui_text(150,300,FS_SMALL,COL_TEXT_MUTED,"Enter this code on your signed-in Fluxer device.");ui_text(150,330,FS_SMALL,COL_TEXT_MUTED,"X Check approval / O Cancel");}else ui_text(150,245,FS_BODY,COL_TEXT_MUTED,"X Start secure sign-in");}
@@ -54,11 +68,15 @@ static void draw(void){
 }
 int main(void){
  vf_log_init();console_logf("[ui] startup");
- if(vita2d_init()<0)return 1;char a[256],b[256],c[256];net_app_path(a,sizeof a,"data/fonts/Inter-Regular.ttf");net_app_path(b,sizeof b,"data/fonts/Inter-SemiBold.ttf");net_app_path(c,sizeof c,"data/emoji_atlas.png");if(!ui_init(a,b,c)){vita2d_fini();return 1;}
+ sceKernelChangeThreadCpuAffinityMask(sceKernelGetThreadId(),SCE_KERNEL_CPU_MASK_USER_0);
+ if(vita2d_init_advanced_with_msaa(16*1024*1024,SCE_GXM_MULTISAMPLE_2X)<0){console_logf("[gpu] init failed");return 1;}
+ console_logf("[gpu] pool=16 MiB MSAA=2x");char a[256],b[256],c[256];net_app_path(a,sizeof a,"data/fonts/Inter-Regular.ttf");net_app_path(b,sizeof b,"data/fonts/Inter-SemiBold.ttf");net_app_path(c,sizeof c,"data/emoji_atlas.png");if(!ui_init(a,b,c)){vita2d_fini();return 1;}
  settings_load();int net=net_init();console_logf("[net] init=%d",net);if(net<0)snprintf(status,sizeof status,"Network init failed");unsigned prev=0;int run=1;int down=0,sx=0,sy=0,py=0,drag=0;sceCtrlSetSamplingMode(SCE_CTRL_MODE_ANALOG);sceTouchSetSamplingState(SCE_TOUCH_PORT_FRONT,SCE_TOUCH_SAMPLING_STATE_START);
  while(run){SceCtrlData p={0};sceCtrlPeekBufferPositive(0,&p,1);unsigned e=p.buttons&~prev;prev=p.buttons;
  if(stage<2){if(e&SCE_CTRL_CIRCLE){if(stage==1)cancel();else run=0;}else if(e&SCE_CTRL_CROSS&&net>=0){if(stage==0)begin();else poll();}}
  else{
+ store_lock();int ready=store_ready();store_unlock();
+ if(!ready){draw();sceKernelDelayThread(16000);continue;}
  browser_gpu_maintenance();
  SceTouchData t={0};int touch=sceTouchPeek(SCE_TOUCH_PORT_FRONT,&t,1)>0&&t.reportNum>0;
  if(browser_video_modal_active()){browser_video_modal_input(e,touch?t.report[0].x/2:0,touch?t.report[0].y/2:0,touch&&!down);down=touch;}
