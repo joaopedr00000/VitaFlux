@@ -1,6 +1,7 @@
 /* Codec-only verification. No microphone, device audio, or network access. */
 #include <opus/opus.h>
 #include <stdint.h>
+#include <stddef.h>
 int vf_voice_codec_selftest(void){
  int err=0,rc=-1;
  OpusEncoder *enc=opus_encoder_create(48000,1,OPUS_APPLICATION_VOIP,&err);
