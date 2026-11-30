@@ -58,5 +58,5 @@ s=s.replace('int rc = https_get_mbedtls(url, s_cacert, out, outn, &code, IMG_MAX
     }
     int rc = https_get_mbedtls(target, s_cacert, out, outn, &code, IMG_MAX_BYTES);
     if(rc!=0&&target!=url){free(*out);*out=NULL;*outn=0;rc=https_get_mbedtls(url,s_cacert,out,outn,&code,IMG_MAX_BYTES);}''')
-s=s.replace('if(s_run&&!imagecache_paused())made = decode_to_rgba(&s_cache[idx], bytes, n);','if(s_run&&!imagecache_paused())made = decode_to_rgba(&s_cache[idx], bytes, n);\\n            console_dbgf("[img] decode result=%d bytes=%d",made,n);')
+s=s.replace('if(s_run&&!imagecache_paused())made = decode_to_rgba(&s_cache[idx], bytes, n);','if(s_run&&!imagecache_paused())made = decode_to_rgba(&s_cache[idx], bytes, n);\n            console_dbgf("[img] decode result=%d bytes=%d",made,n);')
 p.write_text(s)
