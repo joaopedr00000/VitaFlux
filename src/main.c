@@ -11,6 +11,7 @@
 #include "auth/tokenstore.h"
 #include "storage.h"
 #include "ui/browser.h"
+#include "ui/imagecache.h"
 #include "model/store.h"
 #include <psp2/touch.h>
 #include "console.h"
@@ -26,7 +27,7 @@ static char status[160]="Press X to connect",user[96],channelid[24];
 static int stage=0,focus=0,gi=0,ci=0,mi=0,light=0,compose=0;
 static unsigned long long last_poll;
 static int vault_ok, resume_once;
-static int enter_home(void){char ca[256];net_app_path(ca,sizeof ca,"data/cacert.pem");if(vf_port_start(&s,ca)<0){snprintf(status,sizeof status,"UI initialization failed; saved session retained");stage=0;return 0;}stage=2;return 1;}
+static int enter_home(void){char ca[256];net_app_path(ca,sizeof ca,"data/cacert.pem");if(vf_port_start(&s,ca)<0){snprintf(status,sizeof status,"UI initialization failed; saved session retained");stage=0;return 0;}imagecache_init(ca);console_logf("[media] image cache started");stage=2;return 1;}
 static void resume_saved(void){
  if(!vf_token(s.token))return;
  console_logf("[vault] restoring session");
@@ -96,7 +97,8 @@ int main(void){
  else{
  store_lock();int ready=store_ready();store_unlock();
  if(!ready){draw();sceKernelDelayThread(16000);continue;}
- browser_gpu_maintenance();
+ static int cache_account_ready=0;if(!cache_account_ready){char uid[24];store_lock();snprintf(uid,sizeof uid,"%s",store_me_id());store_unlock();if(vf_id(uid)){imagecache_set_account(uid);cache_account_ready=1;console_logf("[media] image cache account ready");}}
+ browser_gpu_maintenance();imagecache_pump();
  SceTouchData t={0};int touch=sceTouchPeek(SCE_TOUCH_PORT_FRONT,&t,1)>0&&t.reportNum>0;
  if(browser_video_modal_active()){browser_video_modal_input(e,touch?t.report[0].x/2:0,touch?t.report[0].y/2:0,touch&&!down);down=touch;}
  else if(!inlinekbd_active()){

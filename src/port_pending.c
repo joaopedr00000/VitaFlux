@@ -152,23 +152,6 @@ int voice_mic_test_start(void) { return -1; }
 void voice_mic_test_stop(void) {  }
 int voice_mic_test_active(void) { return 0; }
 int voice_mic_test_level(void) { return 0; }
-void imagecache_init(const char *cacert_path) {  }
-void imagecache_fini(void) {  }
-vita2d_texture * imagecache_get_anim(const char *url, long long now_ms) { return NULL; }
-void imagecache_pump(void) {  }
-void imagecache_pause(bool paused) {  }
-void imagecache_frame_begin(void) {  }
-bool imagecache_animating(void) { return false; }
-bool imagecache_uploaded(void) { return false; }
-void imagecache_set_account(const char *id) {  }
-unsigned imagecache_disk_bytes(void) { return 0; }
-int audio_player_open(const char *url,const char *name,const char *ca) { return -1; }
-int audio_player_visible(void) { return 0; }
-void audio_player_close(void) {  }
-void audio_player_input(unsigned pressed) {  }
-void audio_player_touch(int x,int y,int tap) {  }
-void audio_player_draw(void) {  }
-void video_play(const char *url, const char *cacert_path) {  }
 bool photo_pick(char *out, size_t out_cap) { return false; }
 bool camera_capture(unsigned char **out, int *out_len) { return false; }
 int record_voice_attachment(unsigned char **data,int *len) { return -1; }

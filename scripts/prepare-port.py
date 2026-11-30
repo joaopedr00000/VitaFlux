@@ -5,7 +5,7 @@ p=root/'ui/browser.c'
 s=p.read_text()
 s=s.replace('ux0:data/discord','ux0:data/VitaFlux')
 s=s.replace('https://discord.com/channels/','https://web.fluxer.app/channels/')
-s=s.replace('https://cdn.discordapp.com','https://invalid.invalid')
+s=s.replace('https://cdn.discordapp.com','https://fluxerusercontent.com')
 s=s.replace('Discord','Fluxer').replace('ThePurpleChat','VitaFlux')
 s=re.sub(r'\btoken\[128\]', 'token[512]',s)
 s=s.replace('s_token[128]','s_token[512]')
@@ -17,7 +17,7 @@ s=s.replace(key,key+'''
 s+='\nvoid vf_browser_refresh(void){if(s_have_open){channel c=s_open_ch;open_channel(&c);}else browser_notify("Select a channel to refresh");}\n'
 p.write_text(s)
 p=root/'ui/ui.c'
-s=p.read_text().replace('https://cdn.discordapp.com','https://invalid.invalid')
+s=p.read_text().replace('https://cdn.discordapp.com','https://fluxerusercontent.com')
 p.write_text(s)
 p=root/'model/settings.c'
 s=p.read_text().replace('ux0:data/discord','ux0:data/VitaFlux').replace('sceIoMkdir(DATA_DIR, 0777);','sceIoMkdir("ux0:data/VitaFlux", 0777);\n    sceIoMkdir(DATA_DIR, 0777);')
@@ -25,4 +25,25 @@ s=s.replace('return sceAudioInSelectInput(v==1?0:1);','return -1;')
 p.write_text(s)
 p=root/'ui/theme.c'
 s=p.read_text().replace('0x59, 0x4b, 0xe5','0x43, 0x39, 0xd9').replace('0x58, 0x65, 0xf2','0x43, 0x39, 0xd9')
+p.write_text(s)
+
+# Use the official public Media Proxy; keep the GPU budget conservative.
+p=root/'ui/imagecache.c'
+s=p.read_text().replace('ux0:data/discord','ux0:data/VitaFlux')
+s=s.replace('#include "ui/imagecache.h"','#include "ui/imagecache.h"\\n#include "media_policy.h"'.replace('\\n','\n'))
+s=s.replace('#define GPU_BUDGET (24u * 1024u * 1024u)','#define GPU_BUDGET (12u * 1024u * 1024u)')
+s=s.replace('#define MAX_FRAMES  16','#define MAX_FRAMES  4').replace('#define QUEUE_MAX 16','#define QUEUE_MAX 8')
+s=s.replace('if (!url || !url[0] || strlen(url)>=IMG_URL_CAP || strncmp(url,"https://",8)) return NULL;','if (!vf_media_url(url)) return NULL;')
+s=s.replace('(long long)w*h>4000000','(long long)w*h>1048576')
+p.write_text(s)
+p=root/'media/audio_player.c'
+s=p.read_text().replace('#include "media/audio_player.h"','#include "media/audio_player.h"\\n#include "media_policy.h"'.replace('\\n','\n'))
+s=s.replace('if(strncmp(url,"https://cdn.discordapp.com/",27)&&strncmp(url,"https://media.discordapp.net/",29))return 0;','if(!vf_media_url(url))return 0;')
+p.write_text(s)
+p=root/'media/video_player.c'
+s=p.read_text().replace('#include "media/video_player.h"','#include "media/video_player.h"\\n#include "media_policy.h"'.replace('\\n','\n'))
+s=s.replace('void video_play(const char *url, const char *cacert_path)\\n{'.replace('\\n','\n'),'void video_play(const char *url, const char *cacert_path) {\\n    if(!vf_media_url(url))return;\\n    vita2d_wait_rendering_done();'.replace('\\n','\n'))
+# Fence decoder texture writes and avoid huge video files in this experimental port.
+s=s.replace('#define VID_MAX_BYTES (32 * 1024 * 1024)','#define VID_MAX_BYTES (16 * 1024 * 1024)')
+s=s.replace('unsigned char *dst = vita2d_texture_get_datap(t);','vita2d_wait_rendering_done();\\n    unsigned char *dst = vita2d_texture_get_datap(t);'.replace('\\n','\n'))
 p.write_text(s)

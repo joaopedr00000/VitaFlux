@@ -16,7 +16,7 @@ void vf_log_init(void){
  sceIoMkdir("ux0:data/VitaFlux",0777);
  SceIoStat st;
  if(sceIoGetstat(path,&st)>=0){sceIoRemove(prev);sceIoRename(path,prev);}
- FILE *f=fopen(path,"w");if(f){fputs("VitaFlux 01.05 diagnostics (no credentials or messages)\n",f);fclose(f);ready=1;}
+ FILE *f=fopen(path,"w");if(f){fputs("VitaFlux 01.06 diagnostics (no credentials or messages)\n",f);fclose(f);ready=1;}
 }
 static void emit(const char *fmt,va_list ap){
  if(!ready||written>=65536)return;
@@ -25,7 +25,7 @@ static void emit(const char *fmt,va_list ap){
  "[https] handshake rc=-0x%04x","[https] HTTP %ld bytes=%d complete=%d","[tls] CA unavailable; refusing connection",
  "[tls] certificate verification failed","[tls] verify flags=0x%08x","[tls] handshake OK","[tls] PSA init failed",
  "[api] request started auth=%d","[api] transport=%d HTTP=%ld bytes=%d","[net] Wi-Fi not connected","[net] init=%d",
- "[discovery] api.fluxer.app","[discovery] invalid document or endpoint","[discovery] validated endpoints","[ui] startup","[ui] exit",
+ "[discovery] api.fluxer.app","[discovery] invalid document or endpoint","[discovery] validated endpoints","[ui] startup","[ui] exit","[media] request blocked","[img] fetch failed http=%ld","[vid] fetch fail rc=%d http=%ld","[vid] demux fail","[media] image cache started","[media] image cache account ready",
  "[vault] restoring session","[vault] session accepted","[vault] session rejected HTTP 401","[vault] restore deferred HTTP=%ld","[vault] save result=%d","[vault] open result=%d","[vault] explicit logout","[vault] storage open failed 0x%08x","[vault] session removal failed",
  "[gpu] init failed","[gpu] pool=16 MiB MSAA=2x","[gpu] browser ready=%d","[gpu] frame=%u begin","[gpu] frame=%u drawn","[gpu] frame=%u swapped",
  "[port] bootstrap finished","[port] history begin older=%d","[port] history HTTP=%d","[port] history loaded=%d"
@@ -40,4 +40,3 @@ static void emit(const char *fmt,va_list ap){
 }
 void console_logf(const char *fmt,...){va_list ap;va_start(ap,fmt);emit(fmt,ap);va_end(ap);}
 void console_dbgf(const char *fmt,...){va_list ap;va_start(ap,fmt);emit(fmt,ap);va_end(ap);}
-vita2d_texture *imagecache_get(const char *url){(void)url;return NULL;}

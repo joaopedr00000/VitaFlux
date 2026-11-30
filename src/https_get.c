@@ -1,4 +1,5 @@
 /* Adapted from ThePurpleChat/Cordless (MIT), see LICENSE. */
+#include "media_policy.h"
 #include "tls/https_get.h"
 #include "console.h"
 
@@ -187,6 +188,7 @@ static int do_request(const char *method, const char *url, const char *cacert_pa
                       https_body_reader reader,https_body_progress sent_cb,void *reader_ctx)
 {
     if (depth > 5 || max_bytes <= 0 || max_bytes > 0x3FFFFFFF) return -1;
+    if(follow&&!progress&&!vf_media_url(url)){console_logf("[media] request blocked");return -1;}
     if (!url || strpbrk(url, "\r\n\t ")) return -1;
     if(reader&&(follow||body||body_len<=0||strcmp(method,"POST")))return -1;
     if(progress&&!progress(0,0))return -1;
@@ -378,7 +380,7 @@ int https_get_mbedtls(const char *url, const char *cacert_path, unsigned char **
                       int *out_len, long *http_code, int max_bytes)
 {
     *out = NULL; *out_len = 0;
-    static const char *img_hdrs[] = { "User-Agent: Cordless", "Accept: image/*,*/*", NULL };
+    static const char *img_hdrs[] = { "User-Agent: VitaFlux/0.1", "Accept: */*", NULL };
     return do_request("GET", url, cacert_path, img_hdrs, NULL, 0,
                       out, out_len, http_code, max_bytes, 0, 1 /*follow*/, 1 /*only_200*/,
                       NULL, 0,NULL,NULL,NULL,NULL);
