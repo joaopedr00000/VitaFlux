@@ -1,7 +1,7 @@
 name: VitaFlux CI
 on:
   push:
-    branches: [main, voice-lab-1]
+    branches: [main, voice-lab-1, voice-lab-2]
   pull_request:
   workflow_dispatch:
 permissions:
@@ -20,12 +20,14 @@ jobs:
           ref: ec245cc9aff5d80ec12885f40f5ad53a2ffc6769
           path: upstream
           persist-credentials: false
-      - run: sudo apt-get update && sudo apt-get install -y libjansson-dev libmbedtls-dev
+      - run: sudo apt-get update && sudo apt-get install -y libjansson-dev libmbedtls-dev libopus-dev
       - run: python3 scripts/prepare-vault.py && bash tests/host_vault.sh
       - run: cc -std=c11 -Wall -Wextra -Werror -Isrc src/fluxer_model.c tests/test_model.c -ljansson -o /tmp/test-model && /tmp/test-model
       - run: cc -std=c11 -Wall -Wextra -Werror -Isrc tests/test_media.c -o /tmp/test-media && /tmp/test-media
       - run: cc -std=c11 -Wall -Wextra -Werror -Isrc tests/test_pcm.c -o /tmp/test-pcm && /tmp/test-pcm
       - run: cc -std=c11 -Wall -Wextra -Werror -Isrc tests/test_upload_path.c -o /tmp/test-upload-path && /tmp/test-upload-path
+      - run: cc -std=c11 -Wall -Wextra -Werror -Isrc tests/test_lk_signal.c -o /tmp/test-lk && /tmp/test-lk
+      - run: cc -std=c11 -Wall -Wextra -Werror src/voice_codec.c tests/test_voice_codec.c -lopus -o /tmp/test-voice-codec && /tmp/test-voice-codec
   vita-build:
     needs: host-tests
     runs-on: ubuntu-24.04
@@ -62,7 +64,7 @@ jobs:
           if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ github.ref_name == 'voice-lab-1' && 'VitaFlux-Voice-Lab-1' || 'VitaFlux' }}
+          name: ${{ github.ref_name == 'voice-lab-2' && 'VitaFlux-Voice-Lab-2' || github.ref_name == 'voice-lab-1' && 'VitaFlux-Voice-Lab-1' || 'VitaFlux' }}
           path: |
             build/VitaFlux.vpk
             build/VitaFlux.vpk.sha256
