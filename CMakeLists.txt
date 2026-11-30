@@ -27,7 +27,7 @@ target_compile_options(vitaflux PRIVATE -O2 -Wall -fno-pic -fno-pie)
 target_link_options(vitaflux PRIVATE "-Wl,--defsym=__sce_headroom=0x4000")
 target_link_libraries(vitaflux PRIVATE jansson ${BASE}/third_party/mbedtls/lib/libmbedtls.a ${BASE}/third_party/mbedtls/lib/libmbedx509.a ${BASE}/third_party/mbedtls/lib/libmbedcrypto.a vita2d freetype png jpeg webpdemux webp opus z pthread bz2 SceNet_stub SceNetCtl_stub SceLibKernel_stub SceKernelThreadMgr_stub SceKernelModulemgr_stub SceSysmodule_stub SceProcessmgr_stub SceIofilemgr_stub SceRtc_stub SceCommonDialog_stub SceIme_stub SceDisplay_stub SceGxm_stub SceCtrl_stub ScePgf_stub ScePvf_stub SceAppMgr_stub SceAppUtil_stub SceSysmem_stub SceTouch_stub SceClipboard_stub SceVideodec_stub SceCodecEngine_stub SceAudiodec_stub SceAudio_stub SceAudioIn_stub m)
 vita_create_self(eboot.bin vitaflux)
-vita_create_vpk(VitaFlux.vpk VFLX00001 eboot.bin VERSION "01.08" NAME "VitaFlux"
+vita_create_vpk(VitaFlux.vpk VFLX00001 eboot.bin VERSION "01.09" NAME "VitaFlux"
  FILE sce_sys/icon0.png sce_sys/icon0.png
  FILE ${BASE}/assets/cacert.pem data/cacert.pem
  FILE ${BASE}/assets/fonts/Inter-Regular.ttf data/fonts/Inter-Regular.ttf

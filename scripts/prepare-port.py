@@ -94,3 +94,56 @@ s=p.read_text().replace('#include "media/record.h"','#include "media/record.h"\n
 s=s.replace('int count=0;if(port<0)','console_logf("[record] mic port=%d",port);\n int count=0;if(port<0)')
 s=s.replace('if(rc<0){r->error=rc;break;}','if(rc<0){console_logf("[record] input error=%d",rc);r->error=rc;break;}')
 p.write_text(s)
+
+# Match the proven ThePurpleChat call PCM path: aligned alternating hardware
+# buffers, actual port format verification, and absolute-phase resampling.
+p=root/'media/audio_player.c'
+s=p.read_text().replace('#include "media/audio_player.h"','#include "media/audio_player.h"\n#include "pcm_resample.h"\n#include <psp2/kernel/processmgr.h>')
+a=s.index('static int output(int port,')
+b=s.index('static int play_wav(',a)
+s=s[:a]+'''static int16_t hw_pcm[2][GRAIN] __attribute__((aligned(64)));
+static unsigned hw_index, hw_frames;
+static uint64_t hw_started;
+static int output(int port,int16_t *pcm,unsigned n){
+    int vol=GET(p.volume);int16_t *dst=hw_pcm[hw_index++&1];
+    for(unsigned i=0;i<n;i++)dst[i]=(int16_t)((int)pcm[i]*vol/100);
+    for(unsigned i=n;i<GRAIN;i++)dst[i]=0;
+    if(!hw_started)hw_started=sceKernelGetProcessTimeWide();
+    int rc=sceAudioOutOutput(port,dst);
+    if(rc<0){SET(p.port_rc,rc);console_logf("[audio-player] output failed 0x%08x",(unsigned)rc);return 0;}
+    hw_frames+=GRAIN;
+    uint64_t elapsed=sceKernelGetProcessTimeWide()-hw_started;
+    if(elapsed>=2000000){console_logf("[audio-player] PCM frames=%u elapsed_ms=%u effective_hz=%u",hw_frames,(unsigned)(elapsed/1000),(unsigned)((uint64_t)hw_frames*1000000/elapsed));hw_frames=0;hw_started=sceKernelGetProcessTimeWide();}
+    return 1;
+}
+''' +s[b:]
+old='''            unsigned frame=(unsigned)(((uint64_t)(pos+i)*w->rate)/RATE);const unsigned char *b=w->data+frame*w->ch*2;
+            int v=(int16_t)u16(b);if(w->ch==2)v=(v+(int16_t)u16(b+2))/2;buf[i]=(int16_t)v;'''
+assert old in s
+s=s.replace(old,'            buf[i]=vf_pcm_at(w->data,w->frames,w->rate,w->ch,pos+i,RATE);')
+old='    SET(p.status,PLAYING);\n    result=iswav?play_wav(port,&wav):play_ogg(port,data,(unsigned)n);'
+assert old in s
+s=s.replace(old,'''    int actual_len=sceAudioOutGetConfig(port,SCE_AUDIO_OUT_CONFIG_TYPE_LEN),actual_rate=sceAudioOutGetConfig(port,SCE_AUDIO_OUT_CONFIG_TYPE_FREQ),actual_mode=sceAudioOutGetConfig(port,SCE_AUDIO_OUT_CONFIG_TYPE_MODE);
+    console_logf("[audio-player] PCM config len=%d rate=%d mode=%d",actual_len,actual_rate,actual_mode);
+    if(actual_len!=GRAIN||actual_rate!=RATE||actual_mode!=SCE_AUDIO_OUT_MODE_MONO){sceAudioOutReleasePort(port);result=PORT_ERROR;goto done;}
+    if(iswav)console_logf("[audio-player] WAV rate=%u channels=%u frames=%u",wav.rate,wav.ch,wav.frames);
+    hw_index=hw_frames=0;hw_started=0;memset(hw_pcm,0,sizeof hw_pcm);
+    SET(p.status,PLAYING);
+    result=iswav?play_wav(port,&wav):play_ogg(port,data,(unsigned)n);
+    /* Wait for the final queued audio before releasing the port. */
+    memset(hw_pcm[hw_index&1],0,sizeof hw_pcm[0]);sceAudioOutOutput(port,hw_pcm[hw_index&1]);''')
+# Exclude time paused from the throughput measurement.
+s=s.replace('while(!GET(p.stop)&&GET(p.paused)&&GET(p.seek)<0)sceKernelDelayThread(20000);','while(!GET(p.stop)&&GET(p.paused)&&GET(p.seek)<0){hw_frames=0;hw_started=0;sceKernelDelayThread(20000);}')
+# Move buffer declarations before wait_ready (which now references counters).
+a=s.index('static int16_t hw_pcm[2]')
+b=s.index('static int output(',a)
+decl=s[a:b];s=s[:a]+s[b:]
+s=s.replace('static int wait_ready(void){',decl+'static int wait_ready(void){')
+p.write_text(s)
+p=root/'media/record.c'
+s=p.read_text().replace('#include <psp2/kernel/threadmgr.h>','#include <psp2/kernel/threadmgr.h>\n#include <psp2/kernel/processmgr.h>')
+s=s.replace('int count=0;if(port<0)','uint64_t started=sceKernelGetProcessTimeWide();unsigned blocks=0,peak=0,clipped=0;int count=0;if(port<0)')
+s=s.replace('  int16_t samples[GRAIN];int rc=sceAudioInInput(port,samples);','  int16_t samples[GRAIN] __attribute__((aligned(64)));int rc=sceAudioInInput(port,samples);')
+s=s.replace('  memcpy(r->wav+44+count*2,samples,sizeof samples);','  for(int i=0;i<GRAIN;i++){int v=samples[i];unsigned a=v<0?-v:v;if(a>peak)peak=a;if(a>=32760)clipped++;}blocks++;\n  memcpy(r->wav+44+count*2,samples,sizeof samples);')
+s=s.replace(' sceAudioInReleasePort(port);',' uint64_t elapsed=sceKernelGetProcessTimeWide()-started;\n console_logf("[record] PCM samples=%d blocks=%u elapsed_ms=%u effective_hz=%u peak=%u clipped=%u",count,blocks,(unsigned)(elapsed/1000),elapsed?(unsigned)((uint64_t)count*1000000/elapsed):0,peak,clipped);\n sceAudioInReleasePort(port);')
+p.write_text(s)
