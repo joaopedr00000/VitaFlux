@@ -19,7 +19,7 @@ jobs:
   vita-build:
     needs: host-tests
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
@@ -32,13 +32,22 @@ jobs:
         run: sed -i 's/u"Discord"/u"VitaFlux"/g' upstream/src/ui/inlinekbd.c
       - name: Compile
         run: |
-          docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD:/workspace" -w /workspace vitasdk/vitasdk:2026.08 sh -ec 'cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build --parallel 2'
+          docker run --rm -v "$PWD:/workspace" -w /workspace vitasdk/vitasdk:2026.08 bash scripts/build-vita.sh
+          sudo chown -R "$(id -u):$(id -g)" build
       - name: Validate
         run: |
           unzip -t build/VitaFlux.vpk
           unzip -Z1 build/VitaFlux.vpk | grep -Fx eboot.bin
           unzip -Z1 build/VitaFlux.vpk | grep -Fx sce_sys/param.sfo
+          unzip -Z1 build/VitaFlux.vpk | grep -Fx sce_sys/icon0.png
+          unzip -p build/VitaFlux.vpk sce_sys/icon0.png | cmp - sce_sys/icon0.png
           (cd build && sha256sum VitaFlux.vpk > VitaFlux.vpk.sha256)
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: relocations
+          path: build/relocations.txt
+          if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         with:
           name: VitaFlux

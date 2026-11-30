@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+set -euo pipefail
+# Upstream VitaSDK PR #298 fixes BASE_PREL/GOT relocation handling.
+# Pin source rather than ignoring unsupported relocations.
+if command -v apt-get >/dev/null; then
+  # Require complete package indexes; avoid a long HTTP timeout or stale lists.
+  for src in /etc/apt/sources.list /etc/apt/sources.list.d/*.sources /etc/apt/sources.list.d/*.list; do
+    [ -f "$src" ] || continue
+    sed -i "s|http://archive.ubuntu.com/ubuntu|https://archive.ubuntu.com/ubuntu|g; s|http://security.ubuntu.com/ubuntu|https://security.ubuntu.com/ubuntu|g" "$src"
+  done
+  if ! apt-get -o Acquire::Retries=1 -o Acquire::https::Timeout=20 -o APT::Update::Error-Mode=any update -qq; then
+    echo "Primary Ubuntu mirrors unavailable; trying Azure mirror"
+    for src in /etc/apt/sources.list /etc/apt/sources.list.d/*.sources /etc/apt/sources.list.d/*.list; do
+      [ -f "$src" ] || continue
+      sed -i "s|https://archive.ubuntu.com/ubuntu|https://azure.archive.ubuntu.com/ubuntu|g; s|https://security.ubuntu.com/ubuntu|https://azure.archive.ubuntu.com/ubuntu|g" "$src"
+    done
+    apt-get -o Acquire::Retries=2 -o Acquire::https::Timeout=20 -o APT::Update::Error-Mode=any update -qq
+  fi
+  apt-get -o Acquire::Retries=2 -o Acquire::https::Timeout=20 install -y -qq build-essential autoconf automake curl pkg-config libzip-dev zlib1g-dev libyaml-dev
+elif command -v apk >/dev/null; then
+  apk add --no-cache build-base autoconf automake curl pkgconf libzip-dev zlib-dev yaml-dev
+fi
+git init -q /tmp/vita-toolchain
+git -C /tmp/vita-toolchain fetch --depth 1 https://github.com/vitasdk/vita-toolchain.git fccf894c28651221d79de87b213f4cdc8f1e9104
+git -C /tmp/vita-toolchain checkout --detach FETCH_HEAD
+git -C /tmp/vita-toolchain submodule update --init --recursive --depth 1
+curl -fL --retry 3 https://github.com/vitasdk/artifacts/releases/download/libelf-0.8.13/libelf-0.8.13.tar.gz -o /tmp/libelf.tar.gz
+echo "591a9b4ec81c1f2042a97aa60564e0cb79d041c52faa7416acb38bc95bd2c76d  /tmp/libelf.tar.gz" | sha256sum -c -
+tar -xf /tmp/libelf.tar.gz -C /tmp
+(
+  cd /tmp/libelf-0.8.13
+  sed -i "s/AC_CHECK_SIZEOF(long long,0)/AC_CHECK_SIZEOF(long long,8)/" configure.in
+  autoreconf -i
+  CC=cc ./configure --prefix=/tmp/vita-deps --disable-shared --enable-static
+  make -j2
+  make install
+)
+export PKG_CONFIG_PATH=/tmp/vita-deps/lib/pkgconfig
+CC=cc CXX=c++ cmake -S /tmp/vita-toolchain -B /tmp/vita-toolchain/build -DCMAKE_BUILD_TYPE=Release -DTOOLCHAIN_DEPS_DIR=/tmp/vita-deps -Dlibelf_LIBRARY=/tmp/vita-deps/lib/libelf.a -DUSE_BUNDLED_ENDIAN_H=ON
+cmake --build /tmp/vita-toolchain/build --target vita-elf-create -j2
+converter=/tmp/vita-toolchain/build/src/vita-elf-create
+test -x "$converter"
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DVITA_ELF_CREATE="$converter"
+cmake --build build --target vitaflux -j2
+arm-vita-eabi-readelf -r build/vitaflux > build/relocations.txt
+cmake --build build -j2
