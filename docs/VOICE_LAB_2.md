@@ -1,0 +1,9 @@
+# Voice Lab 2 — native LiveKit signaling
+
+Not a usable voice call: this branch requests a muted/deafened Fluxer membership, opens the granted LiveKit WSS endpoint with certificate verification, checks the binary protobuf JoinResponse and subscriber offer framing, sends leave and then removes its own Fluxer connection. No media track or microphone is opened. It logs a local Opus 48 kHz/20 ms round-trip and packet loss concealment check at startup. The LiveKit URL and access grant stay in RAM and are not logged by the probe. Never test on an occupied voice channel.
+
+Log: `ux0:data/VitaFlux/log.txt`. Expected `[voice-codec] Opus selftest=0`, `[livekit] JoinResponse received`, `[livekit] subscriber offer received`, `[livekit] signaling result=1`, `[voice-lab] result=1`. These are not proof of ICE, SRTP or media connectivity. The test may fail on P2P-only or unsupported grants. If membership remains visible, leave using the official client.
+
+Native transport design: reuse ThePurpleChat's existing Opus/jitter/mixer, microphone and audioout code after separating Discord packet crypto and voice-gateway logic. Evaluate libpeer (https://github.com/sepfy/libpeer) and LiveKit embedded SDK (https://github.com/livekit/client-sdk-esp32) as reference implementations; neither is currently a VitaSDK dependency. Required port: ICE/STUN/TURN, verified DTLS fingerprint, SRTP, LiveKit subscriber/publisher SDP and protobuf, RTCP, media key processing where required. Do not publish/subscribe if required encryption is unsupported. Then integrate user-level ringing, incoming calls, participant volume, AEC/NS, reconnect and camera. No server bridge or fallback to insecure RTP.
+
+References: https://docs.livekit.io/reference/internals/client-protocol/ and https://docs.fluxer.com/voice/. The Fluxer roadmap announces a future DAVE-based system; do not assume Discord's transport is wire-compatible until the new protocol is published.
