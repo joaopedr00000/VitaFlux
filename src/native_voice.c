@@ -31,7 +31,7 @@ typedef struct {
  int remote_count;event remote_q[EVENT_MAX];
  unsigned head,count;event events[EVENT_MAX];
  speaker sp[TRACK_MAX];unsigned nsp;
- int joined,added,media,rx_port,tx_port;unsigned sent,decoded;
+ int joined,added,media,rx_port,tx_port,workers_started;unsigned sent,decoded;
  char ice[8][768];const char *ice_ptr[8];int ice_n;
  char trackid[40],sid[128];uint32_t ssrc;int last_mute;
 } call;
@@ -156,7 +156,7 @@ static int tx_worker(SceSize n,void *arg){
    int peak=0;for(int k=0;k<320;k++){int v=frame[k];if(v<0)v=-v;if(v>peak)peak=v;}
    SAVE(&local_speaking,peak>500);
    int z=opus_encode(enc,frame,320,bytes,sizeof bytes);ts+=960;
-   if(z>0&&rtcSetTrackRtpTimestamp(c->track,ts)>=0&&rtcSendMessage(c->track,(const char*)bytes,z)>=0)__atomic_add_fetch(&c->sent,1,__ATOMIC_RELAXED);
+   if(z>0&&!LOAD(&muted)&&!LOAD(&deafened)&&!vf_native_voice_ptt_blocked()&&rtcSetTrackRtpTimestamp(c->track,ts)>=0&&rtcSendMessage(c->track,(const char*)bytes,z)>=0)__atomic_add_fetch(&c->sent,1,__ATOMIC_RELAXED);
   }
  }
  SAVE(&mic_available,0);SAVE(&local_speaking,0);if(mic>=0)sceAudioInReleasePort(mic);opus_encoder_destroy(enc);vf_clear(frame,sizeof frame);vf_clear(input,sizeof input);return 0;
@@ -284,16 +284,17 @@ int vf_native_voice_run(ws_client *w,int (*alive)(void *),void (*ready)(void *),
  char *buf=NULL;size_t cap=0;int result=-2;unsigned long long deadline=now()+45000,last=now(),ping=now();
  while(alive(opaque)&&!LOAD(&c->overflow)){
   if(!c->media&&now()>deadline){result=-3;break;}
-  if(LOAD(&c->st[0])==RTC_FAILED||LOAD(&c->st[1])==RTC_FAILED||LOAD(&c->st[0])==RTC_CLOSED||LOAD(&c->st[1])==RTC_CLOSED){result=-4;break;}
+  if(LOAD(&c->st[0])==RTC_FAILED||LOAD(&c->st[1])==RTC_FAILED||LOAD(&c->st[0])==RTC_CLOSED||LOAD(&c->st[1])==RTC_CLOSED||(c->media&&(LOAD(&c->st[0])==RTC_DISCONNECTED||(c->offer_seen&&LOAD(&c->st[1])==RTC_DISCONNECTED)))){result=-4;break;}
   int binary=0,n=ws_recv_ex(w,&buf,&cap,&binary);
   if(n<0){result=-5;break;}
   if(n>0){int ok=binary&&handle(c,w,(const unsigned char*)buf,(size_t)n);vf_clear(buf,(size_t)n);if(!ok){result=-6;break;}}
   event e;unsigned steps=0;
   while(steps++<EVENT_MAX&&pop(c,&e)){int ok=send_event(w,&e);if(e.field==1||e.field==2)c->described[e.target]=1;clear_event(&e);if(!ok){SAVE(&c->overflow,1);break;}}
-  if(c->added&&!c->media&&LOAD(&c->st[0])==RTC_CONNECTED&&rtcIsOpen(c->track)&&(!c->offer_seen||LOAD(&c->st[1])==RTC_CONNECTED)){
+  if(c->added&&!c->workers_started&&LOAD(&c->st[0])==RTC_CONNECTED&&rtcIsOpen(c->track)&&(!c->offer_seen||LOAD(&c->st[1])==RTC_CONNECTED)){
    if(!spawn(c,&c->rx,"vf_rtc_rx",rx_worker)||!spawn(c,&c->tx,"vf_rtc_tx",tx_worker)){result=-7;break;}
-   c->media=1;SAVE(&media_ready,1);SAVE(&deafened,0);ready(opaque);console_logf("[rtc] secure media ready");
+   c->workers_started=1;
   }
+  if(c->workers_started&&!c->media&&LOAD(&c->rx_port)){c->media=1;SAVE(&media_ready,1);SAVE(&deafened,0);ready(opaque);console_logf("[rtc] secure media ready");}
   if(c->media){int m=LOAD(&muted)||LOAD(&deafened);if(m!=c->last_mute){unsigned char b[160];vf_writer x={b,0,sizeof b,1};vf_put_text(&x,1,c->sid);vf_put_num(&x,2,m);if(!x.ok||!signal(w,5,b,x.n)){result=-8;break;}c->last_mute=m;}}
   if(c->media&&now()-last>=5000){last=now();console_logf("[rtc] packets tx=%u rx=%u",LOAD(&c->sent),LOAD(&received));}
   if(now()-ping>=5000){ping=now();unsigned char b[16];vf_writer x={b,0,sizeof b,1};vf_put_num(&x,14,ping);if(!x.ok||ws_send_binary(w,b,(int)x.n)<0)break;}

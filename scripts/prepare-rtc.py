@@ -1,0 +1,53 @@
+from pathlib import Path
+import re
+rtc = Path('deps/libdatachannel')
+mb = Path('deps/mbedtls')
+def change(path, a, b, count=1):
+    p=Path(path); s=p.read_text()
+    if s.count(a)<count: raise RuntimeError(f'upstream patch target missing: {p}: {a}')
+    p.write_text(s.replace(a,b,count))
+# Use the existing Vita hardware entropy/time hooks, never POSIX /dev/urandom.
+p=mb/'include/mbedtls/mbedtls_config.h'
+s=p.read_text()
+for macro in ('MBEDTLS_SSL_DTLS_SRTP','MBEDTLS_NO_PLATFORM_ENTROPY','MBEDTLS_ENTROPY_HARDWARE_ALT','MBEDTLS_PLATFORM_MS_TIME_ALT','MBEDTLS_THREADING_C','MBEDTLS_THREADING_PTHREAD'):
+    if not re.search(r'^#define '+macro+r'\b',s,re.M):
+        s=re.sub(r'^//\s*#define '+macro+r'\b.*$', '#define '+macro, s, count=1, flags=re.M)
+    if not re.search(r'^#define '+macro+r'\b',s,re.M): raise RuntimeError('missing mbedTLS option '+macro)
+s=re.sub(r'^#define MBEDTLS_NET_C\b.*$', '// MBEDTLS_NET_C: Vita uses native socket BIO',s,flags=re.M)
+p.write_text(s)
+# libdatachannel's finder expects preinstalled libraries; use exactly the built targets.
+p=rtc/'deps/libsrtp/CMakeLists.txt'
+change(p,'  find_package(MbedTLS REQUIRED)','  if(NOT TARGET mbedtls)\n    find_package(MbedTLS REQUIRED)\n  endif()')
+# Keep ICE random generation fail-closed on the platform, including RNG failure.
+p=rtc/'deps/libjuice/src/random.c'
+s=p.read_text(); a=s.index('#if defined(__linux__)')
+s=s[:a]+'''#if defined(__vita__)
+#include <psp2/kernel/rng.h>
+#include <stdlib.h>
+static int random_bytes(void *buf, size_t size) {
+    unsigned char *p = buf;
+    while (size) {
+        size_t n = size > 64 ? 64 : size;
+        if (sceKernelGetRandomNumber(p,n)<0) abort();
+        p+=n; size-=n;
+    }
+    return 0;
+}
+#elif '''+s[a+4:]
+p.write_text(s)
+# Vita poll has historically missed readiness notifications; cap blocking periods.
+for n in ('conn_poll','conn_mux','conn_thread'):
+    p=rtc/f'deps/libjuice/src/{n}.c';change(p,'(int)timediff);','(int)(timediff > 25 ? 25 : timediff));')
+# BSD sockaddr layout used by VitaSDK, including SCTP AF_CONN.
+p=rtc/'deps/usrsctp/usrsctplib/usrsctp.h'
+change(p,'#if defined(__APPLE__) || defined(__Bitrig__) || defined(__DragonFly__) ||', '#if defined(__vita__) || defined(__APPLE__) || defined(__Bitrig__) || defined(__DragonFly__) ||')
+p=rtc/'deps/usrsctp/usrsctplib/user_environment.c'
+change(p,'#elif defined(__linux__)','#elif defined(__vita__)\n#include <psp2/kernel/rng.h>\n#include <stdlib.h>\nvoid init_random(void) {}\nvoid finish_random(void) {}\nvoid read_random(void *buf, size_t size) {\n unsigned char *p=buf;while(size){size_t n=size>64?64:size;if(sceKernelGetRandomNumber(p,n)<0)abort();p+=n;size-=n;}\n}\n#elif defined(__linux__)')
+# Re-seeding on every operation is particularly slow on the handheld.
+for n in ('certificate.cpp','dtlstransport.cpp'):
+    p=rtc/f'src/impl/{n}';change(p,'MBEDTLS_CTR_DRBG_PR_ON','MBEDTLS_CTR_DRBG_PR_OFF')
+# Move the SCTP receiver's large scratch buffer off the thread stack.
+p=rtc/'src/impl/sctptransport.cpp'
+change(p,'byte buffer[bufferSize];','std::vector<byte> bufferStorage(bufferSize);\n\t\t\tbyte *buffer = bufferStorage.data();')
+# The upstream file uses sizeof(buffer) in some versions; inspect at build time.
+# Header-only Vita shims are maintained in this repository, not in third-party trees.

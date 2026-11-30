@@ -17,7 +17,7 @@ static inline int vf_lk_url(const char *endpoint,const char *jwt,char *out,size_
  int dots=0;for(const char *p=jwt;*p;p++){if(*p=='.'){dots++;continue;}if(!((*p>='a'&&*p<='z')||(*p>='A'&&*p<='Z')||(*p>='0'&&*p<='9')||*p=='-'||*p=='_'))return 0;}if(dots!=2)return 0;
  size_t len=strlen(endpoint);while(len>6&&endpoint[len-1]=='/')len--;
  const char *tail=len>=4&&!memcmp(endpoint+len-4,"/rtc",4)?"":"/rtc";
- int m=snprintf(out,cap,"%.*s%s?access_token=%s&auto_subscribe=0&protocol=17&sdk=vitaflux&version=0.1",(int)len,endpoint,tail,jwt);
+ int m=snprintf(out,cap,"%.*s%s?access_token=%s&auto_subscribe=1&protocol=17&sdk=vitaflux&version=0.1",(int)len,endpoint,tail,jwt);
  return m>0&&(size_t)m<cap;
 }
 static inline int vf_pb_var(const unsigned char *p,size_t n,size_t *i,uint64_t *v){

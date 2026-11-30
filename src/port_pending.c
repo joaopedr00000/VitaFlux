@@ -5,6 +5,7 @@
 #include "gateway/gateway.h"
 #include "voice/voice.h"
 #include "voice/voice_audio.h"
+#include "native_voice.h"
 #include "ui/imagecache.h"
 #include "auth/tokenstore.h"
 #include "auth/privatefile.h"
@@ -40,13 +41,13 @@ int voice_audio_start(int udp_fd, unsigned ssrc,
                        const unsigned char secret_key[32], const char *mode,
                        void (*on_speaking)(int on)) { return -1; }
 void voice_audio_stop(void) {  }
-void voice_audio_set_muted(int muted) {  }
-void voice_audio_ptt_set(int held) {  }
-int voice_audio_ptt_blocked(void) { return 0; }
-void voice_audio_set_deafened(int deafened) {  }
-int voice_audio_mic_available(void) { return 0; }
-unsigned voice_audio_received(void) { return 0; }
-int voice_audio_local_speaking(void) { return 0; }
+void voice_audio_set_muted(int muted) { voice_set_muted(muted); }
+void voice_audio_ptt_set(int held) { vf_native_voice_ptt(held); }
+int voice_audio_ptt_blocked(void) { return vf_native_voice_ptt_blocked(); }
+void voice_audio_set_deafened(int deafened) { voice_set_deafened(deafened); }
+int voice_audio_mic_available(void) { return vf_native_voice_ready(); }
+unsigned voice_audio_received(void) { return vf_native_voice_received(); }
+int voice_audio_local_speaking(void) { return vf_native_voice_local_speaking(); }
 int voice_audio_remote_speaking(unsigned ssrc) { return 0; }
 void console_init(vita2d_pgf *font) {  }
 void console_draw(void) {  }

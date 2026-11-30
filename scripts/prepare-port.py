@@ -237,13 +237,13 @@ s=p.read_text()
 s=s.replace('TR("Private call unavailable","Chamada privada indisponível")','TR("Voice lab unavailable - see log.txt","Laboratório de voz indisponível - veja log.txt")')
 s=s.replace('else {s_call_panel=false;s_call_hang_armed=0;s_want_bottom=true;}','else {s_call_panel=true;s_call_hang_armed=0;s_want_bottom=true;}')
 s=s.replace('set_toast(TR("Voice join failed. See log.txt.","Falha ao entrar na chamada. Veja log.txt."));','set_toast(TR("Voice join failed. See log.txt.","Falha ao entrar na chamada. Veja log.txt."));\n        else {s_call_panel=true;s_call_controls=false;s_call_hang_armed=0;}')
-s=s.replace('TR("Voice media keys not ready","Chaves de mídia de voz não prontas")','TR("Voice LAB: signaling only, no audio","LAB de voz: apenas sinalização, sem áudio")')
+s=s.replace('TR("Voice media keys not ready","Chaves de mídia de voz não prontas")','TR("Negotiating secure audio","Negociando áudio seguro")')
 p.write_text(s)
 
 # Distinguish the diagnostic call panel from an actual media connection.
 p=root/'ui/browser.c'
 s=p.read_text()
-s=s.replace('voice_connected()?TR("Waiting for keys","Aguardando chaves"):TR("Call details >","Detalhes da call >")','voice_connected()?TR("Waiting for media","Aguardando mídia"):TR("Voice LAB >","LAB de voz >")')
+s=s.replace('voice_connected()?TR("Waiting for keys","Aguardando chaves"):TR("Call details >","Detalhes da call >")','voice_connected()?TR("Waiting for media","Aguardando mídia"):TR("Voice call >","Chamada de voz >")')
 p.write_text(s)
 
 # Local diagnostic controls and exact session path (no credentials in report).

@@ -1,0 +1,44 @@
+/* PS Vita network interface and pthread stack adapters for RTC dependencies. */
+#include "rtc_compat/ifaddrs.h"
+#include "rtc_compat/net/if.h"
+#include "rtc_compat/sys/ioctl.h"
+#include <psp2/net/netctl.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
+#include <pthread.h>
+#include <fcntl.h>
+#include <stdarg.h>
+#include <errno.h>
+#include <stdlib.h>
+#include <string.h>
+typedef struct {struct ifaddrs item;struct sockaddr_in ip,mask;char name[8];} vf_iface;
+int getifaddrs(struct ifaddrs **out){
+ if(!out){errno=EINVAL;return -1;}*out=NULL;
+ SceNetCtlInfo ip={0},mask={0};
+ if(sceNetCtlInetGetInfo(SCE_NETCTL_INFO_GET_IP_ADDRESS,&ip)<0)return 0;
+ vf_iface *p=calloc(1,sizeof *p);if(!p)return -1;
+ p->ip.sin_family=AF_INET;p->mask.sin_family=AF_INET;
+ if(inet_pton(AF_INET,ip.ip_address,&p->ip.sin_addr)!=1||!p->ip.sin_addr.s_addr){free(p);return 0;}
+ if(sceNetCtlInetGetInfo(SCE_NETCTL_INFO_GET_NETMASK,&mask)>=0)inet_pton(AF_INET,mask.netmask,&p->mask.sin_addr);
+ strcpy(p->name,"wlan0");p->item.ifa_name=p->name;p->item.ifa_flags=IFF_UP|IFF_RUNNING;
+ p->item.ifa_addr=(struct sockaddr*)&p->ip;p->item.ifa_netmask=(struct sockaddr*)&p->mask;
+ *out=&p->item;return 0;
+}
+void freeifaddrs(struct ifaddrs *p){free(p);}
+unsigned int if_nametoindex(const char *n){return n&&!strcmp(n,"wlan0")?1:0;}
+int ioctl(int fd,unsigned long op,...){
+ if(op!=FIONBIO){errno=ENOSYS;return -1;}
+ va_list a;va_start(a,op);int *on=va_arg(a,int*);va_end(a);
+ if(!on){errno=EINVAL;return -1;}
+ int flags=fcntl(fd,F_GETFL,0);if(flags<0)flags=0;
+ return fcntl(fd,F_SETFL,*on?flags|O_NONBLOCK:flags&~O_NONBLOCK);
+}
+int __real_pthread_create(pthread_t*,const pthread_attr_t*,void*(*)(void*),void*);
+int __wrap_pthread_create(pthread_t *t,const pthread_attr_t *a,void *(*f)(void*),void *arg){
+ /* Preserve caller-specified attributes. Only supply a larger default stack. */
+ if(a)return __real_pthread_create(t,a,f,arg);
+ pthread_attr_t tmp;int r=pthread_attr_init(&tmp);if(r)return r;
+ r=pthread_attr_setstacksize(&tmp,256*1024);
+ if(!r)r=__real_pthread_create(t,&tmp,f,arg);
+ pthread_attr_destroy(&tmp);return r;
+}
