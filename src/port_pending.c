@@ -162,22 +162,6 @@ bool imagecache_animating(void) { return false; }
 bool imagecache_uploaded(void) { return false; }
 void imagecache_set_account(const char *id) {  }
 unsigned imagecache_disk_bytes(void) { return 0; }
-int tokenstore_protection(void) { return TOKENSTORE_ERROR; }
-bool tokenstore_change_protection(const char *current,const char *next) { return false; }
-bool tokenstore_exists(void) { return false; }
-bool tokenstore_open(const char *password, bool create) { return false; }
-bool tokenstore_unlocked(void) { return false; }
-void tokenstore_lock(void) {  }
-bool tokenstore_account_key(const char *id,const char *purpose,unsigned char key[32]) { return false; }
-bool tokenstore_save(const char *token) { return false; }
-bool tokenstore_save_account(const char *token,const char *name,const char *id,const char *avatar) { return false; }
-bool tokenstore_load(char *out, size_t out_cap) { return false; }
-void tokenstore_clear(void) {  }
-int accounts_load(account_t *out, int max) { return 0; }
-bool accounts_add(const char *token, const char *name, const char *id, const char *avatar) { return false; }
-bool accounts_remove(const char *id) { return false; }
-int privatefile_read(const char *path,const unsigned char key[32],size_t max,unsigned char **out,size_t *n) { return -1; }
-bool privatefile_write(const char *path,const unsigned char key[32],const unsigned char *data,size_t n) { return false; }
 int audio_player_open(const char *url,const char *name,const char *ca) { return -1; }
 int audio_player_visible(void) { return 0; }
 void audio_player_close(void) {  }

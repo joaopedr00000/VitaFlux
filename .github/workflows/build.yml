@@ -14,7 +14,14 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get update && sudo apt-get install -y libjansson-dev
+      - uses: actions/checkout@v4
+        with:
+          repository: joaopedr00000/ThePurpleChat
+          ref: ec245cc9aff5d80ec12885f40f5ad53a2ffc6769
+          path: upstream
+          persist-credentials: false
+      - run: sudo apt-get update && sudo apt-get install -y libjansson-dev libmbedtls-dev
+      - run: python3 scripts/prepare-vault.py && bash tests/host_vault.sh
       - run: cc -std=c11 -Wall -Wextra -Werror -Isrc src/fluxer_model.c tests/test_model.c -ljansson -o /tmp/test-model && /tmp/test-model
   vita-build:
     needs: host-tests
@@ -31,7 +38,7 @@ jobs:
       - name: Adapt shared keyboard branding
         run: sed -i 's/u"Discord"/u"VitaFlux"/g' upstream/src/ui/inlinekbd.c
       - name: Prepare full upstream UI port
-        run: python3 scripts/prepare-port.py
+        run: python3 scripts/prepare-port.py && python3 scripts/prepare-vault.py
       - name: Compile
         run: |
           docker run --rm -v "$PWD:/workspace" -w /workspace vitasdk/vitasdk:2026.08 bash scripts/build-vita.sh
