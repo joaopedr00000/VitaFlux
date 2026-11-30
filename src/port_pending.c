@@ -43,13 +43,6 @@ int discord_forward_message(const char *to_channel_id, const char *from_channel_
                             const char *cacert_path) { return -1; }
 void discord_call_summary(message *out,const char *ended_timestamp,int ended) {  }
 void discord_call_participants(message *out,json_t *call) {  }
-int gateway_start(const char *token, const char *cacert_path) { return -1; }
-void gateway_stop(void) {  }
-bool gateway_auth_failed(void) { return false; }
-const char * gateway_status(void) { return "REST mode / Gateway pending"; }
-void gateway_request_members(const char *guild_id, const char *channel_id) {  }
-void gateway_set_status(const char *status) {  }
-void gateway_set_custom_status(const char *text) {  }
 void gateway_voice_update(const char *guild_id, const char *channel_id) {  }
 void gateway_voice_set_muted(int muted) {  }
 void gateway_voice_set_flags(int muted,int deafened) {  }

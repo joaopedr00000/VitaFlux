@@ -12,7 +12,7 @@ s=s.replace('s_token[128]','s_token[512]')
 key='static void settings_action(int id,int x,int tap){'
 assert key in s
 s=s.replace(key,key+'''
-    if(id==SA_LOCK_SET||id==SA_LOCK_REMOVE||id==SA_VAULT_TOGGLE||id==SA_VAULT_UNLOCK||id==SA_SWITCH||id==SA_CUSTOM||id==SA_DIAG_EXPORT||id==SA_DIAG_CLEAR||id==SA_SECURITY_MONITOR||id==SA_DIAG_PERF||(id>=SA_STATUS&&id<SA_STATUS+4)||id==SA_PREF+9){set_toast("Not yet available in VitaFlux");return;}
+    if(id==SA_LOCK_SET||id==SA_LOCK_REMOVE||id==SA_VAULT_TOGGLE||id==SA_VAULT_UNLOCK||id==SA_SWITCH||id==SA_DIAG_EXPORT||id==SA_DIAG_CLEAR||id==SA_SECURITY_MONITOR||id==SA_DIAG_PERF||id==SA_PREF+9){set_toast("Not yet available in VitaFlux");return;}
 ''')
 s+='\nvoid vf_browser_refresh(void){if(s_have_open){channel c=s_open_ch;open_channel(&c);}else browser_notify("Select a channel to refresh");}\n'
 p.write_text(s)
