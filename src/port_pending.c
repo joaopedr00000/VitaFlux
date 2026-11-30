@@ -40,19 +40,31 @@ void voice_call_ring_update(const char *channel,int ringing,int ended) {  }
 int voice_incoming(char *channel) { return 0; }
 int voice_outgoing_waiting(void) { return 0; }
 int voice_accept(const char *channel,const char *token,const char *ca) { return -1; }
+/* Lab build: explicit UI actions probe the Fluxer Gateway only. */
+int vf_voice_lab_start(const char *gid,const char *cid);
+void vf_voice_lab_cancel(void);
+int vf_voice_lab_active(void);
+const char *vf_voice_lab_channel(void);
+const char *vf_voice_lab_status(void);
 int voice_join(const char *guild_id, const char *channel_id,
-                const char *token, const char *cacert_path) { return -1; }
-void voice_leave(void) {  }
-int voice_join_private(const char *channel_id,const char *token,const char *cacert_path) { return -1; }
+                const char *token, const char *cacert_path) {
+ (void)token;(void)cacert_path;
+ if(voice_mic_test_active())return -1;
+ return vf_voice_lab_start(guild_id,channel_id);
+}
+void voice_leave(void) { vf_voice_lab_cancel(); }
+int voice_join_private(const char *channel_id,const char *token,const char *cacert_path) {
+ return voice_join(NULL,channel_id,token,cacert_path);
+}
 int voice_media_ready(void) { return 0; }
 void voice_set_muted(int muted) {  }
 void voice_set_deafened(int deafened) {  }
-int voice_deafened(void) { return 0; }
+int voice_deafened(void) { return 1; }
 void voice_on_state(const char *channel_id,const char *session_id,const char *user_id) {  }
-int voice_active(void) { return 0; }
+int voice_active(void) { return vf_voice_lab_active(); }
 int voice_connected(void) { return 0; }
-const char * voice_channel_id(void) { return ""; }
-const char * voice_status(void) { return "Not adapted for Fluxer"; }
+const char * voice_channel_id(void) { return vf_voice_lab_channel(); }
+const char * voice_status(void) { return vf_voice_lab_status(); }
 void voice_on_server(const char *token, const char *endpoint,
                      const char *session_id, const char *guild_id,
                      const char *channel_id) {  }
@@ -62,7 +74,7 @@ int voice_audio_start(int udp_fd, unsigned ssrc,
                        void (*on_speaking)(int on)) { return -1; }
 void voice_audio_stop(void) {  }
 void voice_audio_set_muted(int muted) {  }
-int voice_audio_muted(void) { return 0; }
+int voice_audio_muted(void) { return 1; }
 void voice_audio_ptt_set(int held) {  }
 int voice_audio_ptt_blocked(void) { return 0; }
 void voice_audio_set_deafened(int deafened) {  }
