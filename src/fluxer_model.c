@@ -8,8 +8,9 @@ int vf_secure_endpoint(const char *u,const char *scheme){
  const char *p=u+strlen(scheme),*end=p;while(*end&&*end!='/')end++;
  if(p==end||*p=='.'||end[-1]=='.')return 0;
  /* Official instance only for first build; discovery is authoritative within its domain. */
- size_t n=end-p;const char *domain="fluxer.com";size_t d=strlen(domain);
- if(n<d||memcmp(end-d,domain,d)||(n>d&&end[-(int)d-1]!='.'))return 0;
+ size_t n=end-p;const char *domains[]={"fluxer.com","fluxer.app"};int allowed=0;
+ for(size_t i=0;i<2;i++){size_t d=strlen(domains[i]);if(n>=d&&!memcmp(end-d,domains[i],d)&&(n==d||end[-(int)d-1]=='.'))allowed=1;}
+ if(!allowed)return 0;
  for(const char *q=p;q<end;q++){unsigned char c=*q;if(!isalnum(c)&&c!='-'&&c!='.')return 0;}
  for(const char *q=end;*q;q++){unsigned char c=*q;if(c<=32||c>=127||c=='?'||c=='#'||c=='%'||c=='@'||c=='\\')return 0;}
  return 1;

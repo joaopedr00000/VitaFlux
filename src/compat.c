@@ -1,9 +1,40 @@
-/* Safe local shims while the provider-specific image and storage ports are pending. */
+/* Local diagnostics; only explicitly allowlisted formats are recorded. */
 #include "model/settings.h"
 #include "ui/imagecache.h"
+#include <psp2/io/stat.h>
+#include <psp2/io/fcntl.h>
+#include <psp2/kernel/processmgr.h>
 #include <stdarg.h>
 #include <stdio.h>
+#include <string.h>
 app_settings g_settings={.language=1,.font_size=1};
-void console_logf(const char *fmt,...){(void)fmt;}
-void console_dbgf(const char *fmt,...){(void)fmt;}
+static const char path[]="ux0:data/VitaFlux/log.txt";
+static const char prev[]="ux0:data/VitaFlux/log_prev.txt";
+static int ready;
+static unsigned written;
+void vf_log_init(void){
+ sceIoMkdir("ux0:data/VitaFlux",0777);
+ SceIoStat st;
+ if(sceIoGetstat(path,&st)>=0){sceIoRemove(prev);sceIoRename(path,prev);}
+ FILE *f=fopen(path,"w");if(f){fputs("VitaFlux 01.02 diagnostics (no credentials or messages)\n",f);fclose(f);ready=1;}
+}
+static void emit(const char *fmt,va_list ap){
+ if(!ready||written>=65536)return;
+ static const char *const safe[]={
+ "[https] resolving host","[https] DNS failed","[https] connect failed","[https] socket failed","[https] credential host rejected",
+ "[https] handshake rc=-0x%04x","[https] HTTP %ld bytes=%d complete=%d","[tls] CA unavailable; refusing connection",
+ "[tls] certificate verification failed","[tls] verify flags=0x%08x","[tls] handshake OK","[tls] PSA init failed",
+ "[api] request started auth=%d","[api] transport=%d HTTP=%ld bytes=%d","[net] Wi-Fi not connected","[net] init=%d",
+ "[discovery] api.fluxer.app","[discovery] invalid document or endpoint","[discovery] validated endpoints","[ui] startup","[ui] exit"
+ };
+ int allow=0;for(unsigned i=0;i<sizeof safe/sizeof safe[0];i++)if(!strcmp(fmt,safe[i])){allow=1;break;}
+ char line[256];
+ if(!strcmp(fmt,"[tls] CA bundle parsed once: %s"))snprintf(line,sizeof line,"[tls] CA bundle loaded");
+ else if(!strcmp(fmt,"[tls] CA bundle FAILED to load (%s); TLS connections will be refused"))snprintf(line,sizeof line,"[tls] CA bundle load failed");
+ else if(allow)vsnprintf(line,sizeof line,fmt,ap);
+ else return;
+ FILE *f=fopen(path,"a");if(f){int n=fprintf(f,"%llu %s\n",sceKernelGetProcessTimeWide()/1000ull,line);if(n>0)written+=(unsigned)n;fclose(f);}
+}
+void console_logf(const char *fmt,...){va_list ap;va_start(ap,fmt);emit(fmt,ap);va_end(ap);}
+void console_dbgf(const char *fmt,...){va_list ap;va_start(ap,fmt);emit(fmt,ap);va_end(ap);}
 vita2d_texture *imagecache_get(const char *url){(void)url;return NULL;}

@@ -4,6 +4,9 @@
 int main(void){
  vf_session s={0};
  assert(vf_secure_endpoint("https://api.fluxer.com/api","https://"));
+ assert(vf_secure_endpoint("https://api.fluxer.app","https://"));
+ assert(!vf_secure_endpoint("https://api.fluxer.app.evil.example","https://"));
+ assert(!vf_secure_endpoint("https://evilfluxer.app","https://"));
  assert(!vf_secure_endpoint("https://fluxer.com.evil.example","https://"));
  assert(!vf_secure_endpoint("https://user@fluxer.com","https://"));
  assert(!vf_secure_endpoint("http://fluxer.com","https://"));
