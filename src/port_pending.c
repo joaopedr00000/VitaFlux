@@ -134,7 +134,7 @@ const char * voice_status(void) { return "Not adapted for Fluxer"; }
 void voice_on_server(const char *token, const char *endpoint,
                      const char *session_id, const char *guild_id,
                      const char *channel_id) {  }
-int voice_audio_selftest(void) { return 0; }
+int voice_audio_selftest(void) { return -1; }
 int voice_audio_start(int udp_fd, unsigned ssrc,
                        const unsigned char secret_key[32], const char *mode,
                        void (*on_speaking)(int on)) { return -1; }
@@ -154,7 +154,6 @@ int voice_mic_test_start(void) { return -1; }
 void voice_mic_test_stop(void) {  }
 int voice_mic_test_active(void) { return 0; }
 int voice_mic_test_level(void) { return 0; }
-void voice_audio_set_dave(const voice_dave_hooks *h) {  }
 void imagecache_init(const char *cacert_path) {  }
 void imagecache_fini(void) {  }
 vita2d_texture * imagecache_get_anim(const char *url, long long now_ms) { return NULL; }
