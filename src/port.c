@@ -315,16 +315,100 @@ int discord_member_role(const char *g,const char *u,const char *role,int add,con
 static SceUID gw_thread=-1,gw_commands=-1;
 static int gw_run,gw_auth_bad,gw_state,gw_presence_dirty,gw_custom_dirty,gw_members_dirty;
 static char gw_status_value[16]="online",gw_custom[129],gw_member_guild[24],gw_member_channel[24];
+/* Voice Lab 1: signaling only. A single Gateway worker owns the probe.
+ * The microphone, media transport and ringing are deliberately disabled. */
+static int lab_request,lab_result;
+static char lab_gid[24],lab_cid[24],lab_conn[128];
+static int lab_phase; /* worker only: 0 idle, 1 awaiting grant, 2 awaiting leave */
+static unsigned long long lab_deadline;
+static int lab_grant_ok;
+static char lab_ui_channel[24]; /* main/UI thread only */
 static unsigned long long gw_now(void){return sceKernelGetProcessTimeWide()/1000ull;}
 static int ws_json(ws_client *w,json_t *j){
  if(!j)return -1;char *s=json_dumps(j,JSON_COMPACT);json_decref(j);if(!s)return -1;
  size_t n=strlen(s);int rc=n>16384?-1:ws_send_text(w,s,(int)n);vf_clear(s,n);free(s);return rc;
 }
+static void lab_finish(int result){
+ lab_phase=0;lab_conn[0]=0;lab_deadline=0;lab_grant_ok=0;
+ __atomic_store_n(&lab_result,result,__ATOMIC_RELEASE);
+ console_logf("[voice-lab] result=%d (1=grant+leave,2=cancel,3=timeout,4=disconnect,5=invalid grant)",result);
+}
+int vf_voice_lab_start(const char *gid,const char *cid){
+ if(gw_commands<0||!__atomic_load_n(&gw_ready,__ATOMIC_ACQUIRE)||!vf_id(cid)||(gid&&*gid&&!vf_id(gid)))return -1;
+ sceKernelLockMutex(gw_commands,1,NULL);
+ if(lab_request||__atomic_load_n(&lab_result,__ATOMIC_ACQUIRE)==-1){sceKernelUnlockMutex(gw_commands,1);return -1;}
+ cp(lab_gid,sizeof lab_gid,gid?gid:"");cp(lab_cid,sizeof lab_cid,cid);cp(lab_ui_channel,sizeof lab_ui_channel,cid);
+ __atomic_store_n(&lab_result,-1,__ATOMIC_RELEASE);lab_request=1;
+ sceKernelUnlockMutex(gw_commands,1);console_logf("[voice-lab] requested (muted, deafened, no ringing)");return 0;
+}
+void vf_voice_lab_cancel(void){
+ if(gw_commands<0)return;
+ sceKernelLockMutex(gw_commands,1,NULL);
+ if(__atomic_load_n(&lab_result,__ATOMIC_ACQUIRE)==-1)lab_request=2;
+ sceKernelUnlockMutex(gw_commands,1);
+}
+int vf_voice_lab_active(void){return __atomic_load_n(&lab_result,__ATOMIC_ACQUIRE)==-1;}
+const char *vf_voice_lab_channel(void){return lab_ui_channel;}
+const char *vf_voice_lab_status(void){return "Voice Lab: signaling only";}
+void vf_voice_lab_tick(void){
+ int result=__atomic_load_n(&lab_result,__ATOMIC_ACQUIRE);
+ if(result<=0)return;
+ if(!__atomic_compare_exchange_n(&lab_result,&result,0,0,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE))return;
+ browser_notify(result==1?"Voice Lab: grant and leave confirmed. No audio yet.":result==2?"Voice Lab: cancelled.":result==5?"Voice Lab: unsupported grant; left channel.":"Voice Lab: signaling incomplete. See log.txt.");
+}
+static json_t *lab_payload(int leave){
+ json_t *d=json_object();
+ if(!d)return NULL;
+ if(json_object_set_new(d,"guild_id",*lab_gid?json_string(lab_gid):json_null())<0||
+ json_object_set_new(d,"channel_id",leave?json_null():json_string(lab_cid))<0||
+ json_object_set_new(d,"self_mute",json_true())<0||
+ json_object_set_new(d,"self_deaf",json_true())<0||
+ json_object_set_new(d,"self_video",json_false())<0||
+ json_object_set_new(d,"self_stream",json_false())<0||
+ (leave&&json_object_set_new(d,"connection_id",json_string(lab_conn))<0)){json_decref(d);return NULL;}
+ return json_pack("{s:i,s:o}","op",4,"d",d);
+}
+static void lab_event(const char *event,json_t *d){
+ if(!lab_phase)return;
+ const char *connection=str(d,"connection_id");
+ if(lab_phase==1&&!strcmp(event,"VOICE_SERVER_UPDATE")&&!strcmp(str(d,"channel_id"),lab_cid)&&!strcmp(str(d,"guild_id"),lab_gid)&&*connection&&strlen(connection)<sizeof lab_conn){
+  cp(lab_conn,sizeof lab_conn,connection);
+  const char *endpoint=str(d,"endpoint");
+  lab_grant_ok=!strncmp(endpoint,"wss://",6)&&*str(d,"token")&&!json_is_true(json_object_get(d,"p2p"));
+  console_logf("[voice-lab] grant received secure_livekit=%d key_present=%d p2p=%d",lab_grant_ok,*str(d,"e2ee_key")!=0,json_is_true(json_object_get(d,"p2p")));
+  /* Never copy, persist, or print the token, endpoint or media key. */
+ }else if(lab_phase==2&&!strcmp(event,"VOICE_STATE_UPDATE")&&*lab_conn&&!strcmp(connection,lab_conn)&&json_is_null(json_object_get(d,"channel_id"))){
+  lab_finish(lab_grant_ok==2?2:lab_grant_ok?1:5);
+ }
+}
+static int lab_drain(ws_client *w){
+ int request;
+ sceKernelLockMutex(gw_commands,1,NULL);request=lab_request;lab_request=0;sceKernelUnlockMutex(gw_commands,1);
+ if(request==1&&!lab_phase){
+  if(ws_json(w,lab_payload(0))<0){lab_finish(4);return -1;}
+  lab_phase=1;lab_deadline=gw_now()+15000;console_logf("[voice-lab] join sent");
+ }
+ if(request==2){
+  if(!lab_phase){lab_finish(2);return 0;}
+  if(!*lab_conn){lab_finish(2);return -1;} /* reset session instead of broad leave */
+  lab_grant_ok=2;
+ }
+ if(lab_phase==1&&*lab_conn){
+  if(ws_json(w,lab_payload(1))<0){lab_finish(4);return -1;}
+  lab_phase=2;lab_deadline=gw_now()+10000;console_logf("[voice-lab] targeted leave sent");
+ }
+ if(lab_phase&&gw_now()>=lab_deadline){lab_finish(3);return -1;}
+ return 0;
+}
+static void lab_disconnected(void){
+ sceKernelLockMutex(gw_commands,1,NULL);lab_request=0;sceKernelUnlockMutex(gw_commands,1);
+ if(vf_voice_lab_active())lab_finish(4);
+}
 static int presence_num(const char *s){return !strcmp(s,"online")?1:!strcmp(s,"idle")?2:!strcmp(s,"dnd")?3:0;}
 static void apply_presence(json_t *d){const char *id=str(json_object_get(d,"user"),"id");if(!vf_id(id))return;store_set_presence(id,presence_num(str(d,"status")));store_set_activity(id,str(json_object_get(d,"custom_status"),"text"));}
 static void read_states(json_t *arr){size_t i;json_t *x;json_array_foreach(arr,i,x){const char *id=str(x,"id"),*mid=str(x,"last_message_id");channel *c=store_find_channel(id);if(!c||!vf_id(mid))continue;cp(c->last_read_id,sizeof c->last_read_id,mid);c->unread=idcmp(c->last_message_id,mid)>0;c->mentions=(int)json_integer_value(json_object_get(x,"mention_count"));if(c->unread)store_seed_dm_unread(c,1,false);}}
 static void gw_dispatch(const char *event,json_t *d){
- if(!json_is_object(d))return;store_lock();
+ if(!json_is_object(d))return;lab_event(event,d);store_lock();
  const char *cid=str(d,"channel_id"),*mid=str(d,"id");
  if(!strcmp(event,"READY")){
   json_t *u=json_object_get(d,"user");if(vf_id(str(u,"id")))store_set_me(str(u,"username"),str(u,"global_name"),str(u,"id"),str(u,"avatar"));
@@ -386,10 +470,10 @@ static int gateway_worker(SceSize n,void *arg){
      json_decref(j);if(close)break;
     }
     if(interval&&now>=next){if(awaiting)break;json_t *hb=json_object();if(!hb)break;json_object_set_new(hb,"op",json_integer(1));json_object_set_new(hb,"d",seq<0?json_null():json_integer(seq));if(ws_json(w,hb)<0)break;awaiting=1;next=now+interval;}
-    if(ready&&gw_drain(w)<0)break;
+    if(ready&&(lab_drain(w)<0||gw_drain(w)<0))break;
     if(!bytes)sceKernelDelayThread(40000);
    }
-   int code=ws_last_close_code(w);ws_close(w);if(buf){vf_clear(buf,cap);free(buf);}console_logf("[gateway] closed code=%d",code);
+   int code=ws_last_close_code(w);ws_close(w);if(buf){vf_clear(buf,cap);free(buf);}console_logf("[gateway] closed code=%d",code);lab_disconnected();
    if(code==4004){__atomic_store_n(&gw_auth_bad,1,__ATOMIC_RELEASE);break;}
   }
   __atomic_store_n(&gw_ready,0,__ATOMIC_RELEASE);__atomic_store_n(&gw_state,0,__ATOMIC_RELEASE);
