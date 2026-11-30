@@ -16,6 +16,7 @@
 #include <psp2/touch.h>
 #include "console.h"
 void vf_log_init(void);
+void vf_voice_lab_tick(void);
 #include "net_common.h"
 #include "model/settings.h"
 #include "ui/ui.h"
@@ -138,7 +139,7 @@ int main(void){
  store_lock();int ready=store_ready();store_unlock();
  if(!ready){draw();sceKernelDelayThread(16000);continue;}
  static int cache_account_ready=0;if(!cache_account_ready){char uid[24];store_lock();snprintf(uid,sizeof uid,"%s",store_me_id());store_unlock();if(vf_id(uid)){imagecache_set_account(uid);cache_account_ready=1;console_logf("[media] image cache account ready");}}
- browser_gpu_maintenance();imagecache_pump();
+ browser_gpu_maintenance();imagecache_pump();vf_voice_lab_tick();
  SceTouchData t={0};int touch=sceTouchPeek(SCE_TOUCH_PORT_FRONT,&t,1)>0&&t.reportNum>0;
  if(browser_video_modal_active()){
  if(touch){int x=t.report[0].x*960/1920,y=t.report[0].y*544/1088;
