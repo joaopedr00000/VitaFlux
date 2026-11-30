@@ -6,6 +6,7 @@
 #include <psp2/audioout.h>
 #include <psp2/kernel/threadmgr.h>
 #include <stdint.h>
+#include <math.h>
 static volatile int run,level;
 static SceUID worker=-1;
 int voice_mic_test_active(void){return __atomic_load_n(&run,__ATOMIC_ACQUIRE);}
@@ -26,3 +27,28 @@ static int loopback(SceSize n,void *arg){
 }
 void voice_mic_test_stop(void){__atomic_store_n(&run,0,__ATOMIC_RELEASE);if(worker>=0){sceKernelWaitThreadEnd(worker,NULL,NULL);sceKernelDeleteThread(worker);worker=-1;}}
 int voice_mic_test_start(void){voice_mic_test_stop();worker=sceKernelCreateThread("vf_mic_test",loopback,0x40,0x10000,0,SCE_KERNEL_CPU_MASK_USER_2,NULL);if(worker<0)return -1;__atomic_store_n(&run,1,__ATOMIC_RELEASE);if(sceKernelStartThread(worker,0,NULL)<0){__atomic_store_n(&run,0,__ATOMIC_RELEASE);sceKernelDeleteThread(worker);worker=-1;return -1;}return 0;}
+
+/* Independent output test, never starts a call or uses the network. */
+static volatile int cue_busy;
+static int tone(SceSize n,void *arg){
+ (void)n;(void)arg;
+ int port=sceAudioOutOpenPort(SCE_AUDIO_OUT_PORT_TYPE_MAIN,768,48000,SCE_AUDIO_OUT_MODE_STEREO);
+ if(port<0)port=sceAudioOutOpenPort(SCE_AUDIO_OUT_PORT_TYPE_BGM,768,48000,SCE_AUDIO_OUT_MODE_STEREO);
+ console_logf("[audio-test] port=%d",port);
+ if(port>=0){
+ int vol[2]={SCE_AUDIO_VOLUME_0DB,SCE_AUDIO_VOLUME_0DB};
+ sceAudioOutSetVolume(port,SCE_AUDIO_VOLUME_FLAG_L_CH|SCE_AUDIO_VOLUME_FLAG_R_CH,vol);
+ int16_t pcm[1536];unsigned pos=0;
+ for(int k=0;k<24;k++){
+ for(int i=0;i<768;i++,pos++){int16_t s=(int16_t)(sinf(6.28318530718f*440.f*(float)pos/48000.f)*3600.f);pcm[i*2]=pcm[i*2+1]=s;}
+ int rc=sceAudioOutOutput(port,pcm);if(rc<0){console_logf("[audio-test] output failed=%d",rc);break;}
+ }
+ sceAudioOutReleasePort(port);
+ }
+ __atomic_store_n(&cue_busy,0,__ATOMIC_RELEASE);return sceKernelExitDeleteThread(0);
+}
+void voice_audio_cue(int enter){
+ (void)enter;if(voice_mic_test_active()||__atomic_exchange_n(&cue_busy,1,__ATOMIC_ACQ_REL))return;
+ SceUID t=sceKernelCreateThread("vf_audio_test",tone,0x60,0x10000,0,SCE_KERNEL_CPU_MASK_USER_2,NULL);
+ if(t<0||sceKernelStartThread(t,0,NULL)<0){if(t>=0)sceKernelDeleteThread(t);__atomic_store_n(&cue_busy,0,__ATOMIC_RELEASE);}
+}

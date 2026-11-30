@@ -144,7 +144,6 @@ int voice_audio_mic_available(void) { return 0; }
 unsigned voice_audio_received(void) { return 0; }
 int voice_audio_local_speaking(void) { return 0; }
 int voice_audio_remote_speaking(unsigned ssrc) { return 0; }
-void voice_audio_cue(int enter) {  }
 bool photo_pick(char *out, size_t out_cap) { return false; }
 bool camera_capture(unsigned char **out, int *out_len) { return false; }
 void console_init(vita2d_pgf *font) {  }
