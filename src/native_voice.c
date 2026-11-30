@@ -22,12 +22,12 @@
 #define FRAME 960
 #define LOAD(p) __atomic_load_n((p),__ATOMIC_ACQUIRE)
 #define SAVE(p,v) __atomic_store_n((p),(v),__ATOMIC_RELEASE)
-typedef struct {int field,target;char *sdp;char mid[80],cand[512];} event;
+typedef struct {int field,target;uint32_t sdp_id;char *sdp;char mid[80],cand[512];} event;
 typedef struct {uint16_t seq;unsigned n;unsigned char data[PACKET_MAX];} packet;
 typedef struct {int id,pt;unsigned count;int started;uint16_t next;unsigned losses;packet q[QMAX];OpusDecoder *dec;unsigned activity;} speaker;
 typedef struct {
  SceUID mux,tx,rx;
- int pc[2],track,st[2],described[2],remote[2],offer_seen,stop,overflow;
+ int pc[2],track,st[2],described[2],remote[2],offer_seen,stop,overflow;uint32_t answer_id;
  int remote_count;event remote_q[EVENT_MAX];
  unsigned head,count;event events[EVENT_MAX];
  speaker sp[TRACK_MAX];unsigned nsp;
@@ -35,6 +35,8 @@ typedef struct {
  char ice[8][768];const char *ice_ptr[8];int ice_n;
  char trackid[40],sid[128];uint32_t ssrc;int last_mute;
 } call;
+extern int vf_rtc_cleanup_checked(void);
+static int quarantined;
 static int media_ready,muted=1,deafened=1,ptt,local_speaking,mic_available;
 static unsigned received;
 int vf_native_voice_ready(void){return LOAD(&media_ready);}
@@ -70,7 +72,7 @@ static void on_description(int pc,const char *sdp,const char *type,void *ptr){
  call *c=ptr;if(!c||LOAD(&c->stop))return;
  int t=target(c,pc);size_t n=strlen(sdp);
  if(t<0||n>=SDP_MAX||!n||strcmp(type,t?"answer":"offer")){SAVE(&c->overflow,1);return;}
- event e={.field=t?2:1,.target=t};e.sdp=malloc(n+1);
+ event e={.field=t?2:1,.target=t,.sdp_id=t?LOAD(&c->answer_id):0};e.sdp=malloc(n+1);
  if(!e.sdp){SAVE(&c->overflow,1);return;}memcpy(e.sdp,sdp,n+1);if(!push(c,&e))clear_event(&e);
 }
 static void on_candidate(int pc,const char *cand,const char *mid,void *ptr){
@@ -101,7 +103,7 @@ static void on_track(int pc,int tr,void *ptr){
  call *c=ptr;if(!c||LOAD(&c->stop)||target(c,pc)!=1)return;
  int pt=-1;if(rtcGetTrackPayloadTypesForCodec(tr,"opus",&pt,1)<=0||pt<0||pt>127)return;
  if(!lock(c))return;
- if(c->nsp>=TRACK_MAX){unlock(c);return;}
+ if(LOAD(&c->stop)||c->nsp>=TRACK_MAX){unlock(c);return;}
  unsigned i=c->nsp++;speaker *s=&c->sp[i];memset(s,0,sizeof *s);s->id=tr;s->pt=pt;
  unlock(c);
  if(rtcChainRtcpReceivingSession(tr)<0||rtcSetMessageCallback(tr,on_rtp)<0)SAVE(&c->overflow,1);
@@ -169,7 +171,7 @@ static int signal(ws_client *w,unsigned field,const void *data,size_t n){
 static int send_event(ws_client *w,event *e){
  unsigned char *buf=malloc(SDP_MAX+512);if(!buf)return 0;
  vf_writer x={buf,0,SDP_MAX+512,1};
- if(e->field==1||e->field==2){vf_put_text(&x,1,e->field==1?"offer":"answer");vf_put_text(&x,2,e->sdp);}
+ if(e->field==1||e->field==2){vf_put_text(&x,1,e->field==1?"offer":"answer");vf_put_text(&x,2,e->sdp);if(e->sdp_id)vf_put_num(&x,3,e->sdp_id);}
  else{
   json_t *j=json_pack("{s:s,s:s}","candidate",e->cand,"sdpMid",e->mid);
   char *s=j?json_dumps(j,JSON_COMPACT):NULL;if(j)json_decref(j);if(!s){free(buf);return 0;}
@@ -237,7 +239,9 @@ static int publish(call *c,vf_span body){
 }
 static int desc(call *c,vf_span body,int target){
  if(!c->joined)return 0;char type[16]="";char *sdp=malloc(SDP_MAX);if(!sdp)return 0;*sdp=0;vf_pb r={.rest=body};int k,ok=1;
- while((k=vf_next(&r))>0)if(r.wire==2){if(r.field==1&&!vf_text(r.bytes,type,sizeof type))ok=0;if(r.field==2&&!vf_text(r.bytes,sdp,SDP_MAX))ok=0;}
+ uint32_t id=0;
+ while((k=vf_next(&r))>0){if(r.wire==2){if(r.field==1&&!vf_text(r.bytes,type,sizeof type))ok=0;if(r.field==2&&!vf_text(r.bytes,sdp,SDP_MAX))ok=0;}else if(r.wire==0&&r.field==3){if(r.value>UINT32_MAX)ok=0;else id=(uint32_t)r.value;}}
+ if(target)SAVE(&c->answer_id,id);
  /* No plaintext fallback; SDP must negotiate DTLS and fingerprint verification. */
  if(k<0||!*sdp||strcmp(type,target?"offer":"answer")||!strstr(sdp,"a=fingerprint:sha-256 "))ok=0;
  if(ok)ok=rtcSetRemoteDescription(c->pc[target],sdp,type)>=0;
@@ -278,6 +282,7 @@ static int spawn(call *c,SceUID *t,const char *name,SceKernelThreadEntry f){
 }
 static void stop_thread(SceUID t){if(t>=0){sceKernelWaitThreadEnd(t,NULL,NULL);sceKernelDeleteThread(t);}}
 int vf_native_voice_run(ws_client *w,int (*alive)(void *),void (*ready)(void *),void *opaque){
+ if(quarantined)return -9;
  call *c=calloc(1,sizeof *c);if(!c)return -1;
  c->pc[0]=c->pc[1]=c->track=c->tx=c->rx=-1;c->mux=sceKernelCreateMutex("vf_rtc",0,0,NULL);if(c->mux<0){free(c);return -1;}
  SAVE(&media_ready,0);SAVE(&muted,1);SAVE(&deafened,1);SAVE(&ptt,0);SAVE(&received,0);rtcInitLogger(RTC_LOG_NONE,NULL);
@@ -308,7 +313,8 @@ int vf_native_voice_run(ws_client *w,int (*alive)(void *),void (*ready)(void *),
  for(unsigned i=0;i<c->nsp;i++){rtcSetMessageCallback(c->sp[i].id,NULL);rtcDeleteTrack(c->sp[i].id);}
  if(c->track>=0)rtcDeleteTrack(c->track);
  for(int i=0;i<2;i++)if(c->pc[i]>=0)rtcDeletePeerConnection(c->pc[i]);
- rtcCleanup();
+ int cleanup=vf_rtc_cleanup_checked();
+ if(cleanup<0){quarantined=1;vf_clear(c->ice,sizeof c->ice);if(buf){vf_clear(buf,cap);free(buf);}console_logf("[rtc] cleanup timeout; restart required");return -9;}
  for(unsigned i=0;i<c->nsp;i++)if(c->sp[i].dec)opus_decoder_destroy(c->sp[i].dec);
  event pending;while(pop(c,&pending))clear_event(&pending);
  for(unsigned i=0;i<EVENT_MAX;i++)clear_event(&c->events[i]);

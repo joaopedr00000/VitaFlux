@@ -468,7 +468,7 @@ static int vl_start(const char *gid,const char *cid,int outgoing){
 int voice_join(const char *gid,const char *cid,const char *t,const char *ca){return vl_start(gid,cid,0);}
 int voice_join_private(const char *cid,const char *t,const char *ca){return vl_start("",cid,1);}
 int voice_accept(const char *cid,const char *t,const char *ca){return vl_start("",cid,0);}
-void voice_leave(void){console_logf("[voice] leave requested");if(gw_commands<0)return;vl_lock();if(vl_state!=VL_IDLE){vl_pending=2;vl_state=VL_LEAVING;vl_deadline=gw_now()+10000;}vl_unlock();}
+void voice_leave(void){vf_native_voice_mute(1);vf_native_voice_deafen(1);console_logf("[voice] leave requested");if(gw_commands<0)return;vl_lock();if(vl_state!=VL_IDLE){vl_pending=2;vl_state=VL_LEAVING;vl_deadline=gw_now()+10000;}vl_unlock();}
 int voice_active(void){if(gw_commands<0)return 0;vl_lock();int v=vl_state!=VL_IDLE;vl_unlock();return v;}
 int voice_connected(void){return vf_native_voice_ready();}
 int voice_media_ready(void){return vf_native_voice_ready();}
@@ -587,7 +587,7 @@ static int vf_voice_drain(ws_client *w){
  }
  return 0;
 }
-static void vf_voice_disconnect(void){console_logf("[voice] gateway reset");if(gw_commands<0)return;vl_lock();vl_reset();vl_incoming[0]=vl_decline[0]=0;vl_unlock();}
+static void vf_voice_disconnect(void){vf_native_voice_mute(1);vf_native_voice_deafen(1);console_logf("[voice] gateway reset");if(gw_commands<0)return;vl_lock();vl_reset();vl_incoming[0]=vl_decline[0]=0;vl_unlock();}
 
 static void vf_voice_error(json_t *d){
  const char *code=str(d,"code");int e=6;

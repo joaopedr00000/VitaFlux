@@ -3,6 +3,8 @@ set(RTC_ROOT "${CMAKE_SOURCE_DIR}/deps/libdatachannel")
 set(MBED_ROOT "${CMAKE_SOURCE_DIR}/deps/mbedtls")
 set(RTC_COMPAT "${CMAKE_SOURCE_DIR}/src/rtc_compat")
 set(CMAKE_POSITION_INDEPENDENT_CODE OFF)
+# Only the final VPK is packaged; no CMake library export/install is needed.
+set(CMAKE_SKIP_INSTALL_RULES ON CACHE BOOL "No install exports in Vita VPK builds" FORCE)
 set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
 set(ENABLE_PROGRAMS OFF CACHE BOOL "" FORCE)
 set(ENABLE_TESTING OFF CACHE BOOL "" FORCE)

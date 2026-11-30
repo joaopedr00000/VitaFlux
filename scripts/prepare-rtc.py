@@ -51,3 +51,20 @@ p=rtc/'src/impl/sctptransport.cpp'
 change(p,'byte buffer[bufferSize];','std::vector<byte> bufferStorage(bufferSize);\n\t\t\tbyte *buffer = bufferStorage.data();')
 # The upstream file uses sizeof(buffer) in some versions; inspect at build time.
 # Header-only Vita shims are maintained in this repository, not in third-party trees.
+
+# Make cleanup report failure to the Vita wrapper; never free callback userdata
+# if upstream's asynchronous cleanup timed out.
+p=rtc/'src/capi.cpp'
+s=p.read_text()
+a=s.index('void rtcCleanup() {')
+b=s.index('\n}',a)+2
+s=s[:a]+'''extern "C" int vf_rtc_cleanup_checked(void) {
+    try {
+        eraseAll();
+        return rtc::Cleanup().wait_for(10s) == std::future_status::ready ? 0 : -1;
+    } catch (...) {
+        return -1;
+    }
+}
+void rtcCleanup() { (void)vf_rtc_cleanup_checked(); }'''+s[b:]
+p.write_text(s)
