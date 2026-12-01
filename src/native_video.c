@@ -75,7 +75,7 @@ static int camera_worker(SceSize argc,void *arg){
  int tr=L(&cam_track),dev=-1,opened=0,started=0,ep=0,sp=0,force_key=1;
  SceUID mem=sceKernelAllocMemBlock("vf_cam",SCE_KERNEL_MEMBLOCK_TYPE_USER_MAIN_PHYCONT_NC_RW,2*1024*1024,NULL);
  void *raw=NULL;H264E_persist_t *enc=NULL;H264E_scratch_t *scratch=NULL;
- H264E_create_param_t cfg={0};cfg.width=CW;cfg.height=CH;cfg.gop=15;cfg.const_input_flag=1;cfg.enableNEON=1;
+ H264E_create_param_t cfg={0};cfg.width=CW;cfg.height=CH;cfg.gop=15;cfg.const_input_flag=1;cfg.enableNEON=1;cfg.vbv_size_bytes=30000;
  if(mem<0||sceKernelGetMemBlockBase(mem,&raw)<0||!raw||H264E_sizeof(&cfg,&ep,&sp)||ep<=0||sp<=0)goto done;
  enc=malloc((size_t)ep);scratch=malloc((size_t)sp);if(!enc||!scratch||H264E_init(enc,&cfg))goto done;
  H264E_io_yuv_t yuv={{raw,(unsigned char*)raw+CY,(unsigned char*)raw+CY+CY/4},{CW,CW/2,CW/2}};
@@ -147,7 +147,7 @@ static int decode(decoder *d,unsigned char *au,size_t n){
 void vf_video_modal(void){
  if(!vf_native_voice_ready()||!L(&session))return;
  unsigned char *au=malloc(VF_AU_MAX);if(!au)return;
- decoder d={.fb=-1,.ob=-1};unsigned gen=~0u,shown=0,errors=0;int attempted=0;
+ decoder d={.fb=-1,.ob=-1};unsigned gen=~0u,shown=0,errors=0,last_shown=0,fps=0;uint64_t sample=sceKernelGetProcessTimeWide();int attempted=0;
  S(&watching,1);S(&choice,0);SceCtrlData pad={0};sceCtrlPeekBufferPositive(0,&pad,1);unsigned prev=pad.buttons;int prev_touch=1;
  while(L(&session)&&vf_native_voice_ready()){
   SceCtrlData cur={0};sceCtrlPeekBufferPositive(0,&cur,1);unsigned press=cur.buttons&~prev;prev=cur.buttons;
@@ -159,14 +159,15 @@ void vf_video_modal(void){
   if(press&SCE_CTRL_CROSS)__atomic_add_fetch(&choice,1,__ATOMIC_RELEASE);
   if(press&(SCE_CTRL_LEFT|SCE_CTRL_RIGHT))S(&quality,L(&quality)==360?480:360);
   unsigned g=gen;size_t n=take_au(au,&g);
-  if(g!=gen){decoder_close(&d);gen=g;attempted=0;}
+  if(g!=gen){decoder_close(&d);gen=g;attempted=0;fps=0;last_shown=shown;sample=sceKernelGetProcessTimeWide();}
   if(n&&!attempted){attempted=1;if(!decoder_open(&d)){decoder_close(&d);errors++;console_logf("[video] decoder init failed");}}
   if(n&&d.dec&&d.out){int rc=decode(&d,au,n);if(rc>0)shown++;else if(rc<0){errors++;if(errors==1||errors%60==0)console_logf("[video] decode rc=%d",rc);}}
   vita2d_start_drawing();vita2d_clear_screen();ui_rect(0,0,960,544,COL_CHAT);
   ui_text_bold(16,10,FS_TITLE,COL_TEXT_BRIGHT,TR("Live video (experimental)","Vídeo ao vivo (experimental)"));
   if(d.tex){float scale=940.0f/d.w;if(390.0f/d.h<scale)scale=390.0f/d.h;vita2d_draw_texture_scale(d.tex,(960-d.w*scale)/2,45+(390-d.h*scale)/2,scale,scale);}
   else ui_text_clip(24,220,FS_BODY,COL_TEXT_MUTED,L(&available)?TR("Waiting for H.264 video","Aguardando vídeo H.264"):TR("No compatible video tracks","Sem transmissões compatíveis"),910);
-  char info[160];snprintf(info,sizeof info,"%dp30 requested | %u tracks | %u decoded | %u errors | CAM %s",L(&quality),L(&available),shown,errors,L(&active)?(L(&device)?"REAR":"FRONT"):L(&wanted)?"STARTING":"OFF");
+  uint64_t t=sceKernelGetProcessTimeWide();if(t-sample>=1000000){fps=(unsigned)((shown-last_shown)*1000000ull/(t-sample));last_shown=shown;sample=t;}
+  char info[160];snprintf(info,sizeof info,"%dp30 target | %dx%d %u fps | %u tracks | CAM %s",L(&quality),d.w,d.h,fps,L(&available),L(&active)?(L(&device)?"REAR":"FRONT"):L(&wanted)?"STARTING":"OFF");
   ui_text_clip(16,444,FS_TINY,COL_TEXT_MUTED,info,930);
   const char *labels[]={TR("Square: Camera","Quadrado: Câmera"),TR("Triangle: Switch","Triângulo: Trocar"),TR("X: Next stream","X: Próximo vídeo"),TR("360p / 480p","360p / 480p"),TR("O: Close","O: Fechar")};
   for(int i=0;i<5;i++){ui_rounded_rect(i*192+4,474,184,60,8,COL_ELEVATED);ui_text_clip(i*192+12,494,FS_SMALL,COL_TEXT_BRIGHT,labels[i],168);}

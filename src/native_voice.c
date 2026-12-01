@@ -36,7 +36,7 @@ typedef struct {
  speaker sp[TRACK_MAX];unsigned nsp;
  int joined,added,media,rx_port,tx_port,workers_started,rtc_started,rtc_init_ok;unsigned sent,decoded,captured,rtp_in,rtp_rejected,rtp_header,rtp_type,rtp_red,rtp_size,rtp_opus,rtp_decode,rtp_red_ok; unsigned long long ping_sent;
  struct {char sid[128],uid[24],participant[128];int requested,type,source;} remote_tracks[32];unsigned remote_n;
- struct {int id,pt;char sid[128];} videos[32];unsigned nv;char viewing[128];int video_quality,video_track,video_requested,video_mute;char video_cid[40],video_sid[128];uint32_t video_ssrc;unsigned long long video_pli;
+ struct {int id,pt;char sid[128];} videos[32];unsigned nv;char viewing[128];int video_quality,video_track,video_requested,video_mute,video_answered;char video_cid[40],video_sid[128];uint32_t video_ssrc;unsigned long long video_pli;
  char self_sid[128];int subscribe_permission,subscription_dirty;
  void (*participant)(void *,const char *,const char *,int,int);void *opaque;
  vf_echo_history echo;
@@ -165,6 +165,7 @@ static void on_track(int pc,int tr,void *ptr){
  call *c=ptr;if(!c||LOAD(&c->stop)||target(c,pc)!=1)return;
  int hp=-1;if(rtcGetTrackPayloadTypesForCodec(tr,"H264",&hp,1)>0&&hp>=0&&hp<=127){
   if(!lock(c))return;
+  for(unsigned j=0;j<c->nv;j++)if(c->videos[j].id==tr){unlock(c);return;}
   if(c->nv>=32){unlock(c);return;}unsigned i=c->nv++;c->videos[i].id=tr;c->videos[i].pt=hp;track_sid(tr,c->videos[i].sid,sizeof c->videos[i].sid);unlock(c);
   if(rtcChainRtcpReceivingSession(tr)>=0)rtcSetMessageCallback(tr,vf_video_packet);
   console_logf("[video] remote track pt=%d",hp);return;
@@ -361,10 +362,12 @@ static void video_pump(call *c,ws_client *w){
  for(int source=3;source>=0;source--)for(unsigned i=0;i<c->remote_n;i++)if(c->remote_tracks[i].type==1&&((source==3&&c->remote_tracks[i].source==3)||(source==0&&c->remote_tracks[i].source!=3)))idx[num++]=i;
  vf_video_count(num);
  if(num&&vf_video_watching())snprintf(selected,sizeof selected,"%s",c->remote_tracks[idx[vf_video_choice()%num]].sid);
+ /* Explicitly unsubscribe advertised video not selected even if the server auto-subscribed. */
+ for(unsigned i=0;i<c->remote_n;i++)if(c->remote_tracks[i].type==1&&!c->remote_tracks[i].requested&&strcmp(c->remote_tracks[i].sid,selected)){if(video_subscription(w,c->remote_tracks[i].sid,0))c->remote_tracks[i].requested=1;}
  if(strcmp(selected,c->viewing)){
   if(c->viewing[0])video_subscription(w,c->viewing,0);
   c->viewing[0]=0;vf_video_track(-1,-1);
-  if(selected[0]&&c->subscribe_permission!=0&&video_subscription(w,selected,1)){snprintf(c->viewing,sizeof c->viewing,"%s",selected);c->video_quality=0;console_logf("[video] subscribed tracks=%u",num);}
+  if(selected[0]&&c->subscribe_permission!=0&&video_subscription(w,selected,1)){snprintf(c->viewing,sizeof c->viewing,"%s",selected);c->video_quality=0;for(unsigned i=0;i<c->remote_n;i++)if(!strcmp(c->remote_tracks[i].sid,selected))c->remote_tracks[i].requested=1;console_logf("[video] subscribed tracks=%u",num);}
  }
  if(c->viewing[0]){
   int h=vf_video_quality();if(h!=c->video_quality){unsigned char b[256];vf_writer x={b,0,sizeof b,1};vf_put_text(&x,1,c->viewing);vf_put_num(&x,3,0);vf_put_num(&x,5,h==480?854:640);vf_put_num(&x,6,h);vf_put_num(&x,7,30);if(x.ok&&vf_rtc_send_signal(w,7,b,x.n))c->video_quality=h;console_logf("[video] requested height=%d fps=30",h);}
@@ -379,7 +382,7 @@ static void video_pump(call *c,ws_client *w){
   unsigned char b[256],layer[32];vf_writer ly={layer,0,sizeof layer,1};vf_put_num(&ly,1,2);vf_put_num(&ly,2,320);vf_put_num(&ly,3,240);vf_put_num(&ly,4,216000);vf_writer x={b,0,sizeof b,1};vf_put_text(&x,1,c->video_cid);vf_put_text(&x,2,"camera");vf_put_num(&x,3,1);vf_put_num(&x,4,320);vf_put_num(&x,5,240);vf_put_num(&x,6,1);vf_put_num(&x,8,1);vf_put_bytes(&x,9,layer,ly.n);
   if(x.ok&&vf_rtc_send_signal(w,4,b,x.n))c->video_requested=1;
  }
- if(c->video_track>=0&&rtcIsOpen(c->video_track)&&c->video_sid[0]){
+ if(c->video_track>=0&&c->video_answered&&rtcIsOpen(c->video_track)&&c->video_sid[0]){
   int m=!want;if(m!=c->video_mute){unsigned char b[160];vf_writer x={b,0,sizeof b,1};vf_put_text(&x,1,c->video_sid);vf_put_num(&x,2,m);
    if(m)vf_video_camera_stop();
    if(x.ok&&vf_rtc_send_signal(w,5,b,x.n)){c->video_mute=m;if(!m)vf_video_camera_start(c->video_track);}
@@ -420,7 +423,7 @@ static int publish(call *c,vf_span body){
  if(k<0)return 0;
  if(c->video_requested&&!strcmp(cid,c->video_cid)){
   if(c->video_track>=0||!*sid)return 1;
-  rtcTrackInit v={0};v.direction=RTC_DIRECTION_SENDONLY;v.codec=RTC_CODEC_H264;v.payloadType=102;v.ssrc=c->video_ssrc;v.mid="1";v.name="camera";v.msid="vita";v.trackId=c->video_cid;v.profile="42e01f";
+  rtcTrackInit v={0};v.direction=RTC_DIRECTION_SENDONLY;v.codec=RTC_CODEC_H264;v.payloadType=102;v.ssrc=c->video_ssrc;v.mid="1";v.name="camera";v.msid="vita";v.trackId=c->video_cid;v.profile="level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f";
   int tr=rtcAddTrackEx(c->pc[0],&v);if(tr<0){console_logf("[video] publish failed rc=%d",tr);return 1;}
   rtcPacketizerInit p={0};p.ssrc=c->video_ssrc;p.cname="vita";p.payloadType=102;p.clockRate=90000;p.nalSeparator=RTC_NAL_SEPARATOR_START_SEQUENCE;p.maxFragmentSize=1100;
   if(rtcSetH264Packetizer(tr,&p)<0||rtcChainRtcpSrReporter(tr)<0||rtcChainRtcpNackResponder(tr,64)<0||rtcSetLocalDescription(c->pc[0],"offer")<0){rtcDeleteTrack(tr);console_logf("[video] publish failed rc=%d",-1);return 1;}
@@ -445,6 +448,7 @@ static int desc(call *c,vf_span body,int target){
  console_logf("[rtc] remote SDP target=%d candidates=%d",target,candidate_count(sdp));
  console_logf("[rtc] SDP media target=%d audio=%d application=%d",target,strstr(sdp,"m=audio ")!=NULL,strstr(sdp,"m=application ")!=NULL);
  if(ok)ok=rtcSetRemoteDescription(c->pc[target],sdp,type)>=0;
+ if(ok&&!target&&c->video_track>=0&&strstr(sdp,"m=video "))c->video_answered=1;
  vf_clear(sdp,SDP_MAX);free(sdp);if(!ok)return 0;c->remote[target]=1;
  for(int i=0;i<c->remote_count;i++)if(c->remote_q[i].field&&c->remote_q[i].target==target){
   event *e=&c->remote_q[i];if(rtcAddRemoteCandidate(c->pc[target],e->cand,e->mid)<0)return 0;e->field=0;

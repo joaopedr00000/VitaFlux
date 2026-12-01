@@ -39,3 +39,5 @@ Sidebar renders cached occupants for visible voice channels even before joining;
 
 ## 01.30 — experimental live video
 Call camera button opens live-video viewer. Select 360p/480p, request 30 fps using LiveKit TrackSettings (server may deliver a different layer). Only one H264 video track at a time; screen share first, X cycles. Native RFC 6184 RTP assembly and SceVideodec hardware playback, capped at 960x544. PC may need to explicitly select H.264 and 480p or 360p; no VP8/VP9/AV1 decoder. Camera opt-in with Square, Triangle changes front/rear; minih264 software H264 at 320x240/15 fps, periodic IDR, publisher WebRTC track and LiveKit metadata. Camera turns off on closing viewer, hangup or transport reset; no automatic camera restoration. No hardware performance or interop claim until physical tests. Regression tests cover single NAL, STAP-A, FU-A and packet loss. Audio unchanged except real self_video gateway flag.
+
+Follow-up: advertise the full H.264 fmtp, wait for publisher video SDP answer before starting camera, explicitly unsubscribe nonselected video tracks, display actual decoded dimensions and measured frame rate separately from requested quality.
