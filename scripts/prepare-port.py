@@ -431,3 +431,58 @@ s=p.read_text()
 s=s.replace('t->speaking=!t->muted&&!t->local_muted&&voice_peer_speaking(t->id);','t->speaking=!t->muted&&!t->local_muted&&(t->self?voice_audio_local_speaking():voice_peer_speaking(t->id));')
 s=s.replace('char tail[2048]={0};vf_log_tail(tail,sizeof tail);','static char cached[2048];static unsigned long long refreshed;unsigned long long now=now_ms();if(!refreshed||now-refreshed>=500){vf_log_tail(cached,sizeof cached);refreshed=now;}char tail[2048];memcpy(tail,cached,sizeof tail);')
 p.write_text(s)
+
+# 01.29: show the cached voice membership of channels before joining, not only
+# the active call. Bound refresh frequency and keep row identity with the cache.
+p=root/'ui/browser.c'
+s=p.read_text()
+old='''static voice_peer sidebar_voice_peers[12];
+static int sidebar_voice_n;
+static char sidebar_voice_id[24];
+static void sidebar_voice_snapshot(void){
+    sidebar_voice_n=0;sidebar_voice_id[0]=0;
+    if(!voice_active())return;
+    snprintf(sidebar_voice_id,sizeof sidebar_voice_id,"%s",voice_channel_id());
+    if(!sidebar_voice_id[0])return;
+    sidebar_voice_n=voice_peers(sidebar_voice_id,sidebar_voice_peers,12);
+}
+static int sidebar_voice_row(int r,bool home){return !home&&!s_rows[r].is_cat&&s_rows[r].ch->type==CH_VOICE&&sidebar_voice_id[0]&&!strcmp(s_rows[r].ch->id,sidebar_voice_id);}'''
+new='''static struct {char id[24];int n;voice_peer peers[12];} sidebar_voice[MAX_CHANNELS+64];
+static unsigned long long sidebar_voice_at;
+static int sidebar_voice_rows;
+static void sidebar_voice_snapshot(void){
+    unsigned long long t=now_ms();int refresh=!sidebar_voice_at||t-sidebar_voice_at>=250||sidebar_voice_rows!=s_row_count;
+    for(int r=0;r<s_row_count;r++){
+        const char *id=(!s_rows[r].is_cat&&s_rows[r].ch&&s_rows[r].ch->type==CH_VOICE)?s_rows[r].ch->id:"";
+        if(strcmp(sidebar_voice[r].id,id))refresh=1;
+    }
+    if(!refresh)return;
+    sidebar_voice_at=t;sidebar_voice_rows=s_row_count;
+    for(int r=0;r<s_row_count;r++){
+        const char *id=(!s_rows[r].is_cat&&s_rows[r].ch&&s_rows[r].ch->type==CH_VOICE)?s_rows[r].ch->id:"";
+        snprintf(sidebar_voice[r].id,sizeof sidebar_voice[r].id,"%s",id);
+        sidebar_voice[r].n=*id?voice_peers(id,sidebar_voice[r].peers,12):0;
+    }
+}
+static int sidebar_voice_row(int r,bool home){return !home&&r>=0&&r<sidebar_voice_rows&&!s_rows[r].is_cat&&s_rows[r].ch&&s_rows[r].ch->type==CH_VOICE&&sidebar_voice[r].id[0]&&!strcmp(s_rows[r].ch->id,sidebar_voice[r].id)&&(sidebar_voice[r].n>0||!strcmp(voice_channel_id(),sidebar_voice[r].id));}'''
+# now_ms is defined elsewhere in the inherited file; forward declare only if needed.
+assert old in s
+s=s.replace(old,new,1)
+s=s.replace('sidebar_voice_n*32','sidebar_voice[r].n*32')
+s=s.replace('for(int i=0;i<sidebar_voice_n;i++)','for(int i=0;i<sidebar_voice[r].n;i++)')
+s=s.replace('voice_peer *p=&sidebar_voice_peers[i]','voice_peer *p=&sidebar_voice[r].peers[i]')
+old='''                unsigned c=voice_media_ready()?COL_GREEN:COL_TEXT_MUTED;
+                pi_draw(PI_SPEAKER_HIGH,SIDE_X+24,y+24,23,c);
+                unsigned sec=voice_elapsed_seconds();char dur[20];
+                if(!voice_clock_started())snprintf(dur,sizeof dur,"--:--");else if(sec>=3600)snprintf(dur,sizeof dur,"%u:%02u:%02u",sec/3600,(sec/60)%60,sec%60);else snprintf(dur,sizeof dur,"%02u:%02u",sec/60,sec%60);'''
+new='''                int joined=!strcmp(voice_channel_id(),row->ch->id);
+                unsigned c=joined&&voice_media_ready()?COL_GREEN:COL_TEXT_MUTED;
+                pi_draw(PI_SPEAKER_HIGH,SIDE_X+24,y+24,23,c);
+                unsigned sec=voice_elapsed_seconds();char dur[20];
+                if(!joined)snprintf(dur,sizeof dur,"%d",sidebar_voice[r].n);
+                else if(!voice_clock_started())snprintf(dur,sizeof dur,"--:--");else if(sec>=3600)snprintf(dur,sizeof dur,"%u:%02u:%02u",sec/3600,(sec/60)%60,sec%60);else snprintf(dur,sizeof dur,"%02u:%02u",sec/60,sec%60);'''
+assert old in s
+s=s.replace(old,new,1)
+s=s.replace('int speaking=!p->muted&&!local_muted&&voice_peer_speaking(p->id);','int speaking=joined&&!p->muted&&!local_muted&&voice_peer_speaking(p->id);',1)
+assert 'sidebar_voice_n' not in s and 'sidebar_voice_peers' not in s
+p.write_text(s)

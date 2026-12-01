@@ -555,6 +555,7 @@ static void roster_state(json_t *v,const char *guild,const char *channel){
  if(!json_object_get(v,"channel_id")&&channel)cid=channel;
  if((*gid&&!vf_id(gid))||(*cid&&!vf_id(cid)))return;
  roster_user(json_object_get(v,"member"));
+ if(*conn&&strcmp(cid,vl_channel)&&!strcmp(gid,vl_guild))vf_roster_update(&lk_roster,uid,gid,"",conn,0,0,0,0);
  vf_roster_update(&gw_roster,uid,gid,cid,conn,json_is_true(json_object_get(v,"self_stream")),json_is_true(json_object_get(v,"self_video")),json_is_true(json_object_get(v,"self_mute"))||json_is_true(json_object_get(v,"mute"))||json_is_true(json_object_get(v,"suppress")),json_is_true(json_object_get(v,"self_deaf"))||json_is_true(json_object_get(v,"deaf")));
 }
 static void roster_guild(json_t *g){
@@ -594,6 +595,7 @@ static void vl_native_participant(void *arg,const char *uid,const char *conn,int
  vl_probe_job *job=arg;vl_lock();
  if(vl_epoch==job->epoch&&(vl_state==VL_PROBE||vl_state==VL_SIGNAL_OK)&&vf_id(uid)){
   vf_roster_update(&lk_roster,uid,vl_guild,active?vl_channel:"",conn,0,0,muted,0);
+  if(!active){for(unsigned i=0;i<gw_roster.count;i++){vf_voice_entry *e=&gw_roster.entries[i];if(!strcmp(e->uid,uid)&&!strcmp(e->guild,vl_guild)&&!strcmp(e->channel,vl_channel)&&!strcmp(e->conn,conn)){vf_roster_update(&gw_roster,uid,vl_guild,"",conn,0,0,0,0);break;}}}
   console_logf("[voice] roster gateway=%u livekit=%u",gw_roster.count,lk_roster.count);
  }
  vl_unlock();

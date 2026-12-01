@@ -20,7 +20,7 @@ jobs:
           ref: 139b944e8c1fb3dc4858e7a259fa11a06a8ff845
           path: upstream
           persist-credentials: false
-      - run: sudo apt-get update && sudo apt-get install -y libjansson-dev libmbedtls-dev
+      - run: sudo apt-get update && sudo apt-get install -y libjansson-dev libmbedtls-dev libopus-dev
       - run: python3 scripts/prepare-ui-0131.py && python3 scripts/prepare-port.py && python3 scripts/prepare-vault.py && bash tests/host_vault.sh
       - run: cc -std=c11 -Wall -Wextra -Werror -Isrc src/fluxer_model.c tests/test_model.c -ljansson -o /tmp/test-model && /tmp/test-model
       - run: cc -std=c11 -Wall -Wextra -Werror -Isrc tests/test_media.c -o /tmp/test-media && /tmp/test-media
@@ -31,6 +31,7 @@ jobs:
       - run: cc -std=c11 -Wall -Wextra -Werror -Isrc tests/test_call_switch.c -o /tmp/test-switch && /tmp/test-switch
       - run: cc -std=c11 -Wall -Wextra -Werror -Isrc tests/test_echo_lab.c -o /tmp/test-echo && /tmp/test-echo
       - run: cc -std=c11 -Wall -Wextra -Werror -Isrc tests/test_voice_rx.c -o /tmp/test-voice-rx && /tmp/test-voice-rx
+      - run: cc -std=c11 -Wall -Wextra -Werror -Isrc tests/test_voice_opus.c -lopus -o /tmp/test-voice-opus && /tmp/test-voice-opus
   vita-build:
     needs: host-tests
     runs-on: ubuntu-24.04
