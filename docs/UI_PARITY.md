@@ -22,3 +22,6 @@ A different DM or voice channel queues the requested destination, silences and l
 
 ## 01.27 — selective 01.31 foreground sync
 Reference 199973cdd11a0b7ca4da484b91d0262154065fdc. Imported foreground UI hunks from the original code (see scripts/ui-0131-patches.json). New participant mute controls preserve gain, active voice sidebar participant cards, call timer, display lock with hold START to unlock, individual and batch attachment downloads with original size checks, refreshed authorized metadata, fixed-memory TLS sink and progress/cancel, attachment image/video zoom and download actions, video frame pacing and AAC startup synchronization. No Discord backend or integrated background code. Tests and hardware verification pending. Remaining provider-specific features and other checklist items are not declared complete.
+
+## 01.28 experimental foreground expansion
+CangaçoDev BR / independent client credits, startup animation and About panel, QR approval URL on official Fluxer login, bounded media reconnect (starts muted), automatic account relaunch, log tail + rotation, performance samples. Hardware testing required. No claim of complete parity.

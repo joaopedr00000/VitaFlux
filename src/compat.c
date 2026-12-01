@@ -94,6 +94,7 @@ const char *vf_log_display(void){
 static void append_locked(const char *line,unsigned n){
  if(vf_log_health()<0||!*active)return;
  if(written+n>LIMIT-128){
+  if(make_session(primary)||make_session(fallback)){if(n<LIMIT-128&&put(active,line,n,SCE_O_APPEND)){written+=n;if(mirror&&!put(alias,line,n,SCE_O_APPEND))mirror=0;return;}}
   dropped++;if(dropped==1){const char end[]="[log] session size limit reached; export or start a new log\n";if(put(active,end,sizeof end-1,SCE_O_APPEND)){written+=sizeof end-1;if(mirror&&!put(alias,end,sizeof end-1,SCE_O_APPEND))mirror=0;}}
   __atomic_store_n(&health,3,__ATOMIC_RELEASE);return;
  }
@@ -105,7 +106,7 @@ static void emit(const char *fmt,va_list ap){
  if(vf_log_health()<0)return;
  static const char *const safe[]={
  "[rtc] cleanup timeout; restart required","[rtc] cleanup unconfirmed; restart required","[rtc] quarantined; restart required","[rtc] pthread init=%d","[rtc] signaling thread rc=%d","[rtc] runtime selftest=%d","[rtc] internal stage=%d code=%d","[rtc] inbound track opus=%d pt=%d","[rtc] audio controls mute=%d deaf=%d ptt=%d mic=%d","[rtc] participant state=%d tracks=%d audio=%d unmuted=%d","[rtc] participant own=%d state=%d tracks=%d audio=%d unmuted=%d subscribe=%d","[rtc] subscribe audio tracks=%u sent=%d","[rtc] SDP media target=%d audio=%d application=%d","[rtc] subscription event field=%u code=%d","[rtc] microphone capture rc=%d","[rtc] audio capture=%u inbound=%u rejected=%u","[rtc] mute control value=%d ready=%d","[rtc] ice target=%d state=%d","[rtc] gathering target=%d state=%d","[rtc] local candidate target=%d sent=%d","[rtc] local description target=%d candidates=%d sent=%d","[rtc] remote SDP target=%d candidates=%d","[rtc] remote candidate target=%d present=%d rc=%d","[rtc] join parsed participant=%d ice=%d parse=%d","[rtc] preload rc=%d","[rtc] peer create begin target=%d","[rtc] peer create target=%d rc=%d","[rtc] signaling entered","[rtc] ws receive failed rc=%d","[rtc] ws first signal bytes=%d binary=%d","[rtc] signal field=%u bytes=%u","[rtc] exit before cleanup result=%d started=%d","[rtc] cleanup rc=%d","[rtc] pthread create rc=%d stack=%u","[rtc] peer=%d state=%d","[rtc] audio track received","[rtc] speaker open=%d","[rtc] mic open=%d","[rtc] join ice_servers=%d","[rtc] publisher track acknowledged","[rtc] remote description target=%d","[rtc] secure media ready","[rtc] packets tx=%u rx=%u","[rtc] transport result=%d tx=%u rx=%u","[voice] flags mute=%d deaf=%d","[voice] ring already ended",
- "[log] new session requested","[voice] start request outgoing=%d","[voice] start rejected reason=%d","[voice] start queued","[voice] switch queued outgoing=%d","[voice] switch starting outgoing=%d","[voice] switch blocked by cleanup","[voice] leave requested","[voice] gateway reset",
+ "[log] new session requested","[voice] reconnect queued attempt=%u","[perf] fps10=%u ram=%d vram=%d battery=%d signal=%d","[voice] start request outgoing=%d","[voice] start rejected reason=%d","[voice] start queued","[voice] switch queued outgoing=%d","[voice] switch starting outgoing=%d","[voice] switch blocked by cleanup","[voice] leave requested","[voice] gateway reset",
  "[https] resolving host","[https] DNS failed","[https] connect failed","[https] socket failed","[https] credential host rejected",
  "[https] handshake rc=-0x%04x","[https] HTTP %ld bytes=%d complete=%d","[tls] CA unavailable; refusing connection",
  "[tls] certificate verification failed","[tls] verify flags=0x%08x","[tls] handshake OK","[tls] PSA init failed",
@@ -156,3 +157,10 @@ int console_request_clear(void){
  if(ok)console_logf("[log] new session requested");return ok;
 }
 const char *vf_log_report(void){static char text[160];if(!lock())return "";snprintf(text,sizeof text,"%s",report);unlock();return text;}
+
+int vf_log_tail(char *out,unsigned cap){
+ if(!out||cap<2||!lock())return 0;out[0]=0;
+ SceUID fd=sceIoOpen(active,SCE_O_RDONLY,0);int n=0;
+ if(fd>=0){SceOff size=sceIoLseek(fd,0,SCE_SEEK_END);if(size>=0&&sceIoLseek(fd,size>cap-1?size-cap+1:0,SCE_SEEK_SET)>=0){n=sceIoRead(fd,out,cap-1);if(n<0)n=0;out[n]=0;}sceIoClose(fd);}
+ unlock();return n;
+}

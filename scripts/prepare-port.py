@@ -352,3 +352,32 @@ s=p.read_text().replace('"tpc_download"','"vf_download"')
 # Preserve the user-facing hint for screen unlock.
 s=s.replace('TR("Lock screen","Bloquear tela")','TR("Lock (hold START to unlock)","Bloquear (START desbloqueia)")')
 p.write_text(s)
+
+# CangaçoDev branding and diagnostics viewer.
+p=root/'ui/browser.c'
+s=p.read_text()
+s='extern int vf_log_tail(char *,unsigned);\n'+s
+s=s.replace('static const int s_settings_pages[]={0,2,3,4,5,6,8,9,7};','static const int s_settings_pages[]={0,2,3,4,5,6,8,9,10,7};')
+s=s.replace('#define SETTINGS_NAV_STEP 48','#define SETTINGS_NAV_STEP 44')
+s=s.replace('SA_DIAG_EXPORT,SA_DIAG_CLEAR };','SA_DIAG_EXPORT,SA_DIAG_CLEAR,SA_LOG_VIEW };')
+s=s.replace('TR("Diagnostics","Diagnóstico")};','TR("Diagnostics","Diagnóstico"),TR("About","Sobre")};')
+s=s.replace('PI_SHIELD,PI_WRENCH};','PI_SHIELD,PI_WRENCH,PI_USER};')
+s=s.replace('static void settings_action(int id,int x,int tap){','static int vf_log_view;\nstatic void settings_action(int id,int x,int tap){\n    if(id==SA_LOG_VIEW){vf_log_view=!vf_log_view;return;}')
+s=s.replace('if(s_settings_page==9){','''if(s_settings_page==10){
+        ui_text_bold(cx,84,FS_HEADER,COL_TEXT_BRIGHT,"VitaFlux");
+        ui_text_bold(cx,120,FS_BODY,COL_BLURPLE,"CangaçoDev BR");
+        ui_text_wrapped(cx,155,FS_SMALL,COL_TEXT_MUTED,TR("Independent project for PS Vita. Not endorsed by Fluxer Platform AB.","Projeto independente para PS Vita. Sem endosso da Fluxer Platform AB."),cw,FS_SMALL+5);
+        ui_text_clip(cx,216,FS_SMALL,COL_TEXT_BRIGHT,"Fluxer / logo: Fluxer Platform AB",cw);
+        ui_text_clip(cx,244,FS_SMALL,COL_TEXT_MUTED,"Fluxer: AGPL-3.0 / artwork CC BY-SA 4.0",cw);
+        ui_text_clip(cx,272,FS_SMALL,COL_TEXT_MUTED,"ThePurpleChat, Cordless, VitaSDK, libvita2d",cw);
+        ui_text_clip(cx,300,FS_SMALL,COL_TEXT_MUTED,"Phosphor, NanoSVG, LiveKit, libdatachannel, Opus",cw);
+        ui_text_clip(cx,345,FS_SMALL,COL_TEXT_MUTED,vf_log_build(),cw);
+        return;
+    }
+    if(s_settings_page==9){''')
+s=s.replace('setting_button(SA_DIAG_CLEAR,cx,322,cw,48,','setting_button(SA_LOG_VIEW,cx,322,(cw-10)/2,48,TR("View logs","Ver logs"),COL_ELEVATED,COL_TEXT_BRIGHT);\n        setting_button(SA_DIAG_CLEAR,cx+(cw+10)/2,322,(cw-10)/2,48,')
+s=s.replace('if(s_settings_page==9){\n        ui_text_wrapped','''if(s_settings_page==9){
+        if(vf_log_view){char tail[2048]={0};vf_log_tail(tail,sizeof tail);setting_button(SA_LOG_VIEW,cx,80,cw,38,TR("Close logs","Fechar logs"),COL_ELEVATED,COL_TEXT_BRIGHT);char *lines[16];int count=0;char *p=tail,*end;while((end=strchr(p,'\\n'))){*end=0;if(count==16){memmove(lines,lines+1,15*sizeof *lines);count--;}lines[count++]=p;p=end+1;}for(int i=0;i<count;i++)ui_text_clip(cx,128+i*23,FS_TINY,COL_TEXT_MUTED,lines[i],cw);return;}
+        ui_text_wrapped''')
+assert 'TR("About","Sobre")' in s and 's_settings_page==10' in s
+p.write_text(s)
