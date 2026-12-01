@@ -63,8 +63,10 @@ jobs:
       - name: Fetch pinned RTC dependencies
         run: bash scripts/fetch-rtc.sh && python3 scripts/prepare-rtc.py
       - name: Compile
+        env:
+          VF_UPDATE_PUBKEY_HEX: ${{ vars.VF_UPDATE_PUBKEY_HEX }}
         run: |
-          docker run --rm -e VF_BUILD_ID="$GITHUB_SHA" -v "$PWD:/workspace" -w /workspace vitasdk/vitasdk:2026.08 bash scripts/build-vita.sh
+          docker run --rm -e VF_BUILD_ID="$GITHUB_SHA" -e VF_UPDATE_PUBKEY_HEX -v "$PWD:/workspace" -w /workspace vitasdk/vitasdk:2026.08 bash scripts/build-vita.sh
           sudo chown -R "$(id -u):$(id -g)" build
       - name: Validate
         run: |

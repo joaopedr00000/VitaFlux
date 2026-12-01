@@ -30,6 +30,7 @@ const char *vf_log_display(void);
 #include "native_voice.h"
 #include "media/sounds.h"
 #include "qrcodegen.h"
+#include "update/updater.h"
 #include <psp2/appmgr.h>
 #include <psp2/kernel/sysmem.h>
 #include <psp2/power.h>
@@ -182,12 +183,13 @@ static void draw(void){
 }
 extern void vf_rtc_pthread_boot(void);
 int main(void){
+ if(!update_recover_startup()){sceKernelExitProcess(0);return 0;}
  vf_log_init();console_logf("[ui] startup");
  vf_rtc_pthread_boot();vf_native_voice_init_controls();
  sceKernelChangeThreadCpuAffinityMask(sceKernelGetThreadId(),SCE_KERNEL_CPU_MASK_USER_0);
  if(vita2d_init_advanced_with_msaa(16*1024*1024,SCE_GXM_MULTISAMPLE_2X)<0){console_logf("[gpu] init failed");return 1;}
  console_logf("[gpu] pool=16 MiB MSAA=2x");char a[256],b[256],c[256];net_app_path(a,sizeof a,"data/fonts/Inter-Regular.ttf");net_app_path(b,sizeof b,"data/fonts/Inter-SemiBold.ttf");net_app_path(c,sizeof c,"data/emoji_atlas.png");if(!ui_init(a,b,c)){vita2d_fini();return 1;}
- settings_load();draw_brand_splash();sounds_init();settings_apply_mic_source();if(!unlock_app()){sceKernelExitProcess(0);return 0;}vault_ok=startup_vault();int add=take_add_account();console_logf("[vault] open result=%d",vault_ok);if(!add&&vault_ok&&tokenstore_load(s.token,sizeof s.token)&&vf_token(s.token)){snprintf(status,sizeof status,"Restoring saved session...");}else{vf_clear(s.token,sizeof s.token);if(!vault_ok)snprintf(status,sizeof status,"Storage unavailable; login may be temporary");}int net=net_init();console_logf("[net] init=%d",net);if(net<0)snprintf(status,sizeof status,"Network init failed");unsigned prev=0;int run=1;int down=0,sx=0,sy=0,py=0,drag=0;sceCtrlSetSamplingMode(SCE_CTRL_MODE_ANALOG);sceTouchSetSamplingState(SCE_TOUCH_PORT_FRONT,SCE_TOUCH_SAMPLING_STATE_START);
+ settings_load();draw_brand_splash();update_confirm_boot();sounds_init();settings_apply_mic_source();if(!unlock_app()){sceKernelExitProcess(0);return 0;}vault_ok=startup_vault();int add=take_add_account();console_logf("[vault] open result=%d",vault_ok);if(!add&&vault_ok&&tokenstore_load(s.token,sizeof s.token)&&vf_token(s.token)){snprintf(status,sizeof status,"Restoring saved session...");}else{vf_clear(s.token,sizeof s.token);if(!vault_ok)snprintf(status,sizeof status,"Storage unavailable; login may be temporary");}int net=net_init();console_logf("[net] init=%d",net);if(net<0)snprintf(status,sizeof status,"Network init failed");else{char ca[256];net_app_path(ca,sizeof ca,"data/cacert.pem");update_start(ca);}unsigned prev=0;int run=1;int down=0,sx=0,sy=0,py=0,drag=0;sceCtrlSetSamplingMode(SCE_CTRL_MODE_ANALOG);sceTouchSetSamplingState(SCE_TOUCH_PORT_FRONT,SCE_TOUCH_SAMPLING_STATE_START);
  int call_locked=0,call_guard=0;uint64_t power_next=0,unlock_start=0;
  while(run){SceCtrlData p={0};sceCtrlPeekBufferPositive(0,&p,1);unsigned e=p.buttons&~prev;prev=p.buttons;
  uint64_t power_now=sceKernelGetSystemTimeWide();
@@ -224,6 +226,7 @@ int main(void){
  /* Re-sample after blocking modal handlers to discard the stop/send press. */
  SceCtrlData after={0};sceCtrlPeekBufferPositive(0,&after,1);prev=after.buttons;
  }else{if(touch&&!down&&!inlinekbd_system_modal())inlinekbd_format_touch(t.report[0].x/2,t.report[0].y/2);down=touch;}
+ extern int vf_browser_update_relaunch(void);if(vf_browser_update_relaunch()){relaunch=1;run=0;}
  char switch_token[512]={0};if(browser_pending_switch(switch_token,sizeof switch_token)){if(voice_active())browser_notify(TR("Leave the call before switching accounts","Saia da chamada antes de trocar de conta"));else if(tokenstore_unlocked()&&vf_token(switch_token)&&tokenstore_save(switch_token)){voice_leave();relaunch=1;run=0;}else browser_notify(TR("Could not select saved account","Não foi possível selecionar a conta"));}vf_clear(switch_token,sizeof switch_token);
  if(browser_wants_logout()){char check[512]={0},uid[24];store_lock();snprintf(uid,sizeof uid,"%s",store_me_id());store_unlock();if(tokenstore_unlocked()){accounts_remove(uid);tokenstore_clear();}if(tokenstore_unlocked()&&tokenstore_load(check,sizeof check)){vf_clear(check,sizeof check);browser_notify("Could not clear saved session; try again");}else{vf_clear(check,sizeof check);console_logf("[vault] explicit logout");json_t *j=vf_request(&s,"POST","/v1/auth/logout",NULL,1);if(j)json_decref(j);run=0;}}else if(browser_wants_add_account()){if(voice_active())browser_notify(TR("Leave the call before adding an account","Saia da chamada antes de adicionar conta"));else if(tokenstore_unlocked()&&request_add_account()){relaunch=1;run=0;}else browser_notify(TR("Could not start account linking","Não foi possível iniciar vínculo da conta"));}
  }

@@ -402,3 +402,25 @@ s=s.replace('TR("Echo cancel: on","Cancelar eco: ligado")','TR("Echo lab: on","E
 # Align hit rectangles with the smaller navigation row height.
 s=s.replace('SETTINGS_NAV_W-16,48,9,COL_SELECTED','SETTINGS_NAV_W-16,SETTINGS_NAV_STEP,9,COL_SELECTED')
 p.write_text(s)
+
+# Publisher-authenticated release checking, cancel and explicit restart action.
+p=root/'ui/browser.c'
+s=p.read_text()
+s='#include "update/updater.h"\n'+s
+s=s.replace('SA_DIAG_CLEAR,SA_LOG_VIEW };','SA_DIAG_CLEAR,SA_LOG_VIEW,SA_UPDATE_CHECK,SA_UPDATE_CANCEL,SA_UPDATE_APPLY };')
+s=s.replace('static int vf_log_view;','static int vf_log_view,vf_update_restart;\nint vf_browser_update_relaunch(void){int r=vf_update_restart;vf_update_restart=0;return r;}')
+s=s.replace('if(id==SA_LOG_VIEW){vf_log_view=!vf_log_view;return;}','''if(id==SA_LOG_VIEW){vf_log_view=!vf_log_view;return;}
+    if(id==SA_UPDATE_CHECK){update_start(s_cacert);return;}
+    if(id==SA_UPDATE_CANCEL){update_cancel();return;}
+    if(id==SA_UPDATE_APPLY){if(voice_active()||browser_video_modal_active()){set_toast(TR("Finish the current call or transfer first","Encerre a chamada ou transferencia primeiro"));return;}if(vf_update_request_apply())vf_update_restart=1;else set_toast(TR("No verified update ready","Nenhuma atualizacao verificada pronta"));return;}''')
+s=s.replace('ui_text_clip(cx,345,FS_SMALL,COL_TEXT_MUTED,vf_log_build(),cw);','''ui_text_clip(cx,329,FS_TINY,COL_TEXT_MUTED,vf_log_build(),cw);
+        int pct=0;update_state us=update_poll(&pct);char info[128];snprintf(info,sizeof info,"%s | %d%%",vf_update_status(us),pct);
+        ui_text_clip(cx,360,FS_SMALL,COL_TEXT_BRIGHT,info,cw);
+        if(us==UP_DOWNLOADING){ui_rounded_rect(cx,392,cw,8,4,COL_ELEVATED);if(pct>0)ui_rounded_rect(cx,392,cw*pct/100,8,4,COL_BLURPLE);}
+        int half=(cw-10)/2;
+        setting_button(SA_UPDATE_CHECK,cx,414,half,42,TR("Check updates","Verificar atualizacoes"),COL_BLURPLE,COL_WHITE);
+        setting_button(SA_UPDATE_CANCEL,cx+half+10,414,half,42,TR("Cancel","Cancelar"),COL_ELEVATED,COL_TEXT_BRIGHT);
+        if(us==UP_READY)setting_button(SA_UPDATE_APPLY,cx,466,cw,42,TR("Apply verified update and restart","Aplicar atualizacao e reiniciar"),COL_BLURPLE,COL_WHITE);
+        else if(us==UP_MANUAL)ui_text_clip(cx,470,FS_SMALL,COL_TEXT_MUTED,"ux0:data/VitaFlux/updates/",cw);''')
+assert 'SA_UPDATE_APPLY' in s and 'vf_update_status(us)' in s
+p.write_text(s)

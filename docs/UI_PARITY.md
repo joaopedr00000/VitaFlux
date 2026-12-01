@@ -27,3 +27,5 @@ Reference 199973cdd11a0b7ca4da484b91d0262154065fdc. Imported foreground UI hunks
 CangaçoDev BR / independent client credits, startup animation and About panel, QR approval URL on official Fluxer login, bounded media reconnect (starts muted), automatic account relaunch, log tail + rotation, performance samples. Hardware testing required. No claim of complete parity.
 
 Experimental echo reduction lab, actual microphone route API and three-choice routing, bounded reconnect after gateway loss (no automatic microphone unmute). Correlation lab has synthetic host test. Not a full adaptive room AEC, requires physical tests.
+
+Release updater port: checks own GitHub releases, validates exact tag/asset URL, publisher P-256 signature and SHA256, stages unchanged-resource updates with verified backup and explicit restart, or saves a verified VPK for manual install if resources change. No trust key configured by this change; no unsigned installation. Experimental and not validated on hardware.
