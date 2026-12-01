@@ -495,3 +495,40 @@ assert old in s
 s=s.replace(old,'else if(id==2){s_call_hang_armed=0;if(voice_media_ready())vf_video_modal();else set_toast(TR("Connect to a call first","Conecte-se a uma chamada primeiro"));}')
 s=s.replace('TR("Camera lab (local)","Câmera (teste local)")','TR("Live video / camera","Vídeo ao vivo / câmera")')
 p.write_text(s)
+
+# 01.32: static camera badges and direct participant selection in expanded call.
+p=root/'ui/browser.c'
+s=p.read_text()
+old='''        call_avatar_tile(&tiles[i],left+w/2,top+(large?94:32),rr,w-8,1);
+        if(s_call_hit[i][0]){'''
+new='''        call_avatar_tile(&tiles[i],left+w/2,top+(large?94:32),rr,w-8,1);
+        if(vf_video_user_on(tiles[i].id)||(tiles[i].self&&vf_video_camera_active())){
+            ui_rounded_rect(left+6,top+5,36,26,6,COL_GREEN);
+            ui_text_bold_clip(left+10,top+10,FS_TINY,COL_WHITE,"CAM",30);
+        }
+        if(s_call_hit[i][0]){'''
+assert old in s
+s=s.replace(old,new,1)
+old='''                    if(s_call_hit[i][0]&&g[2]>0&&y>=g[1]-8&&y<g[1]+g[3]+8){
+                        int gain=(x-g[0])*200/g[2];voice_peer_set_volume(s_call_hit[i],gain);
+                    }'''
+new='''                    if(s_call_hit[i][0]&&g[2]>0&&y>=g[1]-8&&y<g[1]+g[3]+8){
+                        int gain=(x-g[0])*200/g[2];voice_peer_set_volume(s_call_hit[i],gain);
+                    }else if(s_call_hit[i][0]&&vf_video_user_on(s_call_hit[i])&&voice_media_ready()){
+                        vf_video_modal_user(s_call_hit[i]);
+                    }'''
+assert old in s
+s=s.replace(old,new,1)
+old='''                call_toggle_peer_mute(s_call_sel);
+            }
+        }
+        return;'''
+new='''                if(vf_video_user_on(s_call_hit[s_call_sel])&&voice_media_ready())vf_video_modal_user(s_call_hit[s_call_sel]);
+                else call_toggle_peer_mute(s_call_sel);
+            }
+        }
+        return;'''
+assert old in s
+s=s.replace(old,new,1)
+s=s.replace('D-pad: select | X: mute user | L/R: volume | START: controls','D-pad: select | X: watch/mute | L/R: volume | START: controls').replace('Direcional: selecionar | X: silenciar usuário | L/R: volume | START: controles','Direcional: selecionar | X: assistir/silenciar | L/R: volume | START: controles')
+p.write_text(s)

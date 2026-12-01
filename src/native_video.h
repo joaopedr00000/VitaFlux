@@ -1,10 +1,13 @@
 #pragma once
+#include "video_selection.h"
 /* One explicitly selected H264 remote track and one opt-in camera per call. */
 void vf_video_begin(void);
 void vf_video_end(void);
 int vf_video_watching(void);
-unsigned vf_video_choice(void);
-void vf_video_count(unsigned n);
+void vf_video_roster(const vf_video_item *items,unsigned n);
+void vf_video_selected(char sid[128]);
+int vf_video_user_on(const char *uid);
+void vf_video_modal_user(const char *uid);
 void vf_video_track(int tr,int pt);
 void vf_video_packet(int tr,const char *p,int n,void *arg);
 int vf_video_camera_wanted(void);

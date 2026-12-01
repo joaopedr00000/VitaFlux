@@ -36,7 +36,7 @@ typedef struct {
  unsigned head,count;event events[EVENT_MAX];
  speaker sp[TRACK_MAX];unsigned nsp;
  int joined,added,media,rx_port,tx_port,workers_started,rtc_started,rtc_init_ok;unsigned sent,decoded,captured,rtp_in,rtp_rejected,rtp_header,rtp_type,rtp_red,rtp_size,rtp_opus,rtp_decode,rtp_red_ok; unsigned long long ping_sent;
- struct {char sid[128],uid[24],participant[128];int requested,type,source;} remote_tracks[32];unsigned remote_n;
+ struct {char sid[128],uid[24],participant[128];int requested,type,source,muted;} remote_tracks[32];unsigned remote_n;
  struct {int id,pt;char sid[128];} videos[32];unsigned nv;char viewing[128];int video_quality,video_track,video_requested,video_mute,video_answered;char video_cid[40],video_sid[128];uint32_t video_ssrc;unsigned long long video_pli;
  char self_sid[128];int subscribe_permission,subscription_dirty;
  void (*participant)(void *,const char *,const char *,int,int);void *opaque;
@@ -335,7 +335,7 @@ static void participant_summary(call *c,vf_span body){
  while((k=vf_next(&r))>0)if(r.field==4&&r.wire==2){
    vf_pb t={.rest=r.bytes};int z,type=0,mute=0,source=0;char sid[128]="";
    while((z=vf_next(&t))>0){if(t.wire==0&&t.field==2)type=(int)t.value;if(t.wire==0&&t.field==4)mute=!!t.value;if(t.wire==0&&t.field==9)source=(int)t.value;if(t.wire==2&&t.field==1)vf_text(t.bytes,sid,sizeof sid);}
-   if(z==0){tracks++;if(type==0){audio++;if(!mute)unmuted++;}if((type==0||type==1)&&!own&&state!=3&&sid[0]&&lock(c)){unsigned i=0;while(i<c->remote_n&&strcmp(c->remote_tracks[i].sid,sid))i++;if(i<32){if(i==c->remote_n){c->remote_n++;memset(&c->remote_tracks[i],0,sizeof c->remote_tracks[i]);c->subscription_dirty=1;}c->remote_tracks[i].type=type;c->remote_tracks[i].source=source;snprintf(c->remote_tracks[i].sid,128,"%s",sid);snprintf(c->remote_tracks[i].participant,128,"%s",participant);snprintf(c->remote_tracks[i].uid,24,"%s",uid);for(unsigned j=0;j<c->nsp;j++)map_speaker(c,&c->sp[j]);}unlock(c);}}
+   if(z==0){tracks++;if(type==0){audio++;if(!mute)unmuted++;}if((type==0||type==1)&&!own&&state!=3&&sid[0]&&lock(c)){unsigned i=0;while(i<c->remote_n&&strcmp(c->remote_tracks[i].sid,sid))i++;if(i<32){if(i==c->remote_n){c->remote_n++;memset(&c->remote_tracks[i],0,sizeof c->remote_tracks[i]);c->subscription_dirty=1;}c->remote_tracks[i].type=type;c->remote_tracks[i].source=source;c->remote_tracks[i].muted=mute;snprintf(c->remote_tracks[i].sid,128,"%s",sid);snprintf(c->remote_tracks[i].participant,128,"%s",participant);snprintf(c->remote_tracks[i].uid,24,"%s",uid);for(unsigned j=0;j<c->nsp;j++)map_speaker(c,&c->sp[j]);}unlock(c);}}
  }
  if(k==0){console_logf("[rtc] participant own=%d state=%d tracks=%d audio=%d unmuted=%d subscribe=%d",own,state,tracks,audio,unmuted,permission);if(!own&&vf_id(uid)&&c->participant)c->participant(c->opaque,uid,connection,state!=3,audio>0&&!unmuted); }
 }
@@ -359,22 +359,26 @@ static int video_subscription(ws_client *w,const char *sid,int on){
 }
 static void video_pump(call *c,ws_client *w){
  if(!c->media)return;
- unsigned idx[32],num=0;char selected[128]="";int tr=-1,pt=-1;
- for(int source=3;source>=0;source--)for(unsigned i=0;i<c->remote_n;i++)if(c->remote_tracks[i].type==1&&((source==3&&c->remote_tracks[i].source==3)||(source==0&&c->remote_tracks[i].source!=3)))idx[num++]=i;
- vf_video_count(num);
- if(num&&vf_video_watching())snprintf(selected,sizeof selected,"%s",c->remote_tracks[idx[vf_video_choice()%num]].sid);
+ vf_video_item items[VF_VIDEO_MAX];unsigned num=0;char selected[128]="";int tr=-1,pt=-1;
+ for(unsigned i=0;i<c->remote_n&&num<VF_VIDEO_MAX;i++)if(c->remote_tracks[i].type==1&&!c->remote_tracks[i].muted){
+  vf_video_item *it=&items[num++];memset(it,0,sizeof *it);snprintf(it->sid,sizeof it->sid,"%s",c->remote_tracks[i].sid);snprintf(it->uid,sizeof it->uid,"%s",c->remote_tracks[i].uid);it->source=c->remote_tracks[i].source;
+ }
+ vf_video_roster(items,num);vf_video_selected(selected);
  /* Explicitly unsubscribe advertised video not selected even if the server auto-subscribed. */
  for(unsigned i=0;i<c->remote_n;i++)if(c->remote_tracks[i].type==1&&!c->remote_tracks[i].requested&&strcmp(c->remote_tracks[i].sid,selected)){if(video_subscription(w,c->remote_tracks[i].sid,0))c->remote_tracks[i].requested=1;}
  if(strcmp(selected,c->viewing)){
-  if(c->viewing[0])video_subscription(w,c->viewing,0);
+  if(c->viewing[0]){
+   if(!video_subscription(w,c->viewing,0))return; /* do not start a second subscription on failure */
+   console_logf("[video] unsubscribed selected track");
+  }
   c->viewing[0]=0;vf_video_track(-1,-1);
-  if(selected[0]&&c->subscribe_permission!=0&&video_subscription(w,selected,1)){snprintf(c->viewing,sizeof c->viewing,"%s",selected);c->video_quality=0;for(unsigned i=0;i<c->remote_n;i++)if(!strcmp(c->remote_tracks[i].sid,selected))c->remote_tracks[i].requested=1;console_logf("[video] subscribed tracks=%u",num);}
+  if(selected[0]&&c->subscribe_permission!=0&&video_subscription(w,selected,1)){snprintf(c->viewing,sizeof c->viewing,"%s",selected);c->video_quality=0;for(unsigned i=0;i<c->remote_n;i++)if(!strcmp(c->remote_tracks[i].sid,selected))c->remote_tracks[i].requested=1;console_logf("[video] subscribed tracks=%u",1u);}
  }
  if(c->viewing[0]){
   if(c->video_quality!=(int)VF_VIEW_H){unsigned char b[256];vf_writer x={b,0,sizeof b,1};vf_put_text(&x,1,c->viewing);vf_put_num(&x,3,0);vf_put_num(&x,5,VF_VIEW_W);vf_put_num(&x,6,VF_VIEW_H);vf_put_num(&x,7,VF_VIEW_FPS);if(x.ok&&vf_rtc_send_signal(w,7,b,x.n))c->video_quality=VF_VIEW_H;console_logf("[video] requested height=%d fps=30",(int)VF_VIEW_H);}
   if(lock(c)){for(unsigned i=0;i<c->nv;i++)if(!strcmp(c->viewing,c->videos[i].sid)){tr=c->videos[i].id;pt=c->videos[i].pt;}unlock(c);}
-  vf_video_track(tr,pt);
-  if(tr>=0&&now()-c->video_pli>=2000){c->video_pli=now();rtcRequestKeyframe(tr);}
+  char current[128];vf_video_selected(current);if(!strcmp(current,c->viewing))vf_video_track(tr,pt);else vf_video_track(-1,-1);
+  if(tr>=0&&!strcmp(current,c->viewing)&&now()-c->video_pli>=2000){c->video_pli=now();rtcRequestKeyframe(tr);}
  }
  int want=vf_video_camera_wanted();
  if(want&&!c->video_requested&&c->remote[0]){
