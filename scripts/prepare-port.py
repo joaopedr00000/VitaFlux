@@ -331,9 +331,13 @@ p.write_text(s)
 p=root/'ui/browser.c'
 s=p.read_text()
 old='if(voice_active()){s_call_panel=true;s_call_controls=false;s_call_hang_armed=0;}\n        else if(voice_join_private(s_open_ch.id,s_token,s_cacert)<0)'
-new='if(voice_active()&&!strcmp(voice_channel_id(),s_open_ch.id)){s_call_panel=true;s_call_controls=false;s_call_hang_armed=0;}\n        else if(voice_join_private(s_open_ch.id,s_token,s_cacert)<0)'
+new='if(voice_active()&&(!s_have_open||(s_open_ch.type!=CH_DM&&s_open_ch.type!=CH_GROUP_DM)||!strcmp(voice_channel_id(),s_open_ch.id))){s_call_panel=true;s_call_controls=false;s_call_hang_armed=0;}\n        else if(voice_join_private(s_open_ch.id,s_token,s_cacert)<0)'
 assert s.count(old)==1,'Expected one controller call action'
 s=s.replace(old,new)
+old_label='voice_active()?TR("Voice chat card","Cartão da chamada"):TR("Start voice chat","Iniciar chamada de voz")'
+new_label='voice_active()?(s_have_open&&(s_open_ch.type==CH_DM||s_open_ch.type==CH_GROUP_DM)&&strcmp(voice_channel_id(),s_open_ch.id)?TR("Switch to this call","Trocar para esta chamada"):TR("Voice chat card","Cartão da chamada")):TR("Start voice chat","Iniciar chamada de voz")'
+assert s.count(old_label)==1,'Expected controller call label'
+s=s.replace(old_label,new_label)
 # Keep call switch accessible with touch and show the call controls immediately.
 s=s.replace('else {s_call_panel=false;s_call_hang_armed=0;s_want_bottom=true;}','else {s_call_panel=true;s_call_controls=false;s_call_hang_armed=0;s_want_bottom=true;}')
 p.write_text(s)
