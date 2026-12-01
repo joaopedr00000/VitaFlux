@@ -1,0 +1,12 @@
+#pragma once
+#include <stdint.h>
+#include <string.h>
+#define VF_OPUS_MAX_SAMPLES 5760
+typedef struct {int16_t data[VF_OPUS_MAX_SAMPLES];unsigned pos,count;} vf_voice_pcm;
+static inline int vf_voice_samples_valid(int n){return n>=120&&n<=VF_OPUS_MAX_SAMPLES&&n%120==0;}
+static inline unsigned vf_voice_pcm_take(vf_voice_pcm *p,int16_t *out,unsigned want){
+ unsigned n=p->count-p->pos;if(n>want)n=want;
+ if(n)memcpy(out,p->data+p->pos,n*sizeof *out);
+ p->pos+=n;if(p->pos==p->count)p->pos=p->count=0;return n;
+}
+static inline void vf_voice_pcm_set(vf_voice_pcm *p,unsigned n){p->pos=0;p->count=n<=VF_OPUS_MAX_SAMPLES?n:0;}

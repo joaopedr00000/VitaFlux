@@ -1,7 +1,7 @@
 #pragma once
 #include "tls/ws_client.h"
 /* Experimental native LiveKit media backend; all WS operations on its owner. */
-int vf_native_voice_run(ws_client *w,int (*alive)(void *),void (*ready)(void *),void *opaque);
+int vf_native_voice_run(ws_client *w,int (*alive)(void *),void (*ready)(void *),void (*participant)(void *,const char *,const char *,int,int),void *opaque);
 int vf_native_voice_ready(void);
 void vf_native_voice_mute(int mute);
 int vf_native_voice_muted(void);

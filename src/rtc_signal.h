@@ -48,3 +48,24 @@ static inline int vf_rtp_payload(const unsigned char *p,size_t n,unsigned pt,vf_
  if(n<=off)return 0;
  *seq=(uint16_t)(((unsigned)p[2]<<8)|p[3]);*out=(vf_span){p+off,n-off};return 1;
 }
+
+/* RFC 2198 RED: recover the primary block using negotiated payload types. */
+enum {VF_RTP_OK=0,VF_RTP_HEADER=1,VF_RTP_TYPE=2,VF_RTP_RED=3};
+static inline int vf_rtp_audio(const unsigned char *p,size_t n,unsigned opus_pt,int red_pt,vf_span *out,uint16_t *seq,uint32_t *ts){
+ if(n<12||(p[0]>>6)!=2)return VF_RTP_HEADER;
+ unsigned pt=p[1]&127;
+ if(pt!=opus_pt&&(red_pt<0||pt!=(unsigned)red_pt))return VF_RTP_TYPE;
+ if(!vf_rtp_payload(p,n,pt,out,seq))return VF_RTP_HEADER;
+ *ts=((uint32_t)p[4]<<24)|((uint32_t)p[5]<<16)|((uint32_t)p[6]<<8)|p[7];
+ if(pt==opus_pt)return VF_RTP_OK;
+ size_t off=0,skip=0;
+ while(off<out->n&&(out->p[off]&128)){
+  if(out->n-off<4)return VF_RTP_RED;
+  size_t len=((size_t)(out->p[off+2]&3)<<8)|out->p[off+3];
+  if(len>out->n-skip)return VF_RTP_RED;
+  skip+=len;off+=4;
+ }
+ if(off>=out->n||(out->p[off]&127)!=opus_pt)return VF_RTP_RED;
+ off++;if(skip>=out->n-off)return VF_RTP_RED;
+ off+=skip;out->p+=off;out->n-=off;return VF_RTP_OK;
+}
