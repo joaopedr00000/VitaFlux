@@ -15,3 +15,5 @@ int vf_video_camera_active(void);
 void vf_video_camera_start(int tr);
 void vf_video_camera_stop(void);
 void vf_video_modal(void);
+
+void vf_video_diagnostics(void);
