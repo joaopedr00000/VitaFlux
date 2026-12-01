@@ -677,7 +677,7 @@ static int vf_voice_drain(ws_client *w){
   json_t *d=json_pack("{s:o,s:s,s:b,s:b,s:b,s:b,s:b}","guild_id",*gid?json_string(gid):json_null(),"channel_id",cid,"self_mute",1,"self_deaf",0,"self_video",0,"self_stream",0,"p2p",0);
   console_logf("[voice] join command");return ws_json(w,json_pack("{s:i,s:o}","op",4,"d",d));
  }
- if(flags&&!cmd&&*conn){json_t *f=json_pack("{s:o,s:s,s:s,s:b,s:b,s:b,s:b,s:b}","guild_id",*gid?json_string(gid):json_null(),"channel_id",cid,"connection_id",conn,"self_mute",m,self_deaf",d,"self_video",v,"self_stream",0,"p2p",0);if(ws_json(w,json_pack("{s:i,s:o}","op",4,"d",f))<0)return -1;console_logf("[voice] flags mute=%d deaf=%d",m,d);}
+ if(flags&&!cmd&&*conn){json_t *f=json_pack("{s:o,s:s,s:s,s:b,s:b,s:b,s:b,s:b}","guild_id",*gid?json_string(gid):json_null(),"channel_id",cid,"connection_id",conn,"self_mute",m,"self_deaf",d,"self_video",v,"self_stream",0,"p2p",0);if(ws_json(w,json_pack("{s:i,s:o}","op",4,"d",f))<0)return -1;console_logf("[voice] flags mute=%d deaf=%d",m,d);}
  if(cmd==2){
   vf_native_voice_mute(1);vf_native_voice_deafen(1);
   /* Without a grant, only disconnect this gateway session's pending voice membership. */
