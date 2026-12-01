@@ -1,5 +1,7 @@
 /* Local microphone loopback; independent of LiveKit. */
 #include "voice/voice_audio.h"
+#include "media/sounds.h"
+#include "voice/voice.h"
 #include "model/settings.h"
 #include "console.h"
 #include <psp2/audioin.h>
@@ -49,7 +51,7 @@ static int tone(SceSize n,void *arg){
  __atomic_store_n(&cue_busy,0,__ATOMIC_RELEASE);return sceKernelExitDeleteThread(0);
 }
 void voice_audio_cue(int enter){
- (void)enter;if(voice_mic_test_active()||__atomic_exchange_n(&cue_busy,1,__ATOMIC_ACQ_REL))return;
+ if(voice_active()){sounds_play(enter?SOUND_JOIN:SOUND_LEAVE);return;}if(voice_mic_test_active()||__atomic_exchange_n(&cue_busy,1,__ATOMIC_ACQ_REL))return;
  SceUID t=sceKernelCreateThread("vf_audio_test",tone,0x60,0x10000,0,SCE_KERNEL_CPU_MASK_USER_2,NULL);
  if(t<0||sceKernelStartThread(t,0,NULL)<0){if(t>=0)sceKernelDeleteThread(t);__atomic_store_n(&cue_busy,0,__ATOMIC_RELEASE);}
 }

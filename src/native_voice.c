@@ -24,14 +24,15 @@
 #define SAVE(p,v) __atomic_store_n((p),(v),__ATOMIC_RELEASE)
 typedef struct {int field,target;uint32_t sdp_id;char *sdp;char mid[80],cand[512];} event;
 typedef struct {uint16_t seq;unsigned n;unsigned char data[PACKET_MAX];} packet;
-typedef struct {int id,pt;unsigned count;int started;uint16_t next;unsigned losses;packet q[QMAX];OpusDecoder *dec;unsigned activity;} speaker;
+typedef struct {int id,pt;unsigned count;int started;uint16_t next;unsigned losses;packet q[QMAX];OpusDecoder *dec;unsigned activity;char remote_sid[128],uid[24];} speaker;
 typedef struct {
  SceUID mux,tx,rx;
  int pc[2],track,st[2],described[2],remote[2],offer_seen,stop,overflow;uint32_t answer_id;
  int remote_count;event remote_q[EVENT_MAX];
  unsigned head,count;event events[EVENT_MAX];
  speaker sp[TRACK_MAX];unsigned nsp;
- int joined,added,media,rx_port,tx_port,workers_started,rtc_started,rtc_init_ok;unsigned sent,decoded;
+ int joined,added,media,rx_port,tx_port,workers_started,rtc_started,rtc_init_ok;unsigned sent,decoded,captured,rtp_in,rtp_rejected; unsigned long long ping_sent;
+ struct {char sid[128],uid[24];} remote_tracks[32];unsigned remote_n;
  char ice[8][768];const char *ice_ptr[8];int ice_n;
  char trackid[40],sid[128];uint32_t ssrc;int last_mute;
 } call;
@@ -42,6 +43,17 @@ void vf_rtc_diag(int stage,int code){console_logf("[rtc] internal stage=%d code=
 static int quarantined,rtc_preloaded;
 static int media_ready,muted=1,deafened=1,ptt,local_speaking,mic_available;
 static unsigned received;
+static int signal_rtt=-1;
+int vf_native_voice_ping(void){return LOAD(&signal_rtt);}
+static SceUID peer_mux=-1;
+static struct {char uid[24];int gain;unsigned long long speaking_until;} peers[32];
+void vf_native_voice_init_controls(void){if(peer_mux<0)peer_mux=sceKernelCreateMutex("vf_peer_gain",0,0,NULL);}
+static int peer_index(const char *uid,int create){if(!vf_id(uid))return -1;int empty=-1;for(int i=0;i<32;i++){if(!strcmp(peers[i].uid,uid))return i;if(!peers[i].uid[0]&&empty<0)empty=i;}if(create&&empty>=0){snprintf(peers[empty].uid,24,"%s",uid);peers[empty].gain=100;return empty;}return -1;}
+int vf_native_peer_volume(const char *uid){int gain=100;if(peer_mux>=0&&sceKernelLockMutex(peer_mux,1,NULL)>=0){int i=peer_index(uid,0);if(i>=0)gain=peers[i].gain;sceKernelUnlockMutex(peer_mux,1);}return gain;}
+void vf_native_peer_set_volume(const char *uid,int gain){if(peer_mux>=0&&sceKernelLockMutex(peer_mux,1,NULL)>=0){int i=peer_index(uid,1);if(i>=0)peers[i].gain=gain<0?0:gain>200?200:gain;sceKernelUnlockMutex(peer_mux,1);}}
+int vf_native_peer_speaking(const char *uid){int v=0;if(peer_mux>=0&&sceKernelLockMutex(peer_mux,1,NULL)>=0){int i=peer_index(uid,0);if(i>=0)v=peers[i].speaking_until>sceKernelGetProcessTimeWide()/1000ull;sceKernelUnlockMutex(peer_mux,1);}return v;}
+static void peer_activity(const char *uid,int active){if(!active)return;if(peer_mux>=0&&sceKernelLockMutex(peer_mux,1,NULL)>=0){int i=peer_index(uid,1);if(i>=0)peers[i].speaking_until=sceKernelGetProcessTimeWide()/1000ull+250;sceKernelUnlockMutex(peer_mux,1);}}
+static void peer_reset(void){if(peer_mux>=0&&sceKernelLockMutex(peer_mux,1,NULL)>=0){memset(peers,0,sizeof peers);sceKernelUnlockMutex(peer_mux,1);}}
 static int gain_sample(int v,int gain){if(gain<0)gain=0;if(gain>200)gain=200;v=v*gain/100;return v>32767?32767:v<-32768?-32768:v;}
 int vf_native_voice_ready(void){return LOAD(&media_ready);}
 void vf_native_voice_mute(int v){SAVE(&muted,!!v);}
@@ -103,8 +115,9 @@ static void on_rtp(int id,const char *message,int n,void *ptr){
  call *c=ptr;if(!c||n<=0||LOAD(&c->stop)||!lock(c))return;
  for(unsigned i=0;i<c->nsp;i++){
   speaker *s=&c->sp[i];if(s->id!=id)continue;
+  __atomic_add_fetch(&c->rtp_in,1,__ATOMIC_RELAXED);
   vf_span b;uint16_t seq;
-  if(!vf_rtp_payload((const unsigned char*)message,(size_t)n,(unsigned)s->pt,&b,&seq)||b.n>PACKET_MAX||opus_packet_get_nb_samples(b.p,(opus_int32)b.n,48000)!=FRAME)break;
+  if(!vf_rtp_payload((const unsigned char*)message,(size_t)n,(unsigned)s->pt,&b,&seq)||b.n>PACKET_MAX||opus_packet_get_nb_samples(b.p,(opus_int32)b.n,48000)!=FRAME){__atomic_add_fetch(&c->rtp_rejected,1,__ATOMIC_RELAXED);break;}
   if(s->started&&(int16_t)(seq-s->next)<0)break;
   unsigned k=0;while(k<s->count&&(int16_t)(s->q[k].seq-seq)<0)k++;
   if(k<s->count&&s->q[k].seq==seq)break;
@@ -114,12 +127,27 @@ static void on_rtp(int id,const char *message,int n,void *ptr){
   break;
  }unlock(c);
 }
+static void map_speaker(call *c,speaker *s){
+ if(!s->remote_sid[0])return;
+ for(unsigned i=0;i<c->remote_n;i++)if(!strcmp(s->remote_sid,c->remote_tracks[i].sid)){snprintf(s->uid,sizeof s->uid,"%s",c->remote_tracks[i].uid);return;}
+}
+static void track_sid(int tr,char *out,size_t cap){
+ char sdp[4096];int rc=rtcGetTrackDescription(tr,sdp,sizeof sdp);if(rc<=0)return;
+ /* LiveKit track SID occurs in the SDP msid track field (or packed stream ID).
+    Accept only a complete TR_ token; do not infer identity from a display name. */
+ for(const char *p=sdp;(p=strstr(p,"TR_"));p+=3){
+  if(p!=sdp&&p[-1]!=' '&&p[-1]!='|'&&p[-1]!=':')continue;
+  size_t n=strspn(p,"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-");
+  if(n>3&&n<cap&&(p[n]==' '||p[n]=='\r'||p[n]=='\n'||p[n]=='|'||p[n]==0)){memcpy(out,p,n);out[n]=0;break;}
+ }
+ vf_clear(sdp,sizeof sdp);
+}
 static void on_track(int pc,int tr,void *ptr){
  call *c=ptr;if(!c||LOAD(&c->stop)||target(c,pc)!=1)return;
  int pt=-1;int codecs=rtcGetTrackPayloadTypesForCodec(tr,"opus",&pt,1);console_logf("[rtc] inbound track opus=%d pt=%d",codecs,pt);if(codecs<=0||pt<0||pt>127)return;
  if(!lock(c))return;
  if(LOAD(&c->stop)||c->nsp>=TRACK_MAX){unlock(c);return;}
- unsigned i=c->nsp++;speaker *s=&c->sp[i];memset(s,0,sizeof *s);s->id=tr;s->pt=pt;
+ unsigned i=c->nsp++;speaker *s=&c->sp[i];memset(s,0,sizeof *s);s->id=tr;s->pt=pt;track_sid(tr,s->remote_sid,sizeof s->remote_sid);map_speaker(c,s);
  unlock(c);
  if(rtcChainRtcpReceivingSession(tr)<0||rtcSetMessageCallback(tr,on_rtp)<0)SAVE(&c->overflow,1);
  console_logf("[rtc] audio track received");
@@ -144,7 +172,7 @@ static int rx_worker(SceSize n,void *arg){
     if(s->count&&s->q[0].seq==s->next){got=opus_decode(s->dec,s->q[0].data,s->q[0].n,frame,FRAME,0);s->count--;memmove(s->q,s->q+1,s->count*sizeof(packet));s->losses=0;if(got==FRAME){c->decoded++;__atomic_add_fetch(&received,1,__ATOMIC_RELAXED);}}
     else if(s->losses++<3)got=opus_decode(s->dec,NULL,0,frame,FRAME,0);
     else{s->started=0;opus_decoder_ctl(s->dec,OPUS_RESET_STATE);continue;}
-    s->next++;if(got==FRAME){active++;for(int j=0;j<FRAME;j++)mix[j]+=frame[j];}
+    s->next++;if(got==FRAME){active++;int gain=vf_native_peer_volume(s->uid),peak=0;for(int j=0;j<FRAME;j++){int v=frame[j];int a=v<0?-v:v;if(a>peak)peak=a;mix[j]+=gain_sample(v,gain);}peer_activity(s->uid,peak>500);}
    }unlock(c);
   }
   int16_t *out=pcm[index++&1];int d=LOAD(&deafened);
@@ -167,7 +195,7 @@ static int tx_worker(SceSize n,void *arg){
    sceKernelDelayThread(20000);continue;
   }
   if(mic<0){mic=sceAudioInOpenPort(SCE_AUDIO_IN_PORT_TYPE_VOICE,256,16000,SCE_AUDIO_IN_PARAM_FORMAT_S16_MONO);console_logf("[rtc] mic open=%d",mic);if(mic<0){SAVE(&muted,1);continue;}SAVE(&mic_available,1);opus_encoder_ctl(enc,OPUS_RESET_STATE);}
-  if(sceAudioInInput(mic,input)<0){SAVE(&muted,1);continue;}
+  int capture=sceAudioInInput(mic,input);if(capture<0){console_logf("[rtc] microphone capture rc=%d",capture);SAVE(&muted,1);continue;}__atomic_add_fetch(&c->captured,1,__ATOMIC_RELAXED);
   for(int i=0;i<256;i++){
    frame[fill++]=(int16_t)gain_sample(input[i],__atomic_load_n(&g_settings.mic_gain,__ATOMIC_RELAXED));if(fill!=320)continue;fill=0;
    if(LOAD(&c->stop)||LOAD(&muted)||LOAD(&deafened))continue;
@@ -227,9 +255,22 @@ static void ice_server(call *c,vf_span span){
  }
  vf_clear(user,sizeof user);vf_clear(pass,sizeof pass);vf_clear(u,sizeof u);vf_clear(p,sizeof p);vf_clear(urls,sizeof urls);
 }
+static void participant_summary(call *c,vf_span body){
+ vf_pb r={.rest=body};int k,state=0,tracks=0,audio=0,unmuted=0;char identity[160]="",uid[24]="";
+ while((k=vf_next(&r))>0){if(r.field==2&&r.wire==2)vf_text(r.bytes,identity,sizeof identity);if(r.field==3&&r.wire==0)state=(int)r.value;}
+ if(k<0)return;
+ if(!strncmp(identity,"user_",5)){const char *p=identity+5;size_t len=strspn(p,"0123456789");if(len>0&&len<sizeof uid&&p[len]=='_'){memcpy(uid,p,len);uid[len]=0;}}
+ r=(vf_pb){.rest=body};
+ while((k=vf_next(&r))>0)if(r.field==4&&r.wire==2){
+   vf_pb t={.rest=r.bytes};int z,type=0,mute=0;char sid[128]="";
+   while((z=vf_next(&t))>0){if(t.wire==0&&t.field==2)type=(int)t.value;if(t.wire==0&&t.field==4)mute=!!t.value;if(t.wire==2&&t.field==1)vf_text(t.bytes,sid,sizeof sid);}
+   if(z==0){tracks++;if(type==0){audio++;if(!mute)unmuted++;if(vf_id(uid)&&sid[0]&&lock(c)){unsigned i=0;while(i<c->remote_n&&strcmp(c->remote_tracks[i].sid,sid))i++;if(i<32){if(i==c->remote_n)c->remote_n++;snprintf(c->remote_tracks[i].sid,128,"%s",sid);snprintf(c->remote_tracks[i].uid,24,"%s",uid);for(unsigned j=0;j<c->nsp;j++)map_speaker(c,&c->sp[j]);}unlock(c);}}}
+ }
+ if(k==0)console_logf("[rtc] participant state=%d tracks=%d audio=%d unmuted=%d",state,tracks,audio,unmuted);
+}
 static int join(call *c,vf_span body,ws_client *w){
  vf_pb r={.rest=body};int k,participant=0;
- while((k=vf_next(&r))>0){if(r.field==5&&r.wire==2)ice_server(c,r.bytes);if(r.field==2&&r.wire==2&&r.bytes.n)participant=1;}
+ while((k=vf_next(&r))>0){if(r.field==5&&r.wire==2)ice_server(c,r.bytes);if(r.field==2&&r.wire==2&&r.bytes.n)participant=1;if(r.field==3&&r.wire==2)participant_summary(c,r.bytes);}
  console_logf("[rtc] join parsed participant=%d ice=%d parse=%d",participant,c->ice_n,k);
  if(k<0||!participant)return 0;
  int self=vf_rtc_runtime_selftest();console_logf("[rtc] runtime selftest=%d",self);if(self<0)return 0;
@@ -296,12 +337,15 @@ static int trickle(call *c,vf_span body){
 }
 static int handle(call *c,ws_client *w,const unsigned char *p,size_t n){
  vf_pb r={.rest={p,n}};int k;
- while((k=vf_next(&r))>0)if(r.wire==2){
+ while((k=vf_next(&r))>0){
+  if(r.field==18&&r.wire==0&&c->ping_sent&&r.value==c->ping_sent){unsigned long long ms=now()-c->ping_sent;if(ms<=30000)SAVE(&signal_rtt,(int)ms);}
+  if(r.wire!=2)continue;
   if(!c->joined||r.field==2||r.field==3||r.field==6||r.field==8)console_logf("[rtc] signal field=%u bytes=%u",r.field,(unsigned)r.bytes.n);
   if(r.field==1&&!c->joined){if(!join(c,r.bytes,w))return 0;}
   else if(r.field==2){if(!desc(c,r.bytes,0))return 0;}
   else if(r.field==3){if(!desc(c,r.bytes,1))return 0;}
   else if(r.field==4){if(!trickle(c,r.bytes))return 0;}
+  else if(r.field==5){vf_pb p={.rest=r.bytes};int v;while((v=vf_next(&p))>0)if(p.field==1&&p.wire==2)participant_summary(c,p.bytes);}
   else if(r.field==6){if(!publish(c,r.bytes))return 0;}
   else if(r.field==8)return 0;
  }return k==0;
@@ -315,7 +359,7 @@ int vf_native_voice_run(ws_client *w,int (*alive)(void *),void (*ready)(void *),
  if(quarantined){console_logf("[rtc] quarantined; restart required");return -9;}
  call *c=calloc(1,sizeof *c);if(!c)return -1;
  c->pc[0]=c->pc[1]=c->track=c->tx=c->rx=-1;c->mux=sceKernelCreateMutex("vf_rtc",0,0,NULL);if(c->mux<0){free(c);return -1;}
- SAVE(&media_ready,0);SAVE(&muted,1);SAVE(&deafened,1);SAVE(&ptt,0);SAVE(&received,0);rtcInitLogger(RTC_LOG_NONE,NULL);
+ SAVE(&media_ready,0);SAVE(&muted,1);SAVE(&deafened,1);SAVE(&ptt,0);SAVE(&received,0);SAVE(&signal_rtt,-1);peer_reset();rtcInitLogger(RTC_LOG_NONE,NULL);
  console_logf("[rtc] signaling entered");
  char *buf=NULL;size_t cap=0;int result=-2;unsigned long long deadline=now()+45000,last=now(),ping=now();
  while(alive(opaque)&&!LOAD(&c->overflow)){
@@ -332,12 +376,12 @@ int vf_native_voice_run(ws_client *w,int (*alive)(void *),void (*ready)(void *),
   }
   if(c->workers_started&&!c->media&&LOAD(&c->rx_port)){c->media=1;SAVE(&media_ready,1);SAVE(&deafened,0);ready(opaque);console_logf("[rtc] secure media ready");}
   if(c->media){int m=LOAD(&muted)||LOAD(&deafened);if(m!=c->last_mute){unsigned char b[160];vf_writer x={b,0,sizeof b,1};vf_put_text(&x,1,c->sid);vf_put_num(&x,2,m);if(!x.ok||!vf_rtc_send_signal(w,5,b,x.n)){result=-8;break;}c->last_mute=m;}}
-  if(c->media&&now()-last>=5000){last=now();console_logf("[rtc] packets tx=%u rx=%u",LOAD(&c->sent),LOAD(&received));console_logf("[rtc] audio controls mute=%d deaf=%d ptt=%d mic=%d",LOAD(&muted),LOAD(&deafened),vf_native_voice_ptt_blocked(),LOAD(&mic_available));}
-  if(now()-ping>=5000){ping=now();unsigned char b[16];vf_writer x={b,0,sizeof b,1};vf_put_num(&x,14,ping);if(!x.ok||ws_send_binary(w,b,(int)x.n)<0)break;}
+  if(c->media&&now()-last>=5000){last=now();console_logf("[rtc] packets tx=%u rx=%u",LOAD(&c->sent),LOAD(&received));console_logf("[rtc] audio controls mute=%d deaf=%d ptt=%d mic=%d",LOAD(&muted),LOAD(&deafened),vf_native_voice_ptt_blocked(),LOAD(&mic_available));console_logf("[rtc] audio capture=%u inbound=%u rejected=%u",LOAD(&c->captured),LOAD(&c->rtp_in),LOAD(&c->rtp_rejected));}
+  if(now()-ping>=5000){ping=now();c->ping_sent=ping;unsigned char b[16];vf_writer x={b,0,sizeof b,1};vf_put_num(&x,14,ping);if(!x.ok||ws_send_binary(w,b,(int)x.n)<0)break;}
   sceKernelDelayThread(10000);
  }
  if(!alive(opaque))result=0;
- SAVE(&media_ready,0);SAVE(&muted,1);SAVE(&deafened,1);SAVE(&c->stop,1);
+ SAVE(&media_ready,0);SAVE(&signal_rtt,-1);SAVE(&muted,1);SAVE(&deafened,1);SAVE(&c->stop,1);
  stop_thread(c->tx);stop_thread(c->rx);
  /* End the server session before waiting on local teardown. */
  vf_rtc_send_signal(w,8,NULL,0);

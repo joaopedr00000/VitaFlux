@@ -12,3 +12,9 @@ int vf_native_voice_ptt_blocked(void);
 unsigned vf_native_voice_received(void);
 int vf_native_voice_mic_available(void);
 int vf_native_voice_local_speaking(void);
+
+void vf_native_voice_init_controls(void);
+int vf_native_voice_ping(void);
+int vf_native_peer_volume(const char *uid);
+void vf_native_peer_set_volume(const char *uid,int gain);
+int vf_native_peer_speaking(const char *uid);

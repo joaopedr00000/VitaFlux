@@ -42,8 +42,8 @@ void discord_call_summary(message *out,const char *ended_timestamp,int ended){
 void gateway_voice_update(const char *guild_id, const char *channel_id) {  }
 void gateway_voice_set_muted(int muted) {  }
 void gateway_voice_set_flags(int muted,int deafened) {  }
-int voice_peer_speaking(const char *id) { return 0; }
-void voice_peer_set_volume(const char *id,int gain) {  }
+int voice_peer_speaking(const char *id) { return vf_native_peer_speaking(id); }
+void voice_peer_set_volume(const char *id,int gain) { vf_native_peer_set_volume(id,gain); }
 int voice_ssrc_volume(unsigned ssrc) { return 0; }
 void voice_call_ring_update(const char *channel,int ringing,int ended) {  }
 void voice_on_state(const char *channel_id,const char *session_id,const char *user_id) {  }

@@ -27,6 +27,8 @@ const char *vf_log_display(void);
 #include "ui/ime.h"
 #include "voice/voice.h"
 #include "voice/voice_audio.h"
+#include "native_voice.h"
+#include "media/sounds.h"
 #include <psp2/kernel/sysmem.h>
 #include <psp2/power.h>
 #include <psp2/io/fcntl.h>
@@ -151,11 +153,11 @@ static void draw(void){
 extern void vf_rtc_pthread_boot(void);
 int main(void){
  vf_log_init();console_logf("[ui] startup");
- vf_rtc_pthread_boot();
+ vf_rtc_pthread_boot();vf_native_voice_init_controls();
  sceKernelChangeThreadCpuAffinityMask(sceKernelGetThreadId(),SCE_KERNEL_CPU_MASK_USER_0);
  if(vita2d_init_advanced_with_msaa(16*1024*1024,SCE_GXM_MULTISAMPLE_2X)<0){console_logf("[gpu] init failed");return 1;}
  console_logf("[gpu] pool=16 MiB MSAA=2x");char a[256],b[256],c[256];net_app_path(a,sizeof a,"data/fonts/Inter-Regular.ttf");net_app_path(b,sizeof b,"data/fonts/Inter-SemiBold.ttf");net_app_path(c,sizeof c,"data/emoji_atlas.png");if(!ui_init(a,b,c)){vita2d_fini();return 1;}
- settings_load();if(!unlock_app()){sceKernelExitProcess(0);return 0;}vault_ok=startup_vault();int add=take_add_account();console_logf("[vault] open result=%d",vault_ok);if(!add&&vault_ok&&tokenstore_load(s.token,sizeof s.token)&&vf_token(s.token)){snprintf(status,sizeof status,"Restoring saved session...");}else{vf_clear(s.token,sizeof s.token);if(!vault_ok)snprintf(status,sizeof status,"Storage unavailable; login may be temporary");}int net=net_init();console_logf("[net] init=%d",net);if(net<0)snprintf(status,sizeof status,"Network init failed");unsigned prev=0;int run=1;int down=0,sx=0,sy=0,py=0,drag=0;sceCtrlSetSamplingMode(SCE_CTRL_MODE_ANALOG);sceTouchSetSamplingState(SCE_TOUCH_PORT_FRONT,SCE_TOUCH_SAMPLING_STATE_START);
+ settings_load();sounds_init();if(!unlock_app()){sceKernelExitProcess(0);return 0;}vault_ok=startup_vault();int add=take_add_account();console_logf("[vault] open result=%d",vault_ok);if(!add&&vault_ok&&tokenstore_load(s.token,sizeof s.token)&&vf_token(s.token)){snprintf(status,sizeof status,"Restoring saved session...");}else{vf_clear(s.token,sizeof s.token);if(!vault_ok)snprintf(status,sizeof status,"Storage unavailable; login may be temporary");}int net=net_init();console_logf("[net] init=%d",net);if(net<0)snprintf(status,sizeof status,"Network init failed");unsigned prev=0;int run=1;int down=0,sx=0,sy=0,py=0,drag=0;sceCtrlSetSamplingMode(SCE_CTRL_MODE_ANALOG);sceTouchSetSamplingState(SCE_TOUCH_PORT_FRONT,SCE_TOUCH_SAMPLING_STATE_START);
  while(run){SceCtrlData p={0};sceCtrlPeekBufferPositive(0,&p,1);unsigned e=p.buttons&~prev;prev=p.buttons;
  if(stage<2){if(e&SCE_CTRL_CIRCLE){if(stage==1||auth_thread>=0)cancel();else run=0;}else if(e&SCE_CTRL_CROSS){auth_auto=1;auth_next=0;}if(net>=0)auth_tick();}
  else{
@@ -164,6 +166,7 @@ int main(void){
  static int cache_account_ready=0;if(!cache_account_ready){char uid[24];store_lock();snprintf(uid,sizeof uid,"%s",store_me_id());store_unlock();if(vf_id(uid)){imagecache_set_account(uid);cache_account_ready=1;console_logf("[media] image cache account ready");}}
  if(remember_account&&tokenstore_unlocked()){char uid[24],nm[96],av[40];store_lock();snprintf(uid,sizeof uid,"%s",store_me_id());snprintf(nm,sizeof nm,"%s",store_me_name());snprintf(av,sizeof av,"%s",store_me_avatar());store_unlock();if(vf_id(uid)){remember_account=0;tokenstore_save_account(s.token,nm,uid,av);}}
  voice_audio_ptt_set(!inlinekbd_active()&&!browser_video_modal_active()&&voice_active()&&(p.buttons&SCE_CTRL_SELECT));
+ sounds_ring(voice_incoming(NULL));sounds_ringback(voice_outgoing_waiting());
  browser_gpu_maintenance();imagecache_pump();
  SceTouchData t={0};int touch=sceTouchPeek(SCE_TOUCH_PORT_FRONT,&t,1)>0&&t.reportNum>0;
  if(browser_video_modal_active()){

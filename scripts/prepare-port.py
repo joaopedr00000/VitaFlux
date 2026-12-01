@@ -268,3 +268,17 @@ s=s.replace('static void attach_poll(void){','static void attach_poll(void){\n  
 s=s.replace('s_accounts_n = accounts_load(s_accounts, ACCOUNTS_MAX);','mbedtls_platform_zeroize(s_accounts,sizeof s_accounts);s_accounts_n = accounts_load(s_accounts, ACCOUNTS_MAX);')
 s=s.replace(r"s_switch_tok[0] = '\0';","mbedtls_platform_zeroize(s_switch_tok,sizeof s_switch_tok);mbedtls_platform_zeroize(s_accounts,sizeof s_accounts);")
 p.write_text(s)
+
+# Real controller hints and immediate feedback on unavailable microphone.
+p=root/'ui/browser.c'
+s=p.read_text()
+s=s.replace('if(voice_audio_mic_available()&&(!voice_audio_muted()||voice_media_ready()))\n            voice_set_muted(!voice_audio_muted());','if(voice_media_ready())voice_set_muted(!voice_audio_muted());\n        else set_toast(TR("Wait for secure audio before unmuting","Aguarde o áudio seguro para ativar o mic"));')
+s=s.replace('TR("Unmute","Ativar mic"):TR("Mute","Silenciar")','TR("Unmute [□]","Ativar [□]"):TR("Mute [□]","Mudo [□]")')
+s=s.replace('TR("D-pad: select | X: confirm | O: back | L/R: volume | START: controls","Direcional: selecionar | X: confirmar | O: voltar | L/R: volume | START: controles")','TR("Square: microphone | Triangle: headphones | L/R: volume | O: back","Quadrado: microfone | Triângulo: fones | L/R: volume | O: voltar")')
+s=s.replace('"RTT %d ms"','"Signal RTT %d ms"').replace('"RTT --"','"Signal RTT --"')
+p.write_text(s)
+p=root/'media/sounds.c'
+s=p.read_text().replace('ux0:data/discord','ux0:data/VitaFlux').replace('"discord_sounds"','"vf_sounds"')
+# Prefer a separate port, leaving MAIN available for voice.
+s=s.replace('port=sceAudioOutOpenPort(SCE_AUDIO_OUT_PORT_TYPE_MAIN,GRAIN,48000,SCE_AUDIO_OUT_MODE_MONO);','port=sceAudioOutOpenPort(SCE_AUDIO_OUT_PORT_TYPE_BGM,GRAIN,48000,SCE_AUDIO_OUT_MODE_MONO);')
+p.write_text(s)

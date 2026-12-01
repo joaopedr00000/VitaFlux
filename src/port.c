@@ -24,6 +24,7 @@
 #include "voice/voice.h"
 #include "livekit_probe.h"
 #include "native_voice.h"
+#include "media/sounds.h"
 #include <pthread.h>
 extern int vf_rtc_pthread_ready(void);
 #include "voice/voice_audio.h"
@@ -346,7 +347,7 @@ static void gw_dispatch(const char *event,json_t *d){
   json_t *notes=json_object_get(d,"notes");if(json_is_object(notes)){store_clear_notes();const char *k;json_t *v;json_object_foreach(notes,k,v)if(vf_id(k)&&json_is_string(v))store_set_note(k,json_string_value(v));}
   store_touch();
  }else if(!strcmp(event,"MESSAGE_CREATE")&&vf_id(cid)&&vf_id(mid)){
-  message m;parse_message(d,&m);channel *c=store_find_channel(cid);int own=!strcmp(m.author_id,store_me_id());
+  message m;parse_message(d,&m);channel *c=store_find_channel(cid);int own=!strcmp(m.author_id,store_me_id());if(!own&&(c&&(c->type==CH_DM||c->type==CH_GROUP_DM||!strcmp(cid,store_open_channel()))))sounds_play(SOUND_MESSAGE);
   if(!strcmp(cid,store_open_channel())&&!store_msg_loading()){upsert_msg(&m);if(c&&idcmp(mid,c->last_message_id)>0)cp(c->last_message_id,sizeof c->last_message_id,mid);}
   else if(c&&!own&&idcmp(mid,c->last_message_id)>0){store_bump_unread(cid,mid,false);if(c->type==CH_DM||c->type==CH_GROUP_DM)store_notice_set(cid,mid,m.author,m.content);}
  }else if(!strcmp(event,"MESSAGE_UPDATE")&&vf_id(mid)&&!strcmp(cid,store_open_channel())){
@@ -471,18 +472,18 @@ static int vl_start(const char *gid,const char *cid,int outgoing){
 int voice_join(const char *gid,const char *cid,const char *t,const char *ca){return vl_start(gid,cid,0);}
 int voice_join_private(const char *cid,const char *t,const char *ca){return vl_start("",cid,1);}
 int voice_accept(const char *cid,const char *t,const char *ca){return vl_start("",cid,0);}
-void voice_leave(void){vf_native_voice_mute(1);vf_native_voice_deafen(1);console_logf("[voice] leave requested");if(gw_commands<0)return;vl_lock();if(vl_state!=VL_IDLE){vl_pending=2;vl_state=VL_LEAVING;vl_deadline=gw_now()+10000;}vl_unlock();}
+void voice_leave(void){if(vf_native_voice_ready())sounds_play(SOUND_LEAVE);vf_native_voice_mute(1);vf_native_voice_deafen(1);console_logf("[voice] leave requested");if(gw_commands<0)return;vl_lock();if(vl_state!=VL_IDLE){vl_pending=2;vl_state=VL_LEAVING;vl_deadline=gw_now()+10000;}vl_unlock();}
 int voice_active(void){if(gw_commands<0)return 0;vl_lock();int v=vl_state!=VL_IDLE;vl_unlock();return v;}
 int voice_connected(void){return vf_native_voice_ready();}
 int voice_media_ready(void){return vf_native_voice_ready();}
-int voice_outgoing_waiting(void){return 0;} /* UI shows lab phase, not a false ringing status */
+int voice_outgoing_waiting(void){if(gw_commands<0)return 0;vl_lock();int wait=vl_outgoing&&vl_ring_sent&&(vl_state==VL_JOINING||vl_state==VL_PROBE||vl_state==VL_SIGNAL_OK);for(int i=0;i<vl_peer_n&&wait;i++)if(strcmp(vl_peers[i].id,vl_me))wait=0;vl_unlock();return wait;}
 const char *voice_channel_id(void){static char snapshot[24];if(gw_commands<0)return "";vl_lock();cp(snapshot,sizeof snapshot,vl_channel);vl_unlock();return snapshot;}
 const char *voice_status(void){if(gw_commands<0)return "Gateway unavailable";vl_lock();int state=vl_state,error=vl_error;vl_unlock();
  switch(state){case VL_QUEUED:return "LAB: preparing call (no audio)";case VL_JOINING:return "LAB: waiting for voice grant";case VL_PROBE:return "Connecting WebRTC audio...";case VL_SIGNAL_OK:return "Voice connected - experimental";case VL_FAILED:return error==1?"LAB: voice permission denied":error==2?"LAB: channel full":error==3?"LAB: P2P not supported":error==4?"LAB: encryption required":error==5?"LAB: voice grant failed":"LAB: failed - see log.txt";case VL_LEAVING:return "LAB: disconnecting";default:return "Voice lab inactive";}
 }
-int voice_ping_ms(void){return -1;}
-void voice_set_muted(int muted){int ready=vf_native_voice_ready();console_logf("[rtc] mute control value=%d ready=%d",!!muted,ready);if(!ready)return;vf_native_voice_mute(muted);}
-void voice_set_deafened(int deafened){if(!vf_native_voice_ready())return;vf_native_voice_deafen(deafened);}
+int voice_ping_ms(void){return vf_native_voice_ping();}
+void voice_set_muted(int muted){int ready=vf_native_voice_ready();console_logf("[rtc] mute control value=%d ready=%d",!!muted,ready);if(!ready)return;if(!muted&&vf_native_voice_deafened())vf_native_voice_deafen(0);vf_native_voice_mute(muted);sounds_play(muted?SOUND_MUTE:SOUND_UNMUTE);}
+void voice_set_deafened(int deafened){if(!vf_native_voice_ready())return;vf_native_voice_deafen(deafened);sounds_play(deafened?SOUND_MUTE:SOUND_UNMUTE);}
 int voice_deafened(void){return vf_native_voice_deafened();}
 int voice_audio_muted(void){return vf_native_voice_muted();}
 int voice_audio_deafened(void){return vf_native_voice_deafened();}
@@ -497,7 +498,7 @@ static void vl_peer(const char *uid,const char *cid,int streaming,int video,int 
 }
 void voice_peer_update(const char *id,const char *cid,int stream,int video,int muted,int deaf){if(gw_commands<0)return;vl_lock();vl_peer(id,cid,stream,video,muted,deaf);vl_unlock();}
 int voice_peers(const char *cid,voice_peer *out,int max){if(gw_commands<0||!out||max<=0)return 0;vl_lock();int n=0;if(cid&&!strcmp(cid,vl_channel)){n=vl_peer_n<max?vl_peer_n:max;memcpy(out,vl_peers,(size_t)n*sizeof *out);}vl_unlock();return n;}
-int voice_peer_volume(const char *id){return 100;}
+int voice_peer_volume(const char *id){return vf_native_peer_volume(id);}
 static int vl_ring(const char *cid,int stop,int self_only){
  if(!vf_id(cid))return -1;char path[128],me[24]="";snprintf(path,sizeof path,"/v1/channels/%s/call/%s",cid,stop?"stop-ringing":"ring");
  if(self_only){store_lock();cp(me,sizeof me,store_me_id());store_unlock();if(!vf_id(me))return -1;}
@@ -510,7 +511,7 @@ static int vl_native_alive(void *arg){
 }
 static void vl_native_ready(void *arg){
  vl_probe_job *job=arg;vl_lock();
- if(vl_epoch==job->epoch&&vl_state==VL_PROBE){vl_state=VL_SIGNAL_OK;vl_deadline=~0ull;vl_flags_dirty=1;}
+ if(vl_epoch==job->epoch&&vl_state==VL_PROBE){vl_state=VL_SIGNAL_OK;vl_deadline=~0ull;vl_flags_dirty=1;sounds_play(SOUND_JOIN);}
  vl_unlock();
 }
 static void *vl_probe_worker(void *arg){
