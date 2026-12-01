@@ -578,7 +578,7 @@ static int vf_voice_drain(ws_client *w){
  if(cmd==1){
   if(ring){int rc=vl_ring(cid,0,0);console_logf("[voice] ring HTTP=%d",rc);vl_lock();if(vl_epoch==epoch){vl_ring_sent=rc>=200&&rc<300;if(!vl_ring_sent&&vl_state!=VL_LEAVING){vl_state=VL_FAILED;vl_deadline=gw_now()+5000;}}int valid=vl_epoch==epoch&&vl_state==VL_QUEUED;vl_unlock();if(!valid)return 0;}
   vl_lock();if(vl_epoch!=epoch||vl_state!=VL_QUEUED){vl_unlock();return 0;}vl_state=VL_JOINING;vl_deadline=gw_now()+25000;vl_unlock();
-  json_t *d=json_pack("{s:o,s:s,s:b,s:b,s:b,s:b,s:b}","guild_id",*gid?json_string(gid):json_null(),"channel_id",cid,"self_mute",1,"self_deaf",1,"self_video",0,"self_stream",0,"p2p",0);
+  json_t *d=json_pack("{s:o,s:s,s:b,s:b,s:b,s:b,s:b}","guild_id",*gid?json_string(gid):json_null(),"channel_id",cid,"self_mute",1,"self_deaf",0,"self_video",0,"self_stream",0,"p2p",0);
   console_logf("[voice] join command");return ws_json(w,json_pack("{s:i,s:o}","op",4,"d",d));
  }
  if(flags&&!cmd&&*conn){json_t *f=json_pack("{s:o,s:s,s:s,s:b,s:b,s:b,s:b,s:b}","guild_id",*gid?json_string(gid):json_null(),"channel_id",cid,"connection_id",conn,"self_mute",m,"self_deaf",d,"self_video",0,"self_stream",0,"p2p",0);if(ws_json(w,json_pack("{s:i,s:o}","op",4,"d",f))<0)return -1;console_logf("[voice] flags mute=%d deaf=%d",m,d);}
