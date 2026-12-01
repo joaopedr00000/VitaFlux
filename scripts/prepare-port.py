@@ -381,3 +381,24 @@ s=s.replace('if(s_settings_page==9){\n        ui_text_wrapped','''if(s_settings_
         ui_text_wrapped''')
 assert 'TR("About","Sobre")' in s and 's_settings_page==10' in s
 p.write_text(s)
+
+# VitaSDK exposes the real route selection API. Auto restores the route seen at startup.
+p=root/'model/settings.c'
+s=p.read_text()
+a=s.index('int settings_apply_mic_source(void){')
+b=s.index('\n}',a)+2
+s=s[:a]+'''extern int sceAudioInGetInput(void);
+int settings_apply_mic_source(void){
+    static int initial=-2;
+    if(initial==-2)initial=sceAudioInGetInput();
+    int v=g_settings.mic_source;
+    if(!v)return initial>=0?sceAudioInSelectInput(initial):0;
+    return sceAudioInSelectInput(v==1?0:1);
+}'''+s[b:]
+p.write_text(s)
+p=root/'ui/browser.c'
+s=p.read_text().replace('g_settings.mic_source=old==1?2:1;','g_settings.mic_source=(old+1)%3;')
+s=s.replace('TR("Echo cancel: on","Cancelar eco: ligado")','TR("Echo lab: on","Eco experimental: ligado")').replace('TR("Echo cancel: off","Cancelar eco: desligado")','TR("Echo lab: off","Eco experimental: desligado")')
+# Align hit rectangles with the smaller navigation row height.
+s=s.replace('SETTINGS_NAV_W-16,48,9,COL_SELECTED','SETTINGS_NAV_W-16,SETTINGS_NAV_STEP,9,COL_SELECTED')
+p.write_text(s)

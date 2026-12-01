@@ -419,7 +419,7 @@ static int gateway_worker(SceSize n,void *arg){
     if(ready&&gw_drain(w)<0)break;
     if(!bytes)sceKernelDelayThread(40000);
    }
-   vf_voice_disconnect();int code=ws_last_close_code(w);ws_close(w);if(buf){vf_clear(buf,cap);free(buf);}console_logf("[gateway] closed code=%d",code);
+   int code=ws_last_close_code(w);if(code==4004)__atomic_store_n(&gw_auth_bad,1,__ATOMIC_RELEASE);vf_voice_disconnect();ws_close(w);if(buf){vf_clear(buf,cap);free(buf);}console_logf("[gateway] closed code=%d",code);
    if(code==4004){__atomic_store_n(&gw_auth_bad,1,__ATOMIC_RELEASE);break;}
   }
   __atomic_store_n(&gw_ready,0,__ATOMIC_RELEASE);__atomic_store_n(&gw_state,0,__ATOMIC_RELEASE);
@@ -642,7 +642,13 @@ static int vf_voice_drain(ws_client *w){
  }
  return 0;
 }
-static void vf_voice_disconnect(void){vf_native_voice_mute(1);vf_native_voice_deafen(1);console_logf("[voice] gateway reset");if(gw_commands<0)return;vl_lock();vf_switch_cancel(&vl_switch);vl_reset();vl_incoming[0]=vl_decline[0]=0;vl_unlock();}
+static void vf_voice_disconnect(void){vf_native_voice_mute(1);vf_native_voice_deafen(1);console_logf("[voice] gateway reset");if(gw_commands<0)return;vl_lock();
+ if(__atomic_load_n(&gw_auth_bad,__ATOMIC_ACQUIRE)||!__atomic_load_n(&gw_run,__ATOMIC_ACQUIRE)){vf_switch_cancel(&vl_switch);vl_retry_count=0;vl_retry_at=0;}
+ else if(vl_state==VL_SIGNAL_OK&&!vl_switch.pending&&!vl_switch.blocked&&vl_retry_count<3){
+  vf_call_target target={0};cp(target.channel,24,vl_channel);cp(target.guild,24,vl_guild);cp(target.me,24,vl_me);
+  if(vf_switch_queue(&vl_switch,&target)){vl_retry_at=gw_now()+(2000ull<<vl_retry_count++);console_logf("[voice] reconnect queued attempt=%u",vl_retry_count);}
+ }else if(!vl_retry_count)vf_switch_cancel(&vl_switch);
+ vl_reset();vl_incoming[0]=vl_decline[0]=0;vl_unlock();}
 
 static void vf_voice_error(json_t *d){
  const char *code=str(d,"code");int e=6;

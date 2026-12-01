@@ -27,7 +27,7 @@ if(NOT EXISTS "${CMAKE_SOURCE_DIR}/assets/icons/phosphor.bin" OR NOT EXISTS "${B
   message(FATAL_ERROR "Run scripts/prepare-icons.py after fetching Phosphor Core 2.1.1")
 endif()
 target_include_directories(vitaflux PRIVATE ${CMAKE_CURRENT_BINARY_DIR} ${BASE}/third_party src ${BASE}/src "$ENV{VITASDK}/arm-vita-eabi/include/freetype2")
-target_compile_definitions(vitaflux PRIVATE APP_TITLEID="VFLX00001" VOICE_JOIN_ENABLE=1 VF_APP_VERSION="${VF_APP_VERSION}" VF_BUILD_ID="${VF_BUILD_ID}")
+target_compile_definitions(vitaflux PRIVATE APP_TITLEID="VFLX00001" VOICE_JOIN_ENABLE=1 VD_HAVE_AEC=1 VF_APP_VERSION="${VF_APP_VERSION}" VF_BUILD_ID="${VF_BUILD_ID}")
 target_compile_options(vitaflux PRIVATE -O2 -Wall -fno-pic -fno-pie)
 target_link_options(vitaflux PRIVATE "-Wl,--defsym=__sce_headroom=0x4000" "-Wl,--wrap=pthread_create" "-Wl,-u,pthread_cancel" "-Wl,-u,pthread_once")
 set_target_properties(vitaflux PROPERTIES LINKER_LANGUAGE CXX)

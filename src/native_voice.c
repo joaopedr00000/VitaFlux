@@ -1,5 +1,6 @@
 #include "native_voice.h"
 #include "rtc_signal.h"
+#include "echo_lab.h"
 #include "fluxer.h"
 #include "console.h"
 #include "model/settings.h"
@@ -34,6 +35,7 @@ typedef struct {
  int joined,added,media,rx_port,tx_port,workers_started,rtc_started,rtc_init_ok;unsigned sent,decoded,captured,rtp_in,rtp_rejected; unsigned long long ping_sent;
  struct {char sid[128],uid[24],participant[128];int requested;} remote_tracks[32];unsigned remote_n;
  char self_sid[128];int subscribe_permission,subscription_dirty;
+ vf_echo_history echo;
  char ice[8][768];const char *ice_ptr[8];int ice_n;
  char trackid[40],sid[128];uint32_t ssrc;int last_mute;
 } call;
@@ -180,6 +182,7 @@ static int rx_worker(SceSize n,void *arg){
   }
   int16_t *out=pcm[index++&1];int d=LOAD(&deafened);
   for(int i=0;i<FRAME;i++){int v=d?0:mix[i]/(active>1?active:1);out[i]=(int16_t)gain_sample(v,__atomic_load_n(&g_settings.output_gain,__ATOMIC_RELAXED));}
+  if(lock(c)){vf_echo_push(&c->echo,out);unlock(c);}
   if(sceAudioOutOutput(port,out)<0){SAVE(&c->overflow,1);break;}
  }
  SAVE(&c->rx_port,0);sceAudioOutReleasePort(port);return 0;
@@ -197,11 +200,12 @@ static int tx_worker(SceSize n,void *arg){
    if(mic>=0){sceAudioInReleasePort(mic);mic=-1;SAVE(&mic_available,0);}
    sceKernelDelayThread(20000);continue;
   }
-  if(mic<0){mic=sceAudioInOpenPort(SCE_AUDIO_IN_PORT_TYPE_VOICE,256,16000,SCE_AUDIO_IN_PARAM_FORMAT_S16_MONO);console_logf("[rtc] mic open=%d",mic);if(mic<0){SAVE(&muted,1);continue;}SAVE(&mic_available,1);opus_encoder_ctl(enc,OPUS_RESET_STATE);}
+  if(mic<0){settings_apply_mic_source();mic=sceAudioInOpenPort(SCE_AUDIO_IN_PORT_TYPE_VOICE,256,16000,SCE_AUDIO_IN_PARAM_FORMAT_S16_MONO);console_logf("[rtc] mic open=%d",mic);if(mic<0){SAVE(&muted,1);continue;}SAVE(&mic_available,1);opus_encoder_ctl(enc,OPUS_RESET_STATE);}
   int capture=sceAudioInInput(mic,input);if(capture<0){console_logf("[rtc] microphone capture rc=%d",capture);SAVE(&muted,1);continue;}__atomic_add_fetch(&c->captured,1,__ATOMIC_RELAXED);
   for(int i=0;i<256;i++){
    frame[fill++]=(int16_t)gain_sample(input[i],__atomic_load_n(&g_settings.mic_gain,__ATOMIC_RELAXED));if(fill!=320)continue;fill=0;
    if(LOAD(&c->stop)||LOAD(&muted)||LOAD(&deafened))continue;
+   if(__atomic_load_n(&g_settings.echo_cancel,__ATOMIC_RELAXED)){vf_echo_history snapshot;if(lock(c)){snapshot=c->echo;unlock(c);vf_echo_reduce(&snapshot,frame);}}
    int peak=0;for(int k=0;k<320;k++){int v=frame[k];if(v<0)v=-v;if(v>peak)peak=v;}
    int sensitivity=__atomic_load_n(&g_settings.mic_sensitivity,__ATOMIC_RELAXED);if(sensitivity<0)sensitivity=0;if(sensitivity>100)sensitivity=100;int threshold=160+(100-sensitivity)*16;
    SAVE(&local_speaking,peak>threshold);
