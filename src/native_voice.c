@@ -83,6 +83,17 @@ static void on_candidate(int pc,const char *cand,const char *mid,void *ptr){
  if(t<0||strlen(cand)>=512||strlen(mid)>=80){SAVE(&c->overflow,1);return;}
  event e={.field=3,.target=t};strcpy(e.mid,mid);strcpy(e.cand,cand);push(c,&e);
 }
+static void on_ice_state(int pc,rtcIceState state,void *ptr){
+ call *c=ptr;if(!c||LOAD(&c->stop))return;
+ console_logf("[rtc] ice target=%d state=%d",target(c,pc),(int)state);
+}
+static void on_gather_state(int pc,rtcGatheringState state,void *ptr){
+ call *c=ptr;if(!c||LOAD(&c->stop))return;
+ console_logf("[rtc] gathering target=%d state=%d",target(c,pc),(int)state);
+}
+static int candidate_count(const char *s){
+ int n=0;while((s=strstr(s,"a=candidate:"))){n++;s+=12;}return n;
+}
 static void on_state(int pc,rtcState state,void *ptr){
  call *c=ptr;if(!c||LOAD(&c->stop))return;int t=target(c,pc);if(t<0)return;
  SAVE(&c->st[t],(int)state);console_logf("[rtc] peer=%d state=%d",t,(int)state);
@@ -180,7 +191,10 @@ static int send_event(ws_client *w,event *e){
   char *s=j?json_dumps(j,JSON_COMPACT):NULL;if(j)json_decref(j);if(!s){free(buf);return 0;}
   vf_put_text(&x,1,s);vf_put_num(&x,2,(unsigned)e->target);vf_clear(s,strlen(s));free(s);
  }
- int ok=x.ok&&vf_rtc_send_signal(w,(unsigned)e->field,buf,x.n);vf_clear(buf,SDP_MAX+512);free(buf);return ok;
+ int ok=x.ok&&vf_rtc_send_signal(w,(unsigned)e->field,buf,x.n);
+ if(e->field==3)console_logf("[rtc] local candidate target=%d sent=%d",e->target,ok);
+ else console_logf("[rtc] local description target=%d candidates=%d sent=%d",e->target,candidate_count(e->sdp),ok);
+ vf_clear(buf,SDP_MAX+512);free(buf);return ok;
 }
 static int url_escape(char *out,size_t cap,const char *in){
  const char *hex="0123456789ABCDEF";size_t n=0;
@@ -217,12 +231,12 @@ static int join(call *c,vf_span body,ws_client *w){
  int self=vf_rtc_runtime_selftest();console_logf("[rtc] runtime selftest=%d",self);if(self<0)return 0;
  c->rtc_started=1;
  int init=vf_rtc_preload_checked();console_logf("[rtc] preload rc=%d",init);if(init<0)return 0;c->rtc_init_ok=1;
- rtcConfiguration cfg={0};cfg.iceServers=c->ice_ptr;cfg.iceServersCount=c->ice_n;cfg.certificateType=RTC_CERTIFICATE_ECDSA;cfg.disableAutoNegotiation=true;cfg.forceMediaTransport=true;cfg.mtu=1200;
+ rtcConfiguration cfg={0};cfg.iceServers=c->ice_ptr;cfg.iceServersCount=c->ice_n;cfg.certificateType=RTC_CERTIFICATE_ECDSA;cfg.disableAutoNegotiation=true;cfg.forceMediaTransport=true;cfg.mtu=1200;cfg.bindAddress="0.0.0.0";
  for(int i=0;i<2;i++){
   console_logf("[rtc] peer create begin target=%d",i);
   c->pc[i]=rtcCreatePeerConnection(&cfg);console_logf("[rtc] peer create target=%d rc=%d",i,c->pc[i]);if(c->pc[i]<0)return 0;
   rtcSetUserPointer(c->pc[i],c);
-  if(rtcSetLocalDescriptionCallback(c->pc[i],on_description)<0||rtcSetLocalCandidateCallback(c->pc[i],on_candidate)<0||rtcSetStateChangeCallback(c->pc[i],on_state)<0)return 0;
+  if(rtcSetLocalDescriptionCallback(c->pc[i],on_description)<0||rtcSetLocalCandidateCallback(c->pc[i],on_candidate)<0||rtcSetStateChangeCallback(c->pc[i],on_state)<0||rtcSetIceStateChangeCallback(c->pc[i],on_ice_state)<0||rtcSetGatheringStateChangeCallback(c->pc[i],on_gather_state)<0)return 0;
  }
  if(rtcSetTrackCallback(c->pc[1],on_track)<0)return 0;
  uint32_t seed[4];if(!rng(seed,sizeof seed))return 0;
@@ -252,6 +266,7 @@ static int desc(call *c,vf_span body,int target){
  if(target)SAVE(&c->answer_id,id);
  /* No plaintext fallback; SDP must negotiate DTLS and fingerprint verification. */
  if(k<0||!*sdp||strcmp(type,target?"offer":"answer")||!strstr(sdp,"a=fingerprint:sha-256 "))ok=0;
+ console_logf("[rtc] remote SDP target=%d candidates=%d",target,candidate_count(sdp));
  if(ok)ok=rtcSetRemoteDescription(c->pc[target],sdp,type)>=0;
  vf_clear(sdp,SDP_MAX);free(sdp);if(!ok)return 0;c->remote[target]=1;
  for(int i=0;i<c->remote_count;i++)if(c->remote_q[i].field&&c->remote_q[i].target==target){
@@ -267,10 +282,12 @@ static int trickle(call *c,vf_span body){
  json_t *j=json_loads(txt,0,NULL);vf_clear(txt,sizeof txt);if(!j)return 0;
  const char *cand=json_string_value(json_object_get(j,"candidate")),*mid=json_string_value(json_object_get(j,"sdpMid"));
  int ok=1;
- if(cand&&*cand&&mid&&strlen(cand)<512&&strlen(mid)<80){
+ if(cand&&*cand&&strlen(cand)<512&&(!mid||strlen(mid)<80)){
+  if(!mid)mid="";
   if(c->remote[target])ok=rtcAddRemoteCandidate(c->pc[target],cand,mid)>=0;
   else{int i=0;while(i<c->remote_count&&c->remote_q[i].field)i++;if(i==EVENT_MAX)ok=0;else{if(i==c->remote_count)c->remote_count++;event *e=&c->remote_q[i];e->field=3;e->target=target;strcpy(e->cand,cand);strcpy(e->mid,mid);}}
  }
+ console_logf("[rtc] remote candidate target=%d present=%d rc=%d",target,cand&&*cand,ok);
  json_decref(j);return ok;
 }
 static int handle(call *c,ws_client *w,const unsigned char *p,size_t n){
@@ -318,8 +335,10 @@ int vf_native_voice_run(ws_client *w,int (*alive)(void *),void (*ready)(void *),
  if(!alive(opaque))result=0;
  SAVE(&media_ready,0);SAVE(&muted,1);SAVE(&deafened,1);SAVE(&c->stop,1);
  stop_thread(c->tx);stop_thread(c->rx);
+ /* End the server session before waiting on local teardown. */
+ vf_rtc_send_signal(w,8,NULL,0);
  /* Disable callbacks, close both peers, then wait for libdatachannel's global cleanup. */
- for(int i=0;i<2;i++)if(c->pc[i]>=0){rtcSetLocalDescriptionCallback(c->pc[i],NULL);rtcSetLocalCandidateCallback(c->pc[i],NULL);rtcSetStateChangeCallback(c->pc[i],NULL);rtcSetTrackCallback(c->pc[i],NULL);}
+ for(int i=0;i<2;i++)if(c->pc[i]>=0){rtcSetLocalDescriptionCallback(c->pc[i],NULL);rtcSetLocalCandidateCallback(c->pc[i],NULL);rtcSetStateChangeCallback(c->pc[i],NULL);rtcSetIceStateChangeCallback(c->pc[i],NULL);rtcSetGatheringStateChangeCallback(c->pc[i],NULL);rtcSetTrackCallback(c->pc[i],NULL);}
  for(unsigned i=0;i<c->nsp;i++){rtcSetMessageCallback(c->sp[i].id,NULL);rtcDeleteTrack(c->sp[i].id);}
  if(c->track>=0)rtcDeleteTrack(c->track);
  for(int i=0;i<2;i++)if(c->pc[i]>=0)rtcDeletePeerConnection(c->pc[i]);
@@ -333,7 +352,6 @@ int vf_native_voice_run(ws_client *w,int (*alive)(void *),void (*ready)(void *),
  event pending;while(pop(c,&pending))clear_event(&pending);
  for(unsigned i=0;i<EVENT_MAX;i++)clear_event(&c->events[i]);
  if(buf){vf_clear(buf,cap);free(buf);}
- vf_rtc_send_signal(w,8,NULL,0);
  console_logf("[rtc] transport result=%d tx=%u rx=%u",result,LOAD(&c->sent),LOAD(&received));
  sceKernelDeleteMutex(c->mux);vf_clear(c,sizeof *c);free(c);return result;
 }

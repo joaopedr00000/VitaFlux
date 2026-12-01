@@ -25,6 +25,7 @@ int getifaddrs(struct ifaddrs **out){
  SceNetCtlInfo ip={0},mask={0};
  if(sceNetCtlInetGetInfo(SCE_NETCTL_INFO_GET_IP_ADDRESS,&ip)<0)return 0;
  vf_iface *p=calloc(1,sizeof *p);if(!p)return -1;
+ p->ip.sin_len=sizeof p->ip;p->mask.sin_len=sizeof p->mask;
  p->ip.sin_family=AF_INET;p->mask.sin_family=AF_INET;
  if(inet_pton(AF_INET,ip.ip_address,&p->ip.sin_addr)!=1||!p->ip.sin_addr.s_addr){free(p);return 0;}
  if(sceNetCtlInetGetInfo(SCE_NETCTL_INFO_GET_NETMASK,&mask)>=0)inet_pton(AF_INET,mask.netmask,&p->mask.sin_addr);
@@ -38,8 +39,10 @@ int ioctl(int fd,unsigned long op,...){
  if(op!=FIONBIO){errno=ENOSYS;return -1;}
  va_list a;va_start(a,op);int *on=va_arg(a,int*);va_end(a);
  if(!on){errno=EINVAL;return -1;}
- int flags=fcntl(fd,F_GETFL,0);if(flags<0)flags=0;
- return fcntl(fd,F_SETFL,*on?flags|O_NONBLOCK:flags&~O_NONBLOCK);
+ int flags=fcntl(fd,F_GETFL,0);if(flags<0)return -1;
+ if(fcntl(fd,F_SETFL,*on?flags|O_NONBLOCK:flags&~O_NONBLOCK)<0)return -1;
+ int actual=fcntl(fd,F_GETFL,0);if(actual<0)return -1;
+ if(!!(actual&O_NONBLOCK)!=!!*on){errno=EIO;return -1;}return 0;
 }
 int __real_pthread_create(pthread_t*,const pthread_attr_t*,void*(*)(void*),void*);
 int __wrap_pthread_create(pthread_t *t,const pthread_attr_t *a,void *(*f)(void*),void *arg){

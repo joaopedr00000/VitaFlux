@@ -119,3 +119,28 @@ for i, marker in enumerate(('ThreadPool::Instance().spawn(count);','SctpTranspor
 # Reject failed SRTP global initialization instead of silently continuing.
 p=rtc/'src/impl/dtlssrtptransport.cpp'
 change(p,'void DtlsSrtpTransport::Init() { srtp_init(); }','void DtlsSrtpTransport::Init() { if (srtp_init()!=srtp_err_status_ok) throw std::runtime_error("SRTP global init failed"); }')
+
+# Vita newlib's pipe descriptors are not pollable and F_SETFL cannot make them nonblocking.
+# Use the library's existing one-thread-per-agent backend; no pipe wakeup is needed.
+p=rtc/'src/impl/icetransport.cpp'
+change(p,'jconfig.concurrency_mode = JUICE_CONCURRENCY_MODE_POLL;', 'jconfig.concurrency_mode = JUICE_CONCURRENCY_MODE_THREAD;')
+# On Vita, drain the verified nonblocking UDP socket independently of epoll readiness.
+# Bound work per iteration to avoid starving teardown or the second peer.
+p=rtc/'deps/libjuice/src/conn_thread.c'
+change(p,'#include <assert.h>', '#include <assert.h>\n#include <psp2/kernel/threadmgr.h>\nextern void vf_rtc_diag(int stage,int code);')
+change(p,'if (pfd->revents & POLLIN) {','if (!(pfd->revents & (POLLERR | POLLNVAL))) {')
+change(p,'int ret;\n\t\twhile ((ret = conn_thread_recv(conn_impl->sock, buffer, BUFFER_SIZE, &src)) > 0) {','int ret = 0;\n\t\tint budget = 32;\n\t\twhile (budget-- > 0 && (ret = conn_thread_recv(conn_impl->sock, buffer, BUFFER_SIZE, &src)) > 0) {')
+change(p,'int ret = poll(pfd, 1, (int)(timediff > 25 ? 25 : timediff));','pfd[0].revents = 0;\n\t\tsceKernelDelayThread(5000);\n\t\tint ret = 0;')
+# With a 5ms periodic wakeup, no loopback interrupt datagrams are required.
+s=p.read_text()
+a=s.index('\tJLOG_VERBOSE("Interrupting connection thread");',s.index('int conn_thread_interrupt('))
+b=s.index('\n}',a)
+s=s[:a]+'\treturn 0;'+s[b:]
+p.write_text(s)
+# Bounded receive/send diagnostics with no endpoint or payload logging.
+change(p,'JLOG_ERROR("recvfrom failed, errno=%d", sockerrno);','vf_rtc_diag(301,sockerrno);\n\t\tJLOG_ERROR("recvfrom failed, errno=%d", sockerrno);')
+change(p,'JLOG_ERROR("UDP socket creation failed");','vf_rtc_diag(302,sockerrno);\n\t\tJLOG_ERROR("UDP socket creation failed");')
+change(p,'JLOG_DEBUG("Starting connection thread");','vf_rtc_diag(303,0);\n\tJLOG_DEBUG("Starting connection thread");')
+# Native socket buffer limits: avoid requesting 1MiB for each audio UDP socket.
+p=rtc/'deps/libjuice/src/udp.c'
+change(p,'const sockopt_t buffer_size = 1 * 1024 * 1024;', 'const sockopt_t buffer_size = 64 * 1024;')
