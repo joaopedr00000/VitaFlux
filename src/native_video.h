@@ -3,7 +3,6 @@
 void vf_video_begin(void);
 void vf_video_end(void);
 int vf_video_watching(void);
-int vf_video_quality(void);
 unsigned vf_video_choice(void);
 void vf_video_count(unsigned n);
 void vf_video_track(int tr,int pt);

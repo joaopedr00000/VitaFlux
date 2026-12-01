@@ -1,5 +1,6 @@
 #include "native_voice.h"
 #include "native_video.h"
+#include "video_360.h"
 #include "rtc_signal.h"
 #include "voice_pcm.h"
 #include "echo_lab.h"
@@ -370,7 +371,7 @@ static void video_pump(call *c,ws_client *w){
   if(selected[0]&&c->subscribe_permission!=0&&video_subscription(w,selected,1)){snprintf(c->viewing,sizeof c->viewing,"%s",selected);c->video_quality=0;for(unsigned i=0;i<c->remote_n;i++)if(!strcmp(c->remote_tracks[i].sid,selected))c->remote_tracks[i].requested=1;console_logf("[video] subscribed tracks=%u",num);}
  }
  if(c->viewing[0]){
-  int h=vf_video_quality();if(h!=c->video_quality){unsigned char b[256];vf_writer x={b,0,sizeof b,1};vf_put_text(&x,1,c->viewing);vf_put_num(&x,3,0);vf_put_num(&x,5,h==480?854:640);vf_put_num(&x,6,h);vf_put_num(&x,7,30);if(x.ok&&vf_rtc_send_signal(w,7,b,x.n))c->video_quality=h;console_logf("[video] requested height=%d fps=30",h);}
+  if(c->video_quality!=(int)VF_VIEW_H){unsigned char b[256];vf_writer x={b,0,sizeof b,1};vf_put_text(&x,1,c->viewing);vf_put_num(&x,3,0);vf_put_num(&x,5,VF_VIEW_W);vf_put_num(&x,6,VF_VIEW_H);vf_put_num(&x,7,VF_VIEW_FPS);if(x.ok&&vf_rtc_send_signal(w,7,b,x.n))c->video_quality=VF_VIEW_H;console_logf("[video] requested height=%d fps=30",(int)VF_VIEW_H);}
   if(lock(c)){for(unsigned i=0;i<c->nv;i++)if(!strcmp(c->viewing,c->videos[i].sid)){tr=c->videos[i].id;pt=c->videos[i].pt;}unlock(c);}
   vf_video_track(tr,pt);
   if(tr>=0&&now()-c->video_pli>=2000){c->video_pli=now();rtcRequestKeyframe(tr);}

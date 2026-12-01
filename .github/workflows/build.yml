@@ -33,6 +33,7 @@ jobs:
       - run: cc -std=c11 -Wall -Wextra -Werror -Isrc tests/test_voice_rx.c -o /tmp/test-voice-rx && /tmp/test-voice-rx
       - run: cc -std=c11 -Wall -Wextra -Werror -Isrc tests/test_voice_opus.c -lopus -o /tmp/test-voice-opus && /tmp/test-voice-opus
       - run: cc -std=c11 -Wall -Wextra -Werror -Isrc tests/test_video_rtp.c -o /tmp/test-video-rtp && /tmp/test-video-rtp
+      - run: cc -std=c11 -Wall -Wextra -Werror -Isrc tests/test_video_360.c -o /tmp/test-video-360 && /tmp/test-video-360
   vita-build:
     needs: host-tests
     runs-on: ubuntu-24.04
@@ -83,7 +84,7 @@ jobs:
             unzip -p build/VitaFlux.vpk "$p" | cmp - "$p"
           done
           arm_build_id="${GITHUB_SHA:0:12}"
-          strings build/vitaflux | grep -F "VitaFlux 01.30 / $arm_build_id"
+          strings build/vitaflux | grep -F "VitaFlux 01.31 / $arm_build_id"
           (cd build && sha256sum VitaFlux.vpk > VitaFlux.vpk.sha256)
       - uses: actions/upload-artifact@v4
         if: failure()
@@ -93,7 +94,7 @@ jobs:
           if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         with:
-          name: VitaFlux-Native-Voice-01.30-${{ github.run_number }}
+          name: VitaFlux-Native-Voice-01.31-${{ github.run_number }}
           path: |
             build/VitaFlux.vpk
             build/VitaFlux.vpk.sha256
