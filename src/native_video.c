@@ -72,7 +72,7 @@ static void snapshot_list(vf_video_list *out){
 static int select_video(const char *sid){
  int ok=0;if(!lock_video())return 0;
  stop_rx_locked();
- if(sid&&vf_video_list_select(&roster,sid)){
+ if(sid&&L(&session)&&vf_video_list_select(&roster,sid)){
   assembler=calloc(1,sizeof *assembler);pending=malloc(VF_AU_MAX);
   if(assembler&&pending){S(&watching,1);ok=1;if(preview)drop_preview_locked();}
   else stop_rx_locked();
@@ -81,8 +81,11 @@ static int select_video(const char *sid){
 }
 int vf_video_camera_wanted(void){return L(&wanted);}
 int vf_video_camera_active(void){return L(&active);}
-void vf_video_track(int tr,int pt){
+void vf_video_track(const char *sid,int tr,int pt){
  if(!lock_video())return;
+ /* The selection and binding are checked under the same mutex: a callback
+    from an old subscription must not populate a newly selected camera. */
+ if(sid&&strcmp(sid,roster.selected)){unlock_video();return;}
  if(!L(&watching)||!assembler||!pending)tr=pt=-1;
  if(tr!=rx_track||pt!=rx_pt){rx_track=tr;rx_pt=pt;pending_n=0;if(assembler)vf_au_reset(assembler);__atomic_add_fetch(&epoch,1,__ATOMIC_RELEASE);}
  unlock_video();

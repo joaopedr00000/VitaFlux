@@ -371,13 +371,13 @@ static void video_pump(call *c,ws_client *w){
    if(!video_subscription(w,c->viewing,0))return; /* do not start a second subscription on failure */
    console_logf("[video] unsubscribed selected track");
   }
-  c->viewing[0]=0;vf_video_track(-1,-1);
+  c->viewing[0]=0;vf_video_track(NULL,-1,-1);
   if(selected[0]&&c->subscribe_permission!=0&&video_subscription(w,selected,1)){snprintf(c->viewing,sizeof c->viewing,"%s",selected);c->video_quality=0;for(unsigned i=0;i<c->remote_n;i++)if(!strcmp(c->remote_tracks[i].sid,selected))c->remote_tracks[i].requested=1;console_logf("[video] subscribed tracks=%u",1u);}
  }
  if(c->viewing[0]){
   if(c->video_quality!=(int)VF_VIEW_H){unsigned char b[256];vf_writer x={b,0,sizeof b,1};vf_put_text(&x,1,c->viewing);vf_put_num(&x,3,0);vf_put_num(&x,5,VF_VIEW_W);vf_put_num(&x,6,VF_VIEW_H);vf_put_num(&x,7,VF_VIEW_FPS);if(x.ok&&vf_rtc_send_signal(w,7,b,x.n))c->video_quality=VF_VIEW_H;console_logf("[video] requested height=%d fps=30",(int)VF_VIEW_H);}
   if(lock(c)){for(unsigned i=0;i<c->nv;i++)if(!strcmp(c->viewing,c->videos[i].sid)){tr=c->videos[i].id;pt=c->videos[i].pt;}unlock(c);}
-  char current[128];vf_video_selected(current);if(!strcmp(current,c->viewing))vf_video_track(tr,pt);else vf_video_track(-1,-1);
+  char current[128];vf_video_selected(current);if(!strcmp(current,c->viewing))vf_video_track(c->viewing,tr,pt);
   if(tr>=0&&!strcmp(current,c->viewing)&&now()-c->video_pli>=2000){c->video_pli=now();rtcRequestKeyframe(tr);}
  }
  int want=vf_video_camera_wanted();
