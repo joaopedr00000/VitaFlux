@@ -9,6 +9,9 @@
 #include <psp2/kernel/processmgr.h>
 #include <psp2/kernel/threadmgr.h>
 #include "console.h"
+static int vf_pthread_ready;
+void vf_rtc_pthread_boot(void){int rc=pthread_init();vf_pthread_ready=(rc!=0);console_logf("[rtc] pthread init=%d",rc);}
+int vf_rtc_pthread_ready(void){return vf_pthread_ready;}
 unsigned long long vf_rtc_clock_ms(void){return sceKernelGetProcessTimeWide()/1000ull;}
 void vf_rtc_delay_ms(unsigned ms){sceKernelDelayThread(ms*1000u);}
 #include <fcntl.h>

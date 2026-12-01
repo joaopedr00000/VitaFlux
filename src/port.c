@@ -24,6 +24,8 @@
 #include "voice/voice.h"
 #include "livekit_probe.h"
 #include "native_voice.h"
+#include <pthread.h>
+extern int vf_rtc_pthread_ready(void);
 #include "voice/voice_audio.h"
 static void vf_voice_event(const char *event,json_t *d);
 static int vf_voice_drain(ws_client *w);
@@ -510,15 +512,15 @@ static void vl_native_ready(void *arg){
  if(vl_epoch==job->epoch&&vl_state==VL_PROBE){vl_state=VL_SIGNAL_OK;vl_deadline=~0ull;vl_flags_dirty=1;}
  vl_unlock();
 }
-static int vl_probe_worker(SceSize n,void *arg){
- (void)n;vl_probe_job *job=*(vl_probe_job**)arg;
+static void *vl_probe_worker(void *arg){
+ vl_probe_job *job=arg;
  int result=-1;ws_client *w=ws_open(job->url,job->ca,NULL,"VitaFlux/0.1");
  vf_clear(job->url,sizeof job->url);
  if(w){result=vf_native_voice_run(w,vl_native_alive,vl_native_ready,job);ws_close(w);}
  console_logf("[voice] livekit signal result=%d",result);
  vl_lock();vl_probe_busy=0;
  if(vl_epoch==job->epoch&&(vl_state==VL_PROBE||vl_state==VL_SIGNAL_OK)){vl_state=VL_FAILED;vl_deadline=gw_now()+5000;}
- vl_unlock();vf_clear(job,sizeof *job);free(job);return sceKernelExitDeleteThread(0);
+ vl_unlock();vf_clear(job,sizeof *job);free(job);return NULL;
 }
 static void vf_voice_event(const char *event,json_t *d){
  /* Called under store lock; never perform network I/O here. */
@@ -553,9 +555,11 @@ static void vf_voice_event(const char *event,json_t *d){
    if(j&&vf_lk_url(endpoint,token,j->url,sizeof j->url)){
     j->epoch=vl_epoch;cp(j->ca,sizeof j->ca,gw_ca);
     vl_state=VL_PROBE;vl_deadline=gw_now()+85000;vl_probe_busy=1;
-    SceUID t=sceKernelCreateThread("vf_lk_probe",vl_probe_worker,0x70,0x60000,0,SCE_KERNEL_CPU_MASK_USER_1,NULL);
-    if(t>=0&&sceKernelStartThread(t,sizeof j,&j)>=0){vl_unlock();return;}
-    if(t>=0)sceKernelDeleteThread(t);vl_probe_busy=0;
+    pthread_t t;pthread_attr_t a;int rc=vf_rtc_pthread_ready()?pthread_attr_init(&a):-1;
+    if(!rc){rc=pthread_attr_setstacksize(&a,512*1024);if(!rc)rc=pthread_attr_setdetachstate(&a,PTHREAD_CREATE_DETACHED);if(!rc)rc=pthread_create(&t,&a,vl_probe_worker,j);pthread_attr_destroy(&a);}
+    console_logf("[rtc] signaling thread rc=%d",rc);
+    if(!rc){vl_unlock();return;}
+    vl_probe_busy=0;
    }
    if(j){vf_clear(j,sizeof *j);free(j);}vl_state=VL_FAILED;vl_deadline=gw_now()+5000;console_logf("[voice] grant endpoint rejected or worker failed");
   }

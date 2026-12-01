@@ -62,7 +62,7 @@ s=s[:a]+'''extern "C" void vf_rtc_diag(int stage, int code);
 extern "C" unsigned long long vf_rtc_clock_ms(void);
 extern "C" void vf_rtc_delay_ms(unsigned ms);
 extern "C" int vf_rtc_preload_checked(void) {
-    try { rtc::Preload(); return 0; }
+    try { vf_rtc_diag(104,0); rtc::SetThreadPoolSize(4); vf_rtc_diag(105,0); rtc::Preload(); return 0; }
     catch (const std::system_error &e) { vf_rtc_diag(100,e.code().value()); return -2; }
     catch (const std::bad_alloc &) { vf_rtc_diag(101,0); return -3; }
     catch (const std::exception &) { vf_rtc_diag(102,0); return -4; }

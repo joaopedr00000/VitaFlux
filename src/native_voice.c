@@ -37,6 +37,7 @@ typedef struct {
 } call;
 extern int vf_rtc_cleanup_checked(void);
 extern int vf_rtc_preload_checked(void);
+extern int vf_rtc_runtime_selftest(void);
 void vf_rtc_diag(int stage,int code){console_logf("[rtc] internal stage=%d code=%d",stage,code);}
 static int quarantined;
 static int media_ready,muted=1,deafened=1,ptt,local_speaking,mic_available;
@@ -213,8 +214,8 @@ static int join(call *c,vf_span body,ws_client *w){
  while((k=vf_next(&r))>0){if(r.field==5&&r.wire==2)ice_server(c,r.bytes);if(r.field==2&&r.wire==2&&r.bytes.n)participant=1;}
  console_logf("[rtc] join parsed participant=%d ice=%d parse=%d",participant,c->ice_n,k);
  if(k<0||!participant)return 0;
+ int self=vf_rtc_runtime_selftest();console_logf("[rtc] runtime selftest=%d",self);if(self<0)return 0;
  c->rtc_started=1;
- int pool=rtcSetThreadPoolSize(4);if(pool<0){vf_rtc_diag(104,pool);return 0;}
  int init=vf_rtc_preload_checked();console_logf("[rtc] preload rc=%d",init);if(init<0)return 0;c->rtc_init_ok=1;
  rtcConfiguration cfg={0};cfg.iceServers=c->ice_ptr;cfg.iceServersCount=c->ice_n;cfg.certificateType=RTC_CERTIFICATE_ECDSA;cfg.disableAutoNegotiation=true;cfg.forceMediaTransport=true;cfg.mtu=1200;
  for(int i=0;i<2;i++){
