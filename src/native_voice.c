@@ -42,6 +42,7 @@ void vf_rtc_diag(int stage,int code){console_logf("[rtc] internal stage=%d code=
 static int quarantined;
 static int media_ready,muted=1,deafened=1,ptt,local_speaking,mic_available;
 static unsigned received;
+static int gain_sample(int v,int gain){if(gain<0)gain=0;if(gain>200)gain=200;v=v*gain/100;return v>32767?32767:v<-32768?-32768:v;}
 int vf_native_voice_ready(void){return LOAD(&media_ready);}
 void vf_native_voice_mute(int v){SAVE(&muted,!!v);}
 int vf_native_voice_muted(void){return LOAD(&muted);}
@@ -126,6 +127,7 @@ static void on_track(int pc,int tr,void *ptr){
 static int rx_worker(SceSize n,void *arg){
  (void)n;call *c=*(call**)arg;
  int port=sceAudioOutOpenPort(SCE_AUDIO_OUT_PORT_TYPE_MAIN,FRAME,48000,SCE_AUDIO_OUT_MODE_MONO);
+ if(port<0)port=sceAudioOutOpenPort(SCE_AUDIO_OUT_PORT_TYPE_BGM,FRAME,48000,SCE_AUDIO_OUT_MODE_MONO);
  if(port<0){console_logf("[rtc] speaker open=%d",port);SAVE(&c->overflow,1);return 0;}
  if(sceAudioOutGetConfig(port,SCE_AUDIO_OUT_CONFIG_TYPE_LEN)!=FRAME||sceAudioOutGetConfig(port,SCE_AUDIO_OUT_CONFIG_TYPE_FREQ)!=48000){sceAudioOutReleasePort(port);SAVE(&c->overflow,1);return 0;}
  console_logf("[rtc] speaker open=%d",port);SAVE(&c->rx_port,1);
@@ -146,7 +148,7 @@ static int rx_worker(SceSize n,void *arg){
    }unlock(c);
   }
   int16_t *out=pcm[index++&1];int d=LOAD(&deafened);
-  for(int i=0;i<FRAME;i++){int v=d?0:mix[i]/(active>1?active:1);out[i]=(int16_t)(v>32767?32767:v<-32768?-32768:v);}
+  for(int i=0;i<FRAME;i++){int v=d?0:mix[i]/(active>1?active:1);out[i]=(int16_t)gain_sample(v,__atomic_load_n(&g_settings.output_gain,__ATOMIC_RELAXED));}
   if(sceAudioOutOutput(port,out)<0){SAVE(&c->overflow,1);break;}
  }
  SAVE(&c->rx_port,0);sceAudioOutReleasePort(port);return 0;
@@ -167,10 +169,12 @@ static int tx_worker(SceSize n,void *arg){
   if(mic<0){mic=sceAudioInOpenPort(SCE_AUDIO_IN_PORT_TYPE_VOICE,256,16000,SCE_AUDIO_IN_PARAM_FORMAT_S16_MONO);console_logf("[rtc] mic open=%d",mic);if(mic<0){SAVE(&muted,1);continue;}SAVE(&mic_available,1);opus_encoder_ctl(enc,OPUS_RESET_STATE);}
   if(sceAudioInInput(mic,input)<0){SAVE(&muted,1);continue;}
   for(int i=0;i<256;i++){
-   frame[fill++]=input[i];if(fill!=320)continue;fill=0;
+   frame[fill++]=(int16_t)gain_sample(input[i],__atomic_load_n(&g_settings.mic_gain,__ATOMIC_RELAXED));if(fill!=320)continue;fill=0;
    if(LOAD(&c->stop)||LOAD(&muted)||LOAD(&deafened))continue;
    int peak=0;for(int k=0;k<320;k++){int v=frame[k];if(v<0)v=-v;if(v>peak)peak=v;}
-   SAVE(&local_speaking,peak>500);
+   int sensitivity=__atomic_load_n(&g_settings.mic_sensitivity,__ATOMIC_RELAXED);if(sensitivity<0)sensitivity=0;if(sensitivity>100)sensitivity=100;int threshold=160+(100-sensitivity)*16;
+   SAVE(&local_speaking,peak>threshold);
+   if(__atomic_load_n(&g_settings.noise_reduction,__ATOMIC_RELAXED)&&peak<threshold)memset(frame,0,sizeof frame);
    int z=opus_encode(enc,frame,320,bytes,sizeof bytes);ts+=960;
    if(z>0&&!LOAD(&muted)&&!LOAD(&deafened)&&!vf_native_voice_ptt_blocked()&&rtcSetTrackRtpTimestamp(c->track,ts)>=0&&rtcSendMessage(c->track,(const char*)bytes,z)>=0)__atomic_add_fetch(&c->sent,1,__ATOMIC_RELAXED);
   }

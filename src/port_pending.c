@@ -15,6 +15,10 @@
 #include "ui/camera.h"
 #include "media/record.h"
 #include "console.h"
+#include "model/store.h"
+#include "model/settings.h"
+#include <stdio.h>
+#include <string.h>
 const char * discord_user_agent(void) { return "Not adapted for Fluxer"; }
 int discord_superprops_json(char *out, size_t cap) { return -1; }
 int discord_superprops_b64(char *out, size_t cap) { return -1; }
@@ -23,8 +27,18 @@ int discord_auth_preflight(const char *cacert_path, char *fingerprint, size_t fp
 int discord_create_poll(const char *channel_id,const char *question,const char answers[][56],int count,int hours,int multi,const char *token,const char *ca) { return -1; }
 int discord_poll_vote(const char *channel_id, const char *message_id, int answer_id,
                       const char *token, const char *cacert_path) { return -1; }
-void discord_call_summary(message *out,const char *ended_timestamp,int ended) {  }
-void discord_call_participants(message *out,json_t *call) {  }
+void discord_call_participants(message *out,json_t *call){
+ if(!out)return;const char *me=store_me_id();json_t *a=json_object_get(call,"participants");if(!me||!*me||!json_is_array(a))return;
+ out->call_participants_known=true;size_t i;json_t *v;json_array_foreach(a,i,v){const char *id=json_string_value(v);if(id&&!strcmp(id,me))out->call_me_participated=true;}
+}
+void discord_call_summary(message *out,const char *ended_timestamp,int ended){
+ if(!out)return;out->call_ended=!!ended;if(!ended){snprintf(out->content,sizeof out->content,"%s",TR("Voice call","Chamada de voz"));return;}
+ const char *me=store_me_id();int missed=out->call_participants_known&&!out->call_me_participated&&me&&*me&&out->author_id[0]&&strcmp(me,out->author_id);
+ const char *label=missed?TR("Missed call","Chamada perdida"):TR("Call ended","Chamada encerrada");
+ SceRtcTick a={0},b={0};if(settings_utc_tick(out->timestamp,&a)&&ended_timestamp&&settings_utc_tick(ended_timestamp,&b)&&b.tick>=a.tick){
+ unsigned long long sec=(b.tick-a.tick)/1000000ULL;snprintf(out->content,sizeof out->content,"%s - %02llu:%02llu",label,sec/60,sec%60);
+ }else snprintf(out->content,sizeof out->content,"%s",label);
+}
 void gateway_voice_update(const char *guild_id, const char *channel_id) {  }
 void gateway_voice_set_muted(int muted) {  }
 void gateway_voice_set_flags(int muted,int deafened) {  }

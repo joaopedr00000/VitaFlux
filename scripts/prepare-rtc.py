@@ -130,7 +130,7 @@ p=rtc/'deps/libjuice/src/conn_thread.c'
 change(p,'#include <assert.h>', '#include <assert.h>\n#include <psp2/kernel/threadmgr.h>\nextern void vf_rtc_diag(int stage,int code);')
 change(p,'if (pfd->revents & POLLIN) {','if (!(pfd->revents & (POLLERR | POLLNVAL))) {')
 change(p,'int ret;\n\t\twhile ((ret = conn_thread_recv(conn_impl->sock, buffer, BUFFER_SIZE, &src)) > 0) {','int ret = 0;\n\t\tint budget = 32;\n\t\twhile (budget-- > 0 && (ret = conn_thread_recv(conn_impl->sock, buffer, BUFFER_SIZE, &src)) > 0) {')
-change(p,'int ret = poll(pfd, 1, (int)(timediff > 25 ? 25 : timediff));','pfd[0].revents = 0;\n\t\tsceKernelDelayThread(5000);\n\t\tint ret = 0;')
+change(p,'int ret = poll(pfd, 1, (int)timediff);','pfd[0].revents = 0;\n\t\tsceKernelDelayThread(5000);\n\t\tint ret = 0;')
 # With a 5ms periodic wakeup, no loopback interrupt datagrams are required.
 s=p.read_text()
 a=s.index('\tJLOG_VERBOSE("Interrupting connection thread");',s.index('int conn_thread_interrupt('))

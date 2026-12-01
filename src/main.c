@@ -24,6 +24,13 @@ const char *vf_log_display(void);
 #include "ui/ui.h"
 #include "ui/theme.h"
 #include "ui/inlinekbd.h"
+#include "ui/ime.h"
+#include "voice/voice.h"
+#include "voice/voice_audio.h"
+#include <psp2/kernel/sysmem.h>
+#include <psp2/power.h>
+#include <psp2/io/fcntl.h>
+#include <psp2/io/stat.h>
 /* Match the upstream client heap budget for the complete store and media decoders. */
 unsigned int _newlib_heap_size_user = 192 * 1024 * 1024;
 static vf_session s;
@@ -31,7 +38,15 @@ static json_t *guilds,*channels,*messages;
 static char status[160]="Connecting to Fluxer...",user[96],channelid[24];
 static int stage=0,focus=0,gi=0,ci=0,mi=0,light=0,compose=0;
 static int vault_ok;
-static int enter_home(void){char ca[256];net_app_path(ca,sizeof ca,"data/cacert.pem");if(vf_port_start(&s,ca)<0){snprintf(status,sizeof status,"UI initialization failed; saved session retained");stage=0;return 0;}imagecache_init(ca);console_logf("[media] image cache started");stage=2;return 1;}
+static int remember_account=0;
+#define ADD_ACCOUNT_FLAG "ux0:data/VitaFlux/add-account.pending"
+static int request_add_account(void){SceUID fd=sceIoOpen(ADD_ACCOUNT_FLAG,SCE_O_WRONLY|SCE_O_CREAT|SCE_O_TRUNC,0600);if(fd<0)return 0;sceIoClose(fd);return 1;}
+static int take_add_account(void){SceIoStat st={0};if(sceIoGetstat(ADD_ACCOUNT_FLAG,&st)<0)return 0;return sceIoRemove(ADD_ACCOUNT_FLAG)>=0;}
+static int startup_vault(void){if(!storage_prepare())return 0;int mode=tokenstore_protection();if(mode==TOKENSTORE_AUTOMATIC)return tokenstore_open(NULL,true);if(mode!=TOKENSTORE_PASSWORD)return 0;unsigned failures=0;for(;;){char pass[256]={0};int entered=ime_get_secret(TR("Unlock personal vault (Cancel: temporary)","Abrir cofre pessoal (Cancelar: temporária)"),pass,sizeof pass);int ok=entered&&tokenstore_open(pass,false);vf_clear(pass,sizeof pass);if(ok)return 1;if(!entered)return 0;if(failures<5)failures++;sceKernelDelayThread(failures*1000000);}}
+static int unlock_app(void){while(settings_locked()){char pass[256]={0};int entered=ime_get_secret(TR("VitaFlux - Unlock password","VitaFlux - Senha de desbloqueio"),pass,sizeof pass);int ok=entered&&settings_check_password(pass);vf_clear(pass,sizeof pass);if(ok)return 1;if(!entered)return 0;sceKernelDelayThread(1000000);}return 1;}
+static char perf_overlay[240];
+static void perf_sample(void){static uint64_t then,old_idle[3];static unsigned frames;uint64_t t=sceKernelGetSystemTimeWide();frames++;if(!then){then=t;return;}if(t-then<2000000)return;unsigned fps10=(unsigned)((uint64_t)frames*10000000/(t-then));int loads[3]={-1,-1,-1};SceKernelSystemInfo sys={0};sys.size=sizeof sys;if(sceKernelGetSystemInfo(&sys)>=0){for(int i=0;i<3;i++){uint64_t idle=0;memcpy(&idle,&sys.cpuInfo[i].idleClock,sizeof idle);if(old_idle[i]&&idle>=old_idle[i]&&idle-old_idle[i]<=t-then)loads[i]=100-(int)((idle-old_idle[i])*100/(t-then));old_idle[i]=idle;}}SceKernelFreeMemorySizeInfo mem={0};mem.size=sizeof mem;int ok=sceKernelGetFreeMemorySize(&mem)>=0;char cpu[40];if(loads[0]>=0&&loads[1]>=0&&loads[2]>=0)snprintf(cpu,sizeof cpu,"%d/%d/%d%%",loads[0],loads[1],loads[2]);else snprintf(cpu,sizeof cpu,"--");snprintf(perf_overlay,sizeof perf_overlay,"FPS %u.%u | CPU %s (%d MHz) | GPU %d MHz | RAM %d MiB | VRAM %d MiB | BAT %d%%",fps10/10,fps10%10,cpu,scePowerGetArmClockFrequency(),scePowerGetGpuClockFrequency(),ok?mem.size_user/1048576:-1,ok?mem.size_cdram/1048576:-1,scePowerGetBatteryLifePercent());then=t;frames=0;}
+static int enter_home(void){char ca[256];net_app_path(ca,sizeof ca,"data/cacert.pem");if(vf_port_start(&s,ca)<0){snprintf(status,sizeof status,"UI initialization failed; saved session retained");stage=0;return 0;}imagecache_init(ca);console_logf("[media] image cache started");remember_account=1;stage=2;return 1;}
 /* Login requests run on a worker; UI and vault ownership remain on main. */
 static vf_session auth_copy;
 static SceUID auth_thread=-1;
@@ -72,7 +87,7 @@ static void auth_tick(void){
   if(rc==1){
    auth_failures=0;
    if(kind==AUTH_BEGIN){stage=1;auth_next=now+2500;snprintf(status,sizeof status,"Approve on an already signed-in Fluxer device");return;}
-   if(kind==AUTH_POLL){int saved=vault_ok&&tokenstore_save(s.token);console_logf("[vault] save result=%d",saved);if(enter_home()&&!saved)browser_notify("Session not saved: check storage and log.txt");}
+   if(kind==AUTH_POLL){int saved=tokenstore_unlocked()&&tokenstore_save(s.token);console_logf("[vault] save result=%d",saved);if(enter_home()&&!saved)browser_notify("Session not saved: check storage and log.txt");}
    else{console_logf("[vault] session accepted");enter_home();}
    auth_next=now+5000;return;
   }
@@ -110,6 +125,7 @@ static void draw(void){
   vita2d_set_clear_color(COL_CHAT);vita2d_start_drawing();vita2d_clear_screen();
   if(!ready){ui_text(60,140,FS_HEADER,COL_TEXT_BRIGHT,"Loading Fluxer communities and channels...");ui_prime_glyphs();}
   else if(browser_video_modal_active())browser_video_modal_draw();else browser_draw();
+  if(g_settings.perf_overlay&&perf_overlay[0]){ui_rect(0,0,960,22,COL_ELEVATED);ui_text_clip(6,2,FS_TINY,COL_TEXT_BRIGHT,perf_overlay,948);}
   if(vf_log_health()<0){ui_rect(0,0,960,24,COL_RED);ui_text_clip(8,3,FS_TINY,COL_WHITE,"LOG WRITE FAILED - Settings > Diagnostics",944);}
   if(trace)console_logf("[gpu] frame=%u drawn",n);
   vita2d_end_drawing();inlinekbd_present();vita2d_swap_buffers();
@@ -139,13 +155,15 @@ int main(void){
  sceKernelChangeThreadCpuAffinityMask(sceKernelGetThreadId(),SCE_KERNEL_CPU_MASK_USER_0);
  if(vita2d_init_advanced_with_msaa(16*1024*1024,SCE_GXM_MULTISAMPLE_2X)<0){console_logf("[gpu] init failed");return 1;}
  console_logf("[gpu] pool=16 MiB MSAA=2x");char a[256],b[256],c[256];net_app_path(a,sizeof a,"data/fonts/Inter-Regular.ttf");net_app_path(b,sizeof b,"data/fonts/Inter-SemiBold.ttf");net_app_path(c,sizeof c,"data/emoji_atlas.png");if(!ui_init(a,b,c)){vita2d_fini();return 1;}
- settings_load();vault_ok=storage_prepare()&&tokenstore_open(NULL,true);console_logf("[vault] open result=%d",vault_ok);if(vault_ok&&tokenstore_load(s.token,sizeof s.token)&&vf_token(s.token)){snprintf(status,sizeof status,"Restoring saved session...");}else{vf_clear(s.token,sizeof s.token);if(!vault_ok)snprintf(status,sizeof status,"Storage unavailable; login may be temporary");}int net=net_init();console_logf("[net] init=%d",net);if(net<0)snprintf(status,sizeof status,"Network init failed");unsigned prev=0;int run=1;int down=0,sx=0,sy=0,py=0,drag=0;sceCtrlSetSamplingMode(SCE_CTRL_MODE_ANALOG);sceTouchSetSamplingState(SCE_TOUCH_PORT_FRONT,SCE_TOUCH_SAMPLING_STATE_START);
+ settings_load();if(!unlock_app()){sceKernelExitProcess(0);return 0;}vault_ok=startup_vault();int add=take_add_account();console_logf("[vault] open result=%d",vault_ok);if(!add&&vault_ok&&tokenstore_load(s.token,sizeof s.token)&&vf_token(s.token)){snprintf(status,sizeof status,"Restoring saved session...");}else{vf_clear(s.token,sizeof s.token);if(!vault_ok)snprintf(status,sizeof status,"Storage unavailable; login may be temporary");}int net=net_init();console_logf("[net] init=%d",net);if(net<0)snprintf(status,sizeof status,"Network init failed");unsigned prev=0;int run=1;int down=0,sx=0,sy=0,py=0,drag=0;sceCtrlSetSamplingMode(SCE_CTRL_MODE_ANALOG);sceTouchSetSamplingState(SCE_TOUCH_PORT_FRONT,SCE_TOUCH_SAMPLING_STATE_START);
  while(run){SceCtrlData p={0};sceCtrlPeekBufferPositive(0,&p,1);unsigned e=p.buttons&~prev;prev=p.buttons;
  if(stage<2){if(e&SCE_CTRL_CIRCLE){if(stage==1||auth_thread>=0)cancel();else run=0;}else if(e&SCE_CTRL_CROSS){auth_auto=1;auth_next=0;}if(net>=0)auth_tick();}
  else{
  store_lock();int ready=store_ready();store_unlock();
  if(!ready){draw();sceKernelDelayThread(16000);continue;}
  static int cache_account_ready=0;if(!cache_account_ready){char uid[24];store_lock();snprintf(uid,sizeof uid,"%s",store_me_id());store_unlock();if(vf_id(uid)){imagecache_set_account(uid);cache_account_ready=1;console_logf("[media] image cache account ready");}}
+ if(remember_account&&tokenstore_unlocked()){char uid[24],nm[96],av[40];store_lock();snprintf(uid,sizeof uid,"%s",store_me_id());snprintf(nm,sizeof nm,"%s",store_me_name());snprintf(av,sizeof av,"%s",store_me_avatar());store_unlock();if(vf_id(uid)){remember_account=0;tokenstore_save_account(s.token,nm,uid,av);}}
+ voice_audio_ptt_set(!inlinekbd_active()&&!browser_video_modal_active()&&voice_active()&&(p.buttons&SCE_CTRL_SELECT));
  browser_gpu_maintenance();imagecache_pump();
  SceTouchData t={0};int touch=sceTouchPeek(SCE_TOUCH_PORT_FRONT,&t,1)>0&&t.reportNum>0;
  if(browser_video_modal_active()){
@@ -163,13 +181,14 @@ int main(void){
      if(!down){sx=x;sy=py=y;drag=0;}else if(abs(y-sy)>10||abs(x-sx)>10){drag=1;browser_touch(x,y,y-py,false);py=y;}
      down=1;
    }else{int tap=!drag;down=0;drag=0;if(tap)browser_touch(sx,sy,0,true);}
- }else{if(e&SCE_CTRL_SELECT)vf_browser_refresh();else browser_input(e,p.buttons,(int)p.ly-128);}
+ }else{browser_input(e,p.buttons,(int)p.ly-128);}
  /* Re-sample after blocking modal handlers to discard the stop/send press. */
  SceCtrlData after={0};sceCtrlPeekBufferPositive(0,&after,1);prev=after.buttons;
  }else{if(touch&&!down&&!inlinekbd_system_modal())inlinekbd_format_touch(t.report[0].x/2,t.report[0].y/2);down=touch;}
- if(browser_wants_logout()){char check[512]={0};if(vault_ok)tokenstore_clear();if(vault_ok&&tokenstore_load(check,sizeof check)){vf_clear(check,sizeof check);browser_notify("Could not clear saved session; try again");}else{vf_clear(check,sizeof check);console_logf("[vault] explicit logout");json_t *j=vf_request(&s,"POST","/v1/auth/logout",NULL,1);if(j)json_decref(j);run=0;}}else if(browser_wants_add_account()){browser_notify("Account switching not available yet");}
+ char switch_token[512]={0};if(browser_pending_switch(switch_token,sizeof switch_token)){if(voice_active())browser_notify(TR("Leave the call before switching accounts","Saia da chamada antes de trocar de conta"));else if(tokenstore_unlocked()&&vf_token(switch_token)&&tokenstore_save(switch_token)){voice_leave();run=0;}else browser_notify(TR("Could not select saved account","Não foi possível selecionar a conta"));}vf_clear(switch_token,sizeof switch_token);
+ if(browser_wants_logout()){char check[512]={0},uid[24];store_lock();snprintf(uid,sizeof uid,"%s",store_me_id());store_unlock();if(tokenstore_unlocked()){accounts_remove(uid);tokenstore_clear();}if(tokenstore_unlocked()&&tokenstore_load(check,sizeof check)){vf_clear(check,sizeof check);browser_notify("Could not clear saved session; try again");}else{vf_clear(check,sizeof check);console_logf("[vault] explicit logout");json_t *j=vf_request(&s,"POST","/v1/auth/logout",NULL,1);if(j)json_decref(j);run=0;}}else if(browser_wants_add_account()){if(voice_active())browser_notify(TR("Leave the call before adding an account","Saia da chamada antes de adicionar conta"));else if(tokenstore_unlocked()&&request_add_account()){run=0;}else browser_notify(TR("Could not start account linking","Não foi possível iniciar vínculo da conta"));}
  }
- draw();if(stage==2)browser_ime_pump();}
+ draw();if(stage==2){browser_ime_pump();if(g_settings.perf_overlay||console_perf_logging())perf_sample();}}
  if(stage==2){tokenstore_lock();vf_clear(&s,sizeof s);console_logf("[ui] exit");sceKernelExitProcess(0);return 0;}
  if(auth_thread>=0){auth_cancelled=1;sceKernelWaitThreadEnd(auth_thread,NULL,NULL);sceKernelDeleteThread(auth_thread);vf_clear(&auth_copy,sizeof auth_copy);}if(stage==1)cancel();tokenstore_lock();vf_clear(&s,sizeof s);reset(&guilds,NULL);reset(&channels,NULL);reset(&messages,NULL);inlinekbd_close();if(net>=0)net_finish();ui_fini();vita2d_fini();console_logf("[ui] exit");sceKernelExitProcess(0);return 0;
 }

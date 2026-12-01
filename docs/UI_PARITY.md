@@ -1,0 +1,7 @@
+# ThePurpleChat UI parity — 01.21
+Reference: 139b944e8c1fb3dc4858e7a259fa11a06a8ff845.
+The inherited browser is compiled directly, preserving its layout, notification panel, controller and touch navigation, friends, profile, menus, compose and call views. This is not a claim that all provider actions are verified.
+- Enabled: app lock with startup check; optional vault password with unlock/temporary mode; saved account roster and selection; add-account handoff; CPU/FPS/GPU/RAM/VRAM/battery overlay; original SELECT navigation and PTT; historical call summaries; global microphone/output gain, speech sensitivity and noise gate; local camera preview.
+- Account switch/add exits the application deliberately, requiring reopening, so old account workers cannot access another account. No Discord sessions or APIs are imported.
+- Existing adapted operations: messaging/replies/edit/delete/reactions/pins/forwarding/search, groups, invites, moderation, profiles, forums/threads, local attachments, recording/playback. Actual Fluxer API and Vita hardware tests still required.
+- Pending: verified polls endpoint and rendering, participant-specific audio identity/volume/speaking, accurate voice RTT, actual echo cancellation, microphone route control, live video/screen share, automatic signed updates, full notification audio and account switching without restart. Local camera preview is not live video. Background execution explicitly deferred.

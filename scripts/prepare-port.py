@@ -12,7 +12,7 @@ s=s.replace('s_token[128]','s_token[512]')
 key='static void settings_action(int id,int x,int tap){'
 assert key in s
 s=s.replace(key,key+'''
-    if(id==SA_LOCK_SET||id==SA_LOCK_REMOVE||id==SA_VAULT_TOGGLE||id==SA_VAULT_UNLOCK||id==SA_SWITCH||id==SA_SECURITY_MONITOR||id==SA_PREF+9){set_toast("Not yet available in VitaFlux");return;}
+    if(id==SA_SWITCH&&!tokenstore_unlocked()){set_toast(TR("Unlock the personal vault first","Abra o cofre pessoal primeiro"));return;}
 ''')
 s+='\nvoid vf_browser_refresh(void){if(s_have_open){channel c=s_open_ch;open_channel(&c);}else browser_notify("Select a channel to refresh");}\n'
 p.write_text(s)
@@ -254,4 +254,16 @@ s=s.replace('TR("Clear local logs","Limpar registros locais")','TR("Start new lo
 s=s.replace('"ux0:data/VitaFlux/logs/diagnostics.txt"', 'vf_log_display()')
 s=s.replace('ui_text_wrapped(cx,447,FS_SMALL,COL_TEXT_MUTED,TR("Review the report before sharing. Nothing is sent automatically.","Revise o relatório antes de compartilhar. Nada é enviado automaticamente."),cw,FS_SMALL+4);return;', 'ui_text_clip(cx,441,FS_TINY,COL_TEXT_MUTED,vf_log_build(),cw);ui_text_clip(cx,462,FS_TINY,COL_TEXT_MUTED,vf_log_report(),cw);ui_text_clip(cx,483,FS_TINY,vf_log_health()<0?COL_RED:COL_TEXT_MUTED,vf_log_health()<0?TR("Log write failed","Falha de escrita"):vf_log_health()==3?TR("Log full: start a new session","Log cheio: inicie nova sessão"):vf_log_health()==2?TR("Legacy log unavailable; use session file","Log antigo indisponível; use o arquivo da sessão"):TR("Local log active","Log local ativo"),cw);return;')
 assert 'vf_log_display(),cw' in s and 'vf_log_report(),cw' in s
+p.write_text(s)
+
+# Account switching uses the full Fluxer token capacity throughout the reused UI.
+p=root/'ui/browser.c'
+s=p.read_text().replace('s_switch_tok[128]','s_switch_tok[512]')
+# Upstream camera preview is a local lab, not a live-video call.
+s=s.replace('else if(id==2){s_call_hang_armed=0;camera_preview_lab();}','else if(id==2){s_call_hang_armed=0;set_toast(TR("Local camera preview (no transmission)","Prévia local da câmera (sem transmissão)"));camera_preview_lab();}')
+# Fluxer does not currently expose a verified poll API. Do not fake votes.
+s=s.replace('static void attach_poll(void){','static void attach_poll(void){\n    set_toast(TR("Poll creation not supported by this Fluxer adapter","Criação de enquetes ainda não suportada pelo adaptador Fluxer"));return;')
+# Keep the native app lock separate from encrypted vault protection.
+s=s.replace('s_accounts_n = accounts_load(s_accounts, ACCOUNTS_MAX);','mbedtls_platform_zeroize(s_accounts,sizeof s_accounts);s_accounts_n = accounts_load(s_accounts, ACCOUNTS_MAX);')
+s=s.replace("s_switch_tok[0] = '\\0';","mbedtls_platform_zeroize(s_switch_tok,sizeof s_switch_tok);mbedtls_platform_zeroize(s_accounts,sizeof s_accounts);")
 p.write_text(s)
