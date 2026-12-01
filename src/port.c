@@ -481,7 +481,7 @@ const char *voice_status(void){if(gw_commands<0)return "Gateway unavailable";vl_
  switch(state){case VL_QUEUED:return "LAB: preparing call (no audio)";case VL_JOINING:return "LAB: waiting for voice grant";case VL_PROBE:return "Connecting WebRTC audio...";case VL_SIGNAL_OK:return "Voice connected - experimental";case VL_FAILED:return error==1?"LAB: voice permission denied":error==2?"LAB: channel full":error==3?"LAB: P2P not supported":error==4?"LAB: encryption required":error==5?"LAB: voice grant failed":"LAB: failed - see log.txt";case VL_LEAVING:return "LAB: disconnecting";default:return "Voice lab inactive";}
 }
 int voice_ping_ms(void){return -1;}
-void voice_set_muted(int muted){if(!vf_native_voice_ready())return;vf_native_voice_mute(muted);}
+void voice_set_muted(int muted){int ready=vf_native_voice_ready();console_logf("[rtc] mute control value=%d ready=%d",!!muted,ready);if(!ready)return;vf_native_voice_mute(muted);}
 void voice_set_deafened(int deafened){if(!vf_native_voice_ready())return;vf_native_voice_deafen(deafened);}
 int voice_deafened(void){return vf_native_voice_deafened();}
 int voice_audio_muted(void){return vf_native_voice_muted();}

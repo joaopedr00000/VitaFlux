@@ -55,7 +55,7 @@ change(p,'byte buffer[bufferSize];','std::vector<byte> bufferStorage(bufferSize)
 # Make cleanup report failure to the Vita wrapper; never free callback userdata
 # if upstream's asynchronous cleanup timed out.
 p=rtc/'src/capi.cpp'
-s=p.read_text()
+s=p.read_text().replace('#include "impl/internals.hpp"','#include "impl/internals.hpp"\n#include "impl/init.hpp"')
 a=s.index('void rtcCleanup() {')
 b=s.index('\n}',a)+2
 s=s[:a]+'''extern "C" void vf_rtc_diag(int stage, int code);
@@ -67,6 +67,22 @@ extern "C" int vf_rtc_preload_checked(void) {
     catch (const std::bad_alloc &) { vf_rtc_diag(101,0); return -3; }
     catch (const std::exception &) { vf_rtc_diag(102,0); return -4; }
     catch (...) { vf_rtc_diag(103,0); return -5; }
+}
+extern "C" int vf_rtc_close_session_checked(void) {
+    try {
+        eraseAll();
+        auto start=vf_rtc_clock_ms();
+        // Keep the global library token until process exit. Wait for all peer,
+        // transport and asynchronous teardown references to be released.
+        for (;;) {
+            auto refs=rtc::impl::Init::Instance().vitaTokenReferences();
+            if (refs==1) return 0;
+            if (refs<1 || vf_rtc_clock_ms()-start>=15000) {
+                vf_rtc_diag(310,int(refs)); return -1;
+            }
+            vf_rtc_delay_ms(20);
+        }
+    } catch (...) { return -2; }
 }
 extern "C" int vf_rtc_cleanup_checked(void) {
     try {
@@ -144,3 +160,10 @@ change(p,'JLOG_DEBUG("Starting connection thread");','vf_rtc_diag(303,0);\n\tJLO
 # Native socket buffer limits: avoid requesting 1MiB for each audio UDP socket.
 p=rtc/'deps/libjuice/src/udp.c'
 change(p,'const sockopt_t buffer_size = 1 * 1024 * 1024;', 'const sockopt_t buffer_size = 64 * 1024;')
+
+# A call must release every transport token before a new call is allowed.
+# Keep only the global initialization token for the application lifetime.
+p=rtc/'src/impl/init.hpp'
+change(p,'void preload();','void preload();\n\tlong vitaTokenReferences();')
+p=rtc/'src/impl/init.cpp'
+change(p,'std::shared_future<void> Init::cleanup() {','long Init::vitaTokenReferences() {\n\tstd::lock_guard lock(mMutex);\n\treturn mGlobal ? mWeak.use_count() : 0;\n}\n\nstd::shared_future<void> Init::cleanup() {')

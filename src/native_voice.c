@@ -35,11 +35,11 @@ typedef struct {
  char ice[8][768];const char *ice_ptr[8];int ice_n;
  char trackid[40],sid[128];uint32_t ssrc;int last_mute;
 } call;
-extern int vf_rtc_cleanup_checked(void);
+extern int vf_rtc_close_session_checked(void);
 extern int vf_rtc_preload_checked(void);
 extern int vf_rtc_runtime_selftest(void);
 void vf_rtc_diag(int stage,int code){console_logf("[rtc] internal stage=%d code=%d",stage,code);}
-static int quarantined;
+static int quarantined,rtc_preloaded;
 static int media_ready,muted=1,deafened=1,ptt,local_speaking,mic_available;
 static unsigned received;
 static int gain_sample(int v,int gain){if(gain<0)gain=0;if(gain>200)gain=200;v=v*gain/100;return v>32767?32767:v<-32768?-32768:v;}
@@ -116,7 +116,7 @@ static void on_rtp(int id,const char *message,int n,void *ptr){
 }
 static void on_track(int pc,int tr,void *ptr){
  call *c=ptr;if(!c||LOAD(&c->stop)||target(c,pc)!=1)return;
- int pt=-1;if(rtcGetTrackPayloadTypesForCodec(tr,"opus",&pt,1)<=0||pt<0||pt>127)return;
+ int pt=-1;int codecs=rtcGetTrackPayloadTypesForCodec(tr,"opus",&pt,1);console_logf("[rtc] inbound track opus=%d pt=%d",codecs,pt);if(codecs<=0||pt<0||pt>127)return;
  if(!lock(c))return;
  if(LOAD(&c->stop)||c->nsp>=TRACK_MAX){unlock(c);return;}
  unsigned i=c->nsp++;speaker *s=&c->sp[i];memset(s,0,sizeof *s);s->id=tr;s->pt=pt;
@@ -234,7 +234,7 @@ static int join(call *c,vf_span body,ws_client *w){
  if(k<0||!participant)return 0;
  int self=vf_rtc_runtime_selftest();console_logf("[rtc] runtime selftest=%d",self);if(self<0)return 0;
  c->rtc_started=1;
- int init=vf_rtc_preload_checked();console_logf("[rtc] preload rc=%d",init);if(init<0)return 0;c->rtc_init_ok=1;
+ int init=rtc_preloaded?0:vf_rtc_preload_checked();console_logf("[rtc] preload rc=%d",init);if(init<0)return 0;c->rtc_init_ok=1;rtc_preloaded=1;
  rtcConfiguration cfg={0};cfg.iceServers=c->ice_ptr;cfg.iceServersCount=c->ice_n;cfg.certificateType=RTC_CERTIFICATE_ECDSA;cfg.disableAutoNegotiation=true;cfg.forceMediaTransport=true;cfg.mtu=1200;cfg.bindAddress="0.0.0.0";
  for(int i=0;i<2;i++){
   console_logf("[rtc] peer create begin target=%d",i);
@@ -332,7 +332,7 @@ int vf_native_voice_run(ws_client *w,int (*alive)(void *),void (*ready)(void *),
   }
   if(c->workers_started&&!c->media&&LOAD(&c->rx_port)){c->media=1;SAVE(&media_ready,1);SAVE(&deafened,0);ready(opaque);console_logf("[rtc] secure media ready");}
   if(c->media){int m=LOAD(&muted)||LOAD(&deafened);if(m!=c->last_mute){unsigned char b[160];vf_writer x={b,0,sizeof b,1};vf_put_text(&x,1,c->sid);vf_put_num(&x,2,m);if(!x.ok||!vf_rtc_send_signal(w,5,b,x.n)){result=-8;break;}c->last_mute=m;}}
-  if(c->media&&now()-last>=5000){last=now();console_logf("[rtc] packets tx=%u rx=%u",LOAD(&c->sent),LOAD(&received));}
+  if(c->media&&now()-last>=5000){last=now();console_logf("[rtc] packets tx=%u rx=%u",LOAD(&c->sent),LOAD(&received));console_logf("[rtc] audio controls mute=%d deaf=%d ptt=%d mic=%d",LOAD(&muted),LOAD(&deafened),vf_native_voice_ptt_blocked(),LOAD(&mic_available));}
   if(now()-ping>=5000){ping=now();unsigned char b[16];vf_writer x={b,0,sizeof b,1};vf_put_num(&x,14,ping);if(!x.ok||ws_send_binary(w,b,(int)x.n)<0)break;}
   sceKernelDelayThread(10000);
  }
@@ -346,10 +346,11 @@ int vf_native_voice_run(ws_client *w,int (*alive)(void *),void (*ready)(void *),
  for(unsigned i=0;i<c->nsp;i++){rtcSetMessageCallback(c->sp[i].id,NULL);rtcDeleteTrack(c->sp[i].id);}
  if(c->track>=0)rtcDeleteTrack(c->track);
  for(int i=0;i<2;i++)if(c->pc[i]>=0)rtcDeletePeerConnection(c->pc[i]);
+ console_logf("[rtc] packets tx=%u rx=%u",LOAD(&c->sent),LOAD(&received));
  console_logf("[rtc] exit before cleanup result=%d started=%d",result,c->rtc_started);
  /* A failed global preload can leave upstream partly initialized without a valid token.
   * Do not mistake its previously-ready future for successful cleanup. */
- int cleanup=c->rtc_init_ok?vf_rtc_cleanup_checked():(c->rtc_started?-6:0);
+ int cleanup=c->rtc_init_ok?vf_rtc_close_session_checked():(c->rtc_started?-6:0);
  console_logf("[rtc] cleanup rc=%d",cleanup);
  if(cleanup<0){quarantined=1;if(buf){vf_clear(buf,cap);free(buf);}console_logf("[rtc] cleanup unconfirmed; restart required");return -9;}
  for(unsigned i=0;i<c->nsp;i++)if(c->sp[i].dec)opus_decoder_destroy(c->sp[i].dec);
