@@ -31,7 +31,7 @@ typedef struct {
  int remote_count;event remote_q[EVENT_MAX];
  unsigned head,count;event events[EVENT_MAX];
  speaker sp[TRACK_MAX];unsigned nsp;
- int joined,added,media,rx_port,tx_port,workers_started,rtc_started;unsigned sent,decoded;
+ int joined,added,media,rx_port,tx_port,workers_started,rtc_started,rtc_init_ok;unsigned sent,decoded;
  char ice[8][768];const char *ice_ptr[8];int ice_n;
  char trackid[40],sid[128];uint32_t ssrc;int last_mute;
 } call;
@@ -214,7 +214,8 @@ static int join(call *c,vf_span body,ws_client *w){
  console_logf("[rtc] join parsed participant=%d ice=%d parse=%d",participant,c->ice_n,k);
  if(k<0||!participant)return 0;
  c->rtc_started=1;
- int init=vf_rtc_preload_checked();console_logf("[rtc] preload rc=%d",init);if(init<0)return 0;
+ int pool=rtcSetThreadPoolSize(4);if(pool<0){vf_rtc_diag(104,pool);return 0;}
+ int init=vf_rtc_preload_checked();console_logf("[rtc] preload rc=%d",init);if(init<0)return 0;c->rtc_init_ok=1;
  rtcConfiguration cfg={0};cfg.iceServers=c->ice_ptr;cfg.iceServersCount=c->ice_n;cfg.certificateType=RTC_CERTIFICATE_ECDSA;cfg.disableAutoNegotiation=true;cfg.forceMediaTransport=true;cfg.mtu=1200;
  for(int i=0;i<2;i++){
   console_logf("[rtc] peer create begin target=%d",i);
@@ -292,7 +293,7 @@ int vf_native_voice_run(ws_client *w,int (*alive)(void *),void (*ready)(void *),
  if(quarantined){console_logf("[rtc] quarantined; restart required");return -9;}
  call *c=calloc(1,sizeof *c);if(!c)return -1;
  c->pc[0]=c->pc[1]=c->track=c->tx=c->rx=-1;c->mux=sceKernelCreateMutex("vf_rtc",0,0,NULL);if(c->mux<0){free(c);return -1;}
- SAVE(&media_ready,0);SAVE(&muted,1);SAVE(&deafened,1);SAVE(&ptt,0);SAVE(&received,0);rtcInitLogger(RTC_LOG_NONE,NULL);rtcSetThreadPoolSize(4);
+ SAVE(&media_ready,0);SAVE(&muted,1);SAVE(&deafened,1);SAVE(&ptt,0);SAVE(&received,0);rtcInitLogger(RTC_LOG_NONE,NULL);
  console_logf("[rtc] signaling entered");
  char *buf=NULL;size_t cap=0;int result=-2;unsigned long long deadline=now()+45000,last=now(),ping=now();
  while(alive(opaque)&&!LOAD(&c->overflow)){
@@ -322,7 +323,9 @@ int vf_native_voice_run(ws_client *w,int (*alive)(void *),void (*ready)(void *),
  if(c->track>=0)rtcDeleteTrack(c->track);
  for(int i=0;i<2;i++)if(c->pc[i]>=0)rtcDeletePeerConnection(c->pc[i]);
  console_logf("[rtc] exit before cleanup result=%d started=%d",result,c->rtc_started);
- int cleanup=c->rtc_started?vf_rtc_cleanup_checked():0;
+ /* A failed global preload can leave upstream partly initialized without a valid token.
+  * Do not mistake its previously-ready future for successful cleanup. */
+ int cleanup=c->rtc_init_ok?vf_rtc_cleanup_checked():(c->rtc_started?-6:0);
  console_logf("[rtc] cleanup rc=%d",cleanup);
  if(cleanup<0){quarantined=1;if(buf){vf_clear(buf,cap);free(buf);}console_logf("[rtc] cleanup unconfirmed; restart required");return -9;}
  for(unsigned i=0;i<c->nsp;i++)if(c->sp[i].dec)opus_decoder_destroy(c->sp[i].dec);
