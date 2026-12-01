@@ -43,5 +43,14 @@ test -x "$converter"
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DVITA_ELF_CREATE="$converter"
  # Continue independent targets after an error to collect all portability failures in one run.
 cmake --build build --target vitaflux -j4 -- -k
+# GCC's weak gthread references do not extract archive members themselves.
+# Verify the executable contains real definitions rather than unresolved weak imports.
+arm-vita-eabi-nm build/vitaflux > build/rtc-symbols.txt
+for symbol in pthread_cancel pthread_once pthread_mutex_lock pthread_cond_wait pthread_cond_timedwait pthread_join pthread_key_create pthread_setspecific; do
+  if ! grep -Eq "[[:space:]][TtWw][[:space:]]${symbol}$" build/rtc-symbols.txt; then
+    echo "RTC required pthread definition missing: $symbol"
+    exit 1
+  fi
+done
 arm-vita-eabi-readelf -r build/vitaflux > build/relocations.txt
 cmake --build build -j2

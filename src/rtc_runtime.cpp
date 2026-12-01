@@ -1,6 +1,7 @@
 // Test the same C++ runtime primitives required by libdatachannel.
 // Numeric diagnostics only; never print exception strings or credentials.
 #include <mutex>
+#include <bits/gthr.h>
 #include <future>
 #include <thread>
 #include <system_error>
@@ -9,10 +10,17 @@ extern "C" void vf_rtc_diag(int stage,int code);
 extern "C" int vf_rtc_runtime_selftest(void) {
  int stage=200;
  try {
+  vf_rtc_diag(199,__gthread_active_p());
+  if(!__gthread_active_p())return -5;
   vf_rtc_diag(stage,0);
   std::mutex mutex;
   {std::lock_guard<std::mutex> guard(mutex);}
   stage=201;vf_rtc_diag(stage,0);
+  std::once_flag once;int calls=0;
+  std::call_once(once,[&]{++calls;});
+  std::call_once(once,[&]{++calls;});
+  if(calls!=1)return -6;
+  vf_rtc_diag(204,0);
   std::promise<int> promise;
   auto future=promise.get_future();
   promise.set_value(42);
