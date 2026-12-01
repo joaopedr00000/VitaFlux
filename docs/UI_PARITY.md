@@ -16,3 +16,6 @@ LiveArea uses the three user-supplied images, resized and converted to Vita-comp
 
 ## 01.25 voice receive
 Join Fluxer with self_mute=true and self_deaf=false so the server grants canSubscribe. Track local participant SID and remote audio track IDs separately; explicitly request remote audio subscriptions after subscriber SDP answer, retry when subscription permission becomes allowed. Log only counts and booleans. No video subscriptions are explicitly requested. No hardware reception claim until RTP and listening test pass.
+
+## 01.26 call switching
+A different DM or voice channel queues the requested destination, silences and leaves the current call, stops old ringing and waits for its RTC worker to finish before sending the next join. Latest requested destination wins. Explicit hangup or gateway disconnect cancels the pending destination. Unconfirmed transport cleanup blocks further calls until restart. Same active channel reopens controls. New calls start muted. Foreground only. Host queue tests cover replacement, cancellation, busy gating and failed cleanup; hardware validation remains required.

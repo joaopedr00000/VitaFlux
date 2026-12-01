@@ -326,3 +326,14 @@ s=s.replace(old,'vf_draw_home_brand(hy,home_sel?COL_BLURPLE:COL_ELEVATED);')
 assert s.count('static vita2d_texture *vf_brand_home;')==1
 assert s.count('static int vf_brand_tried;')==1
 p.write_text(s)
+
+# A call button in a different DM now requests a serialized call switch.
+p=root/'ui/browser.c'
+s=p.read_text()
+old='if(voice_active()){s_call_panel=true;s_call_controls=false;s_call_hang_armed=0;}\n        else if(voice_join_private(s_open_ch.id,s_token,s_cacert)<0)'
+new='if(voice_active()&&!strcmp(voice_channel_id(),s_open_ch.id)){s_call_panel=true;s_call_controls=false;s_call_hang_armed=0;}\n        else if(voice_join_private(s_open_ch.id,s_token,s_cacert)<0)'
+assert s.count(old)==1,'Expected one controller call action'
+s=s.replace(old,new)
+# Keep call switch accessible with touch and show the call controls immediately.
+s=s.replace('else {s_call_panel=false;s_call_hang_armed=0;s_want_bottom=true;}','else {s_call_panel=true;s_call_controls=false;s_call_hang_armed=0;s_want_bottom=true;}')
+p.write_text(s)
