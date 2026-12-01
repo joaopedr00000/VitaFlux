@@ -35,6 +35,11 @@ target_link_libraries(vitaflux PRIVATE -Wl,--start-group jansson datachannel-sta
 vita_create_self(eboot.bin vitaflux)
 vita_create_vpk(VitaFlux.vpk VFLX00001 eboot.bin VERSION "${VF_APP_VERSION}" NAME "VitaFlux"
  FILE sce_sys/icon0.png sce_sys/icon0.png
+ FILE sce_sys/pic0.png sce_sys/pic0.png
+ FILE sce_sys/livearea/contents/bg.png sce_sys/livearea/contents/bg.png
+ FILE sce_sys/livearea/contents/startup.png sce_sys/livearea/contents/startup.png
+ FILE sce_sys/livearea/contents/template.xml sce_sys/livearea/contents/template.xml
+ FILE sce_sys/icon0.png data/brand/home.png
  FILE ${BASE}/assets/cacert.pem data/cacert.pem
  FILE assets/icons/phosphor.bin data/icons/phosphor.bin
  FILE assets/icons/LICENSE data/licenses/Phosphor-Core.txt

@@ -306,3 +306,13 @@ s=s.replace('ui_text_bold_clip(503,15,FS_SMALL,COL_WHITE,TR("New group","Novo gr
 s=s.replace('ui_text(36,72,FS_BODY,COL_WHITE,TR("Unread","Não lidas"));ui_text(508,72,FS_BODY,COL_WHITE,TR("Mentions","Menções"));','pi_draw(PI_TRAY,42,85,20,COL_WHITE);ui_text(63,72,FS_BODY,COL_WHITE,TR("Unread","Não lidas"));pi_draw(PI_AT,514,85,20,COL_WHITE);ui_text(535,72,FS_BODY,COL_WHITE,TR("Mentions","Menções"));')
 s=s.replace('ui_text_bold_clip(412,SCREEN_H-46,FS_SMALL,COL_TEXT_BRIGHT,TR("Camera lab (local)","Câmera (teste local)"),206);','pi_draw(PI_CAMERA,424,SCREEN_H-36,24,COL_TEXT_BRIGHT);ui_text_bold_clip(446,SCREEN_H-46,FS_SMALL,COL_TEXT_BRIGHT,TR("Camera lab (local)","Câmera (teste local)"),174);')
 p.write_text(s)
+
+# Use the supplied Fluxer mark in the home rail, not the generic Discord-style bubble.
+p=root/'ui/browser.c'
+s=p.read_text()
+s=s.replace('nav_symbol(RAIL_W/2,hy,0,COL_WHITE,home_sel?COL_BLURPLE:COL_ELEVATED);','''static vita2d_texture *vf_brand_home;
+    static int vf_brand_tried;
+    if(!vf_brand_tried){vf_brand_tried=1;vf_brand_home=vita2d_load_PNG_file("app0:data/brand/home.png");}
+    if(vf_brand_home)vita2d_draw_texture_scale(vf_brand_home,RAIL_W/2-19,hy-19,38.f/128.f,38.f/128.f);
+    else nav_symbol(RAIL_W/2,hy,0,COL_WHITE,home_sel?COL_BLURPLE:COL_ELEVATED);''')
+p.write_text(s)

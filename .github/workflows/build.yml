@@ -44,6 +44,10 @@ jobs:
         run: sed -i 's/u"Discord"/u"VitaFlux"/g' upstream/src/ui/inlinekbd.c
       - name: Prepare full upstream UI port
         run: python3 scripts/prepare-port.py && python3 scripts/prepare-vault.py
+      - name: Prepare user-supplied LiveArea artwork
+        run: |
+          sudo apt-get update && sudo apt-get install -y python3-pil
+          /usr/bin/python3 scripts/prepare-livearea.py
       - name: Import complete Phosphor icon library
         run: |
           mkdir -p deps/phosphor
@@ -68,6 +72,9 @@ jobs:
           unzip -Z1 build/VitaFlux.vpk | grep -Fx sce_sys/icon0.png
           unzip -p build/VitaFlux.vpk data/icons/phosphor.bin | cmp - assets/icons/phosphor.bin
           unzip -p build/VitaFlux.vpk sce_sys/icon0.png | cmp - sce_sys/icon0.png
+          for p in sce_sys/pic0.png sce_sys/livearea/contents/bg.png sce_sys/livearea/contents/startup.png sce_sys/livearea/contents/template.xml; do
+            unzip -p build/VitaFlux.vpk "$p" | cmp - "$p"
+          done
           arm_build_id="${GITHUB_SHA:0:12}"
           strings build/vitaflux | grep -F "VitaFlux 01.24 / $arm_build_id"
           (cd build && sha256sum VitaFlux.vpk > VitaFlux.vpk.sha256)

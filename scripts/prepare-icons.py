@@ -20,6 +20,12 @@ for weight in weights:
         if len(data)>65535: raise SystemExit("Oversized icon "+key)
         catalog[key]=data
 required="CHAT_CIRCLE USERS COMPASS NOTEPAD PLUS GEAR MICROPHONE MICROPHONE_SLASH PHONE PHONE_DISCONNECT PUSH_PIN MAGNIFYING_GLASS CARET_LEFT CARET_RIGHT HASH USER SHIELD PAINT_BRUSH MONITOR TRANSLATE CODE SIGN_OUT SMILEY IMAGE AT X LIST TEXT_AA ARROW_DOWN SPEAKER_SLASH SPEAKER_HIGH HEADPHONES HEADPHONES_SLASH STAR STAR_FILL BELL TRAY CAMERA VIDEO FILE PAPERCLIP CHART_BAR CHAT_TEARDROP_TEXT MEGAPHONE FOLDER_OPEN LOCK_KEY USER_SWITCH PENCIL_SIMPLE CHECK CIRCLE_NOTCH ARROW_BEND_UP_LEFT SHARE_FAT TRASH COPY WARNING_CIRCLE WAVEFORM FADERS CLOCK DOWNLOAD UPLOAD GLOBE WRENCH".split()
+# Preserve local custom extensions, e.g. headphones-slash, not present in Core.
+core_count=len(catalog)
+for key in set(required)-catalog.keys():
+    local=Path('upstream/third_party/phosphor')/(key.lower().replace('_','-')+'.svg')
+    if local.is_file():
+        catalog[key]=local.read_text().replace('currentColor','#ffffff').encode('utf-8')
 missing=set(required)-catalog.keys()
 if missing: raise SystemExit("Missing required icons: "+str(missing))
 # Keep the old public names and make all other variants available to C code.
@@ -36,4 +42,4 @@ with (out/"phosphor.bin").open("wb") as pack:
 lic=next((p for p in [root/"LICENSE",root/"LICENSE.md",root/"LICENSE.txt"] if p.is_file()),None)
 if not lic: raise SystemExit("Missing upstream license")
 shutil.copyfile(lic,out/"LICENSE")
-print(f"Packed {len(keys)} SVG variants, {offset} bytes, {len(required)} UI priority IDs.")
+print(f"Packed {core_count} official SVG variants plus {len(keys)-core_count} extensions, {offset} bytes.")

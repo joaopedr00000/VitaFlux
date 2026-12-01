@@ -11,3 +11,5 @@ Port original notification/call sounds, ringback, call controls with explicit bu
 
 ## 01.24 visual system
 Use Phosphor Core 2.1.1 (MIT), the SVG source family used by Fluxer web. All six weights packed with generated native IDs and on-demand 128-cell atlas. Channel list, folders, toolbar, attachments, settings, friends and inbox use semantic icons. No claim that every web feature is available on Vita.
+
+LiveArea uses the three user-supplied images, resized and converted to Vita-compatible indexed PNGs; no generated substitutes. The start gate preserves the original blue Fluxer wordmark, and the background uses the plain black texture. The supplied mark also appears in the app home rail.

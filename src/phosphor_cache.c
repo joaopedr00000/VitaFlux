@@ -19,9 +19,9 @@ static FILE *pack;
 static unsigned clock_id;
 static int ids[SLOTS];
 static unsigned touched[SLOTS];
-static int tried;
+static int tried,usable;
 static int initialize(void){
- if(tried)return atlas&&rast&&pack;
+ if(tried)return usable;
  tried=1;
  pack=fopen("app0:data/icons/phosphor.bin","rb");
  rast=nsvgCreateRasterizer();
@@ -29,7 +29,7 @@ static int initialize(void){
  if(!pack||!rast||!atlas||!vita2d_texture_get_datap(atlas)||vita2d_texture_get_stride(atlas)<CELL*COLS*4)return 0;
  memset(vita2d_texture_get_datap(atlas),0,vita2d_texture_get_stride(atlas)*CELL*ROWS);
  for(int i=0;i<SLOTS;i++)ids[i]=-1;
- return 1;
+ usable=1;return 1;
 }
 static int load_icon(int icon){
  unsigned tick=++clock_id;
