@@ -31,11 +31,13 @@ typedef struct {
  int remote_count;event remote_q[EVENT_MAX];
  unsigned head,count;event events[EVENT_MAX];
  speaker sp[TRACK_MAX];unsigned nsp;
- int joined,added,media,rx_port,tx_port,workers_started;unsigned sent,decoded;
+ int joined,added,media,rx_port,tx_port,workers_started,rtc_started;unsigned sent,decoded;
  char ice[8][768];const char *ice_ptr[8];int ice_n;
  char trackid[40],sid[128];uint32_t ssrc;int last_mute;
 } call;
 extern int vf_rtc_cleanup_checked(void);
+extern int vf_rtc_preload_checked(void);
+void vf_rtc_diag(int stage,int code){console_logf("[rtc] internal stage=%d code=%d",stage,code);}
 static int quarantined;
 static int media_ready,muted=1,deafened=1,ptt,local_speaking,mic_available;
 static unsigned received;
@@ -209,10 +211,14 @@ static void ice_server(call *c,vf_span span){
 static int join(call *c,vf_span body,ws_client *w){
  vf_pb r={.rest=body};int k,participant=0;
  while((k=vf_next(&r))>0){if(r.field==5&&r.wire==2)ice_server(c,r.bytes);if(r.field==2&&r.wire==2&&r.bytes.n)participant=1;}
+ console_logf("[rtc] join parsed participant=%d ice=%d parse=%d",participant,c->ice_n,k);
  if(k<0||!participant)return 0;
+ c->rtc_started=1;
+ int init=vf_rtc_preload_checked();console_logf("[rtc] preload rc=%d",init);if(init<0)return 0;
  rtcConfiguration cfg={0};cfg.iceServers=c->ice_ptr;cfg.iceServersCount=c->ice_n;cfg.certificateType=RTC_CERTIFICATE_ECDSA;cfg.disableAutoNegotiation=true;cfg.forceMediaTransport=true;cfg.mtu=1200;
  for(int i=0;i<2;i++){
-  c->pc[i]=rtcCreatePeerConnection(&cfg);if(c->pc[i]<0)return 0;
+  console_logf("[rtc] peer create begin target=%d",i);
+  c->pc[i]=rtcCreatePeerConnection(&cfg);console_logf("[rtc] peer create target=%d rc=%d",i,c->pc[i]);if(c->pc[i]<0)return 0;
   rtcSetUserPointer(c->pc[i],c);
   if(rtcSetLocalDescriptionCallback(c->pc[i],on_description)<0||rtcSetLocalCandidateCallback(c->pc[i],on_candidate)<0||rtcSetStateChangeCallback(c->pc[i],on_state)<0)return 0;
  }
@@ -268,6 +274,7 @@ static int trickle(call *c,vf_span body){
 static int handle(call *c,ws_client *w,const unsigned char *p,size_t n){
  vf_pb r={.rest={p,n}};int k;
  while((k=vf_next(&r))>0)if(r.wire==2){
+  if(!c->joined||r.field==2||r.field==3||r.field==6||r.field==8)console_logf("[rtc] signal field=%u bytes=%u",r.field,(unsigned)r.bytes.n);
   if(r.field==1&&!c->joined){if(!join(c,r.bytes,w))return 0;}
   else if(r.field==2){if(!desc(c,r.bytes,0))return 0;}
   else if(r.field==3){if(!desc(c,r.bytes,1))return 0;}
@@ -282,17 +289,18 @@ static int spawn(call *c,SceUID *t,const char *name,SceKernelThreadEntry f){
 }
 static void stop_thread(SceUID t){if(t>=0){sceKernelWaitThreadEnd(t,NULL,NULL);sceKernelDeleteThread(t);}}
 int vf_native_voice_run(ws_client *w,int (*alive)(void *),void (*ready)(void *),void *opaque){
- if(quarantined)return -9;
+ if(quarantined){console_logf("[rtc] quarantined; restart required");return -9;}
  call *c=calloc(1,sizeof *c);if(!c)return -1;
  c->pc[0]=c->pc[1]=c->track=c->tx=c->rx=-1;c->mux=sceKernelCreateMutex("vf_rtc",0,0,NULL);if(c->mux<0){free(c);return -1;}
- SAVE(&media_ready,0);SAVE(&muted,1);SAVE(&deafened,1);SAVE(&ptt,0);SAVE(&received,0);rtcInitLogger(RTC_LOG_NONE,NULL);
+ SAVE(&media_ready,0);SAVE(&muted,1);SAVE(&deafened,1);SAVE(&ptt,0);SAVE(&received,0);rtcInitLogger(RTC_LOG_NONE,NULL);rtcSetThreadPoolSize(4);
+ console_logf("[rtc] signaling entered");
  char *buf=NULL;size_t cap=0;int result=-2;unsigned long long deadline=now()+45000,last=now(),ping=now();
  while(alive(opaque)&&!LOAD(&c->overflow)){
   if(!c->media&&now()>deadline){result=-3;break;}
   if(LOAD(&c->st[0])==RTC_FAILED||LOAD(&c->st[1])==RTC_FAILED||LOAD(&c->st[0])==RTC_CLOSED||LOAD(&c->st[1])==RTC_CLOSED||(c->media&&(LOAD(&c->st[0])==RTC_DISCONNECTED||(c->offer_seen&&LOAD(&c->st[1])==RTC_DISCONNECTED)))){result=-4;break;}
   int binary=0,n=ws_recv_ex(w,&buf,&cap,&binary);
-  if(n<0){result=-5;break;}
-  if(n>0){int ok=binary&&handle(c,w,(const unsigned char*)buf,(size_t)n);vf_clear(buf,(size_t)n);if(!ok){result=-6;break;}}
+  if(n<0){console_logf("[rtc] ws receive failed rc=%d",n);result=-5;break;}
+  if(n>0){if(!c->joined)console_logf("[rtc] ws first signal bytes=%d binary=%d",n,binary);int ok=binary&&handle(c,w,(const unsigned char*)buf,(size_t)n);vf_clear(buf,(size_t)n);if(!ok){result=-6;break;}}
   event e;unsigned steps=0;
   while(steps++<EVENT_MAX&&pop(c,&e)){int ok=send_event(w,&e);if(e.field==1||e.field==2)c->described[e.target]=1;clear_event(&e);if(!ok){SAVE(&c->overflow,1);break;}}
   if(c->added&&!c->workers_started&&LOAD(&c->st[0])==RTC_CONNECTED&&rtcIsOpen(c->track)&&(!c->offer_seen||LOAD(&c->st[1])==RTC_CONNECTED)){
@@ -313,8 +321,10 @@ int vf_native_voice_run(ws_client *w,int (*alive)(void *),void (*ready)(void *),
  for(unsigned i=0;i<c->nsp;i++){rtcSetMessageCallback(c->sp[i].id,NULL);rtcDeleteTrack(c->sp[i].id);}
  if(c->track>=0)rtcDeleteTrack(c->track);
  for(int i=0;i<2;i++)if(c->pc[i]>=0)rtcDeletePeerConnection(c->pc[i]);
- int cleanup=vf_rtc_cleanup_checked();
- if(cleanup<0){quarantined=1;vf_clear(c->ice,sizeof c->ice);if(buf){vf_clear(buf,cap);free(buf);}console_logf("[rtc] cleanup timeout; restart required");return -9;}
+ console_logf("[rtc] exit before cleanup result=%d started=%d",result,c->rtc_started);
+ int cleanup=c->rtc_started?vf_rtc_cleanup_checked():0;
+ console_logf("[rtc] cleanup rc=%d",cleanup);
+ if(cleanup<0){quarantined=1;if(buf){vf_clear(buf,cap);free(buf);}console_logf("[rtc] cleanup unconfirmed; restart required");return -9;}
  for(unsigned i=0;i<c->nsp;i++)if(c->sp[i].dec)opus_decoder_destroy(c->sp[i].dec);
  event pending;while(pop(c,&pending))clear_event(&pending);
  for(unsigned i=0;i<EVENT_MAX;i++)clear_event(&c->events[i]);

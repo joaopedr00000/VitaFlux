@@ -6,6 +6,11 @@
 #include <netinet/in.h>
 #include <arpa/inet.h>
 #include <pthread.h>
+#include <psp2/kernel/processmgr.h>
+#include <psp2/kernel/threadmgr.h>
+#include "console.h"
+unsigned long long vf_rtc_clock_ms(void){return sceKernelGetProcessTimeWide()/1000ull;}
+void vf_rtc_delay_ms(unsigned ms){sceKernelDelayThread(ms*1000u);}
 #include <fcntl.h>
 #include <stdarg.h>
 #include <errno.h>
@@ -36,9 +41,9 @@ int ioctl(int fd,unsigned long op,...){
 int __real_pthread_create(pthread_t*,const pthread_attr_t*,void*(*)(void*),void*);
 int __wrap_pthread_create(pthread_t *t,const pthread_attr_t *a,void *(*f)(void*),void *arg){
  /* Preserve caller-specified attributes. Only supply a larger default stack. */
- if(a)return __real_pthread_create(t,a,f,arg);
+ if(a){int r=__real_pthread_create(t,a,f,arg);if(r)console_logf("[rtc] pthread create rc=%d stack=%u",r,0u);return r;}
  pthread_attr_t tmp;int r=pthread_attr_init(&tmp);if(r)return r;
  r=pthread_attr_setstacksize(&tmp,256*1024);
  if(!r)r=__real_pthread_create(t,&tmp,f,arg);
- pthread_attr_destroy(&tmp);return r;
+ pthread_attr_destroy(&tmp);if(r)console_logf("[rtc] pthread create rc=%d stack=%u",r,256u*1024u);return r;
 }

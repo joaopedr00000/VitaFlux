@@ -58,13 +58,32 @@ p=rtc/'src/capi.cpp'
 s=p.read_text()
 a=s.index('void rtcCleanup() {')
 b=s.index('\n}',a)+2
-s=s[:a]+'''extern "C" int vf_rtc_cleanup_checked(void) {
+s=s[:a]+'''extern "C" void vf_rtc_diag(int stage, int code);
+extern "C" unsigned long long vf_rtc_clock_ms(void);
+extern "C" void vf_rtc_delay_ms(unsigned ms);
+extern "C" int vf_rtc_preload_checked(void) {
+    try { rtc::Preload(); return 0; }
+    catch (const std::system_error &e) { vf_rtc_diag(100,e.code().value()); return -2; }
+    catch (const std::bad_alloc &) { vf_rtc_diag(101,0); return -3; }
+    catch (const std::exception &) { vf_rtc_diag(102,0); return -4; }
+    catch (...) { vf_rtc_diag(103,0); return -5; }
+}
+extern "C" int vf_rtc_cleanup_checked(void) {
     try {
         eraseAll();
-        return rtc::Cleanup().wait_for(10s) == std::future_status::ready ? 0 : -1;
-    } catch (...) {
-        return -1;
-    }
+        auto future=rtc::Cleanup();
+        if (!future.valid()) return -2;
+        auto start=vf_rtc_clock_ms();
+        // Poll readiness with the Vita monotonic clock. Avoid libc timed-wait clock assumptions.
+        while (future.wait_for(0ms)!=std::future_status::ready) {
+            if (vf_rtc_clock_ms()-start>=10000) return -1;
+            vf_rtc_delay_ms(20);
+        }
+        future.get();
+        return 0;
+    } catch (const std::system_error &e) { vf_rtc_diag(110,e.code().value()); return -3; }
+      catch (const std::exception &) { vf_rtc_diag(111,0); return -4; }
+      catch (...) { return -5; }
 }
 void rtcCleanup() { (void)vf_rtc_cleanup_checked(); }'''+s[b:]
 p.write_text(s)
@@ -91,3 +110,12 @@ unsigned long mbedtls_timing_get_timer(struct mbedtls_timing_hr_time *val, int r
     return ms > 0xffffffffu ? 0xfffffffful : (unsigned long) ms;
 }
 #elif defined(_WIN32) && !defined(EFIX64) && !defined(EFI32)''')
+
+# Numeric-only instrumentation: never emit exception text, SDP, tokens or IP addresses.
+p=rtc/'src/impl/init.cpp'
+change(p,'namespace rtc::impl {','extern "C" void vf_rtc_diag(int stage, int code);\nnamespace rtc::impl {')
+for i, marker in enumerate(('ThreadPool::Instance().spawn(count);','SctpTransport::Init();','SctpTransport::SetSettings(mCurrentSctpSettings);','DtlsTransport::Init();','DtlsSrtpTransport::Init();','IceTransport::Init();')):
+    change(p,marker,f'vf_rtc_diag({10+i*2},0);\n\t{marker}\n\tvf_rtc_diag({11+i*2},0);')
+# Reject failed SRTP global initialization instead of silently continuing.
+p=rtc/'src/impl/dtlssrtptransport.cpp'
+change(p,'void DtlsSrtpTransport::Init() { srtp_init(); }','void DtlsSrtpTransport::Init() { if (srtp_init()!=srtp_err_status_ok) throw std::runtime_error("SRTP global init failed"); }')
