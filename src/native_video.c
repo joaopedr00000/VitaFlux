@@ -29,7 +29,15 @@
 #define L(p) __atomic_load_n((p),__ATOMIC_ACQUIRE)
 #define S(p,v) __atomic_store_n((p),(v),__ATOMIC_RELEASE)
 static int watching,wanted,active,device,session,cam_stop,cam_track=-1;
-static unsigned epoch,rx_frames,rx_drops,tx_frames;
+static unsigned epoch,rx_frames,rx_drops,tx_frames,rx_bytes,tx_bytes,rx_packets,preview_frames;
+static unsigned diag_tx,diag_rx,diag_frames,diag_aus;
+static uint64_t diag_time;
+void vf_video_diagnostics(void){
+ uint64_t now=sceKernelGetProcessTimeWide(),dt=now-diag_time;unsigned tx=L(&tx_bytes),rx=L(&rx_bytes),f=L(&tx_frames),a=L(&rx_frames);
+ if(diag_time&&dt){console_logf("[video] perf tx_kbps=%u rx_kbps=%u tx_fps10=%u au_fps10=%u packets=%u preview=%u",(unsigned)((uint64_t)(tx-diag_tx)*8000/dt),(unsigned)((uint64_t)(rx-diag_rx)*8000/dt),(unsigned)((uint64_t)(f-diag_frames)*10000000/dt),(unsigned)((uint64_t)(a-diag_aus)*10000000/dt),L(&rx_packets),L(&preview_frames));}
+ diag_time=now;diag_tx=tx;diag_rx=rx;diag_frames=f;diag_aus=a;
+ SceKernelFreeMemorySizeInfo m={0};m.size=sizeof m;if(sceKernelGetFreeMemorySize(&m)>=0)console_logf("[video] memory ram_kib=%u vram_kib=%u",(unsigned)(m.size_user/1024),(unsigned)(m.size_cdram/1024));
+}
 static int modal_visible;
 static vf_video_list roster;
 static SceUID mux=-1,cam_thread=-1;
@@ -75,7 +83,7 @@ static int select_video(const char *sid){
  if(sid&&L(&session)&&vf_video_list_select(&roster,sid)){
   assembler=calloc(1,sizeof *assembler);pending=malloc(VF_AU_MAX);
   if(assembler&&pending){S(&watching,1);ok=1;if(preview)drop_preview_locked();}
-  else stop_rx_locked();
+  else {console_logf("[video] viewer allocation failed");stop_rx_locked();}
  }
  unlock_video();return ok;
 }
@@ -92,12 +100,13 @@ void vf_video_track(const char *sid,int tr,int pt){
 }
 void vf_video_begin(void){
  if(mux<0)mux=sceKernelCreateMutex("vf_video",0,0,NULL);
- S(&wanted,0);S(&active,0);S(&device,0);S(&modal_visible,0);S(&rx_frames,0);S(&rx_drops,0);S(&tx_frames,0);
+ S(&wanted,0);S(&active,0);S(&device,0);S(&modal_visible,0);S(&rx_frames,0);S(&rx_drops,0);S(&tx_frames,0);S(&rx_bytes,0);S(&tx_bytes,0);S(&rx_packets,0);S(&preview_frames,0);diag_time=0;diag_tx=diag_rx=diag_frames=diag_aus=0;
  if(lock_video()){stop_rx_locked();drop_preview_locked();memset(&roster,0,sizeof roster);unlock_video();}S(&session,1);
 }
 void vf_video_packet(int tr,const char *p,int n,void *arg){
  (void)arg;if(n<12||!L(&session)||!L(&watching)||!lock_video())return;
  if(tr==rx_track&&rx_pt>=0&&L(&watching)&&assembler&&pending){
+  __atomic_add_fetch(&rx_packets,1,__ATOMIC_RELAXED);__atomic_add_fetch(&rx_bytes,(unsigned)n,__ATOMIC_RELAXED);
   vf_span b;uint16_t seq;uint32_t ts;const unsigned char *raw=(const unsigned char*)p;
   if(vf_rtp_payload(raw,(size_t)n,(unsigned)rx_pt,&b,&seq)){
    ts=((uint32_t)raw[4]<<24)|((uint32_t)raw[5]<<16)|((uint32_t)raw[6]<<8)|raw[7];
@@ -121,7 +130,7 @@ static void preview_capture(const unsigned char *raw){
   if(!preview)preview=malloc(PREVIEW_BYTES);
   if(preview){for(unsigned y=0;y<PH;y++)for(unsigned x=0;x<PW;x++)preview[y*PW+x]=raw[(y*2)*CW+x*2];
    for(unsigned k=0;k<2;k++)for(unsigned y=0;y<PH/2;y++)for(unsigned x=0;x<PW/2;x++)preview[PY+k*PY/4+y*(PW/2)+x]=raw[CY+k*CY/4+y*CW+x*2];
-   preview_serial++;}
+   preview_serial++;__atomic_add_fetch(&preview_frames,1,__ATOMIC_RELAXED);}
  }else if(preview)drop_preview_locked();
  unlock_video();
 }
@@ -155,7 +164,7 @@ static int camera_worker(SceSize argc,void *arg){
   if(rc||len<=0||len>256*1024){console_logf("[video] encode rc=%d",rc);break;}
   if(L(&cam_stop)||!L(&wanted)||!L(&session))break;
   uint32_t ts=start_ts+(uint32_t)((now-base)*90/1000);
-  if(rtcSetTrackRtpTimestamp(tr,ts)>=0&&rtcSendMessage(tr,(const char*)coded,len)>=0){S(&active,1);__atomic_add_fetch(&tx_frames,1,__ATOMIC_RELAXED);force_key=0;}else force_key=1;
+  if(rtcSetTrackRtpTimestamp(tr,ts)>=0&&rtcSendMessage(tr,(const char*)coded,len)>=0){S(&active,1);__atomic_add_fetch(&tx_frames,1,__ATOMIC_RELAXED);__atomic_add_fetch(&tx_bytes,(unsigned)len,__ATOMIC_RELAXED);force_key=0;}else force_key=1;
  }
  done:S(&active,0);S(&wanted,0);if(lock_video()){drop_preview_locked();unlock_video();}if(started)sceCameraStop(dev);if(opened)sceCameraClose(dev);free(enc);free(scratch);if(mem>=0)sceKernelFreeMemBlock(mem);
  console_logf("[video] camera end frames=%u",L(&tx_frames));return 0;
@@ -237,7 +246,7 @@ static void video_modal(const char *initial_uid){
    if(sel<offset)offset=sel;if(sel>=offset+6)offset=sel-5;
    if((press&SCE_CTRL_CROSS)&&list.count&&select_video(list.items[sel].sid)){snprintf(focus_sid,sizeof focus_sid,"%s",list.items[sel].sid);focused=1;gen=~0u;blocked=0;}
   }
-  if(focused&&!au){au=malloc(VF_AU_MAX);if(!au){select_video(NULL);focus_sid[0]=0;focused=0;}}
+  if(focused&&!au){au=malloc(VF_AU_MAX);if(!au){console_logf("[video] viewer allocation failed");select_video(NULL);focus_sid[0]=0;focused=0;}}
   if(focused&&au){
    unsigned g=gen;size_t n=take_au(au,&g);
    if(g!=gen){decoder_close(&d);gen=g;blocked=0;memset(&source,0,sizeof source);fps=0;last_shown=shown;sample=sceKernelGetProcessTimeWide();}
@@ -260,7 +269,7 @@ static void video_modal(const char *initial_uid){
     if(preview&&local_serial!=preview_serial){memcpy(local,preview,PREVIEW_BYTES);local_serial=preview_serial;changed=1;}
     unlock_video();
    }
-   if(changed){
+   if(changed||(local&&local_serial!=~0u&&!self_tex)){
     if(!self_tex)self_tex=vita2d_create_empty_texture(PW,PH);
     if(self_tex){
      vita2d_wait_rendering_done();unsigned char *dst=vita2d_texture_get_datap(self_tex);unsigned stride=vita2d_texture_get_stride(self_tex);
@@ -295,14 +304,14 @@ static void video_modal(const char *initial_uid){
   }else{
    ui_text_clip(24,220,FS_BODY,COL_TEXT_MUTED,L(&wanted)?TR("Starting camera...","Iniciando câmera..."):TR("No remote cameras. Square: turn your camera on.","Nenhuma câmera remota. Quadrado: ligue sua câmera."),912);
   }
-  uint64_t t=sceKernelGetProcessTimeWide();if(t-sample>=1000000){fps=(unsigned)((shown-last_shown)*1000000ull/(t-sample));last_shown=shown;sample=t;}
+  uint64_t t=sceKernelGetProcessTimeWide();if(t-sample>=1000000){fps=(unsigned)((shown-last_shown)*1000000ull/(t-sample));if(focused)console_dbgf("[video] display fps=%u width=%u height=%u",fps,(unsigned)d.w,(unsigned)d.h);last_shown=shown;sample=t;}
   char info[192];snprintf(info,sizeof info,"360p30 | %ux%u > %dx%d %u fps | %u remote | CAM %s",source.w,source.h,d.w,d.h,fps,list.count,L(&active)?(L(&device)?"REAR":"FRONT"):L(&wanted)?"STARTING":"OFF");
   ui_text_clip(16,454,FS_TINY,COL_TEXT_MUTED,info,930);
   const char *labels[]={L(&wanted)?TR("Square: Camera off","Quadrado: Desligar"):TR("Square: Camera on","Quadrado: Ligar"),TR("Triangle: Switch","Triângulo: Trocar"),focused?TR("Back to list","Voltar à lista"):TR("X: Watch","X: Assistir"),TR("O: Back","O: Voltar")};
   for(int i=0;i<4;i++){ui_rounded_rect(i*240+4,474,232,60,8,COL_ELEVATED);ui_text_clip(i*240+12,494,FS_SMALL,COL_TEXT_BRIGHT,labels[i],216);}
   vita2d_end_drawing();vita2d_swap_buffers();sceDisplayWaitVblankStart();
  }
- S(&modal_visible,0);S(&wanted,0);select_video(NULL);if(lock_video()){drop_preview_locked();unlock_video();}
+ S(&modal_visible,0);select_video(NULL);if(lock_video()){drop_preview_locked();unlock_video();}
  decoder_close(&d);vita2d_wait_rendering_done();if(self_tex)vita2d_free_texture(self_tex);free(local);free(au);
  console_logf("[video] viewer end frames=%u drops=%u errors=%u",shown,L(&rx_drops),errors);
 }
