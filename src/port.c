@@ -1,3 +1,4 @@
+#include "call_reconnect.h"
 /* REST adapter for the original ThePurpleChat browser ABI. No Discord transport. */
 #include "fluxer.h"
 #include "api/discord.h"
@@ -421,7 +422,7 @@ static int gateway_worker(SceSize n,void *arg){
     if(ready&&gw_drain(w)<0)break;
     if(!bytes)sceKernelDelayThread(40000);
    }
-   int code=ws_last_close_code(w);if(code==4004)__atomic_store_n(&gw_auth_bad,1,__ATOMIC_RELEASE);vf_voice_disconnect();ws_close(w);if(buf){vf_clear(buf,cap);free(buf);}console_logf("[gateway] closed code=%d",code);
+   int code=ws_last_close_code(w);if(code==4004)__atomic_store_n(&gw_auth_bad,1,__ATOMIC_RELEASE);__atomic_store_n(&gw_ready,0,__ATOMIC_RELEASE);vf_voice_disconnect();ws_close(w);if(buf){vf_clear(buf,cap);free(buf);}console_logf("[gateway] closed code=%d",code);
    if(code==4004){__atomic_store_n(&gw_auth_bad,1,__ATOMIC_RELEASE);break;}
   }
   __atomic_store_n(&gw_ready,0,__ATOMIC_RELEASE);__atomic_store_n(&gw_state,0,__ATOMIC_RELEASE);
@@ -610,9 +611,9 @@ static void *vl_probe_worker(void *arg){
  vl_lock();vl_probe_busy=0;
  if(result==-9){vf_switch_cleanup_failed(&vl_switch);console_logf("[voice] switch blocked by cleanup");}
  if(vl_epoch==job->epoch&&(vl_state==VL_PROBE||vl_state==VL_SIGNAL_OK)){
-  if((result==-4||result==-5||result==-8)&&!vl_switch.pending&&!vl_switch.blocked&&vl_retry_count<3&&(vl_state==VL_SIGNAL_OK||vl_retry_count)){
+  if((result==-3||result==-4||result==-5||result==-8)&&!vl_switch.pending&&!vl_switch.blocked&&vl_retry_count<VF_RECONNECT_MAX&&(vl_state==VL_SIGNAL_OK||vl_state==VL_PROBE)){
    vf_call_target target={0};cp(target.channel,24,vl_channel);cp(target.guild,24,vl_guild);cp(target.me,24,vl_me);target.outgoing=0;
-   if(vf_switch_queue(&vl_switch,&target)){vl_retry_at=gw_now()+(2000ull<<vl_retry_count++);vl_state=VL_LEAVING;vl_pending=2;vl_deadline=gw_now()+10000;console_logf("[voice] reconnect queued attempt=%u",vl_retry_count);}
+   if(vf_switch_queue(&vl_switch,&target)){vl_retry_at=gw_now()+vf_reconnect_delay(vl_retry_count++);vl_state=VL_LEAVING;vl_pending=2;vl_deadline=gw_now()+10000;console_logf("[voice] reconnect queued attempt=%u",vl_retry_count);}
   }else{vl_state=VL_FAILED;vl_deadline=gw_now()+5000;}
  }
  vl_unlock();vf_clear(job,sizeof *job);free(job);return NULL;
@@ -668,7 +669,7 @@ static int vf_voice_drain(ws_client *w){
  vf_call_target next={0};
  if(vf_switch_take(&vl_switch,vl_state==VL_IDLE,!vl_is_ready()||vl_probe_busy||gw_now()<vl_retry_at,&next)){vl_begin(&next);console_logf("[voice] switch starting outgoing=%d",next.outgoing);}
  if(vl_state!=VL_IDLE&&gw_now()>=vl_deadline){if(vl_state==VL_JOINING||vl_state==VL_PROBE)console_logf("[voice] lab timeout");vl_pending=2;vl_state=VL_LEAVING;}
- if(vl_state==VL_SIGNAL_OK&&vf_native_voice_ready()){m=vf_native_voice_muted();d=vf_native_voice_deafened();v=vf_video_camera_active();flags=vl_flags_dirty||m!=vl_last_mute||d!=vl_last_deaf||v!=vl_last_video;vl_flags_dirty=0;vl_last_mute=m;vl_last_deaf=d;vl_last_video=v;}
+ if(vl_state==VL_SIGNAL_OK&&vf_native_voice_ready()){if(vl_retry_count&&vl_clock&&gw_now()-vl_clock>=30000){vl_retry_count=0;vl_retry_at=0;}m=vf_native_voice_muted();d=vf_native_voice_deafened();v=vf_video_camera_active();flags=vl_flags_dirty||m!=vl_last_mute||d!=vl_last_deaf||v!=vl_last_video;vl_flags_dirty=0;vl_last_mute=m;vl_last_deaf=d;vl_last_video=v;}
  cmd=vl_pending;vl_pending=0;epoch=vl_epoch;ring=vl_outgoing;cp(cid,sizeof cid,vl_channel);cp(gid,sizeof gid,vl_guild);cp(conn,sizeof conn,vl_conn);cp(decline,sizeof decline,vl_decline);vl_decline[0]=0;vl_unlock();
  if(*decline){int rc=vl_ring(decline,1,1);console_logf("[voice] decline HTTP=%d",rc);}
  if(cmd==1){
@@ -684,17 +685,17 @@ static int vf_voice_drain(ws_client *w){
   json_t *d=json_pack("{s:o,s:n,s:b,s:b}","guild_id",*conn&&*gid?json_string(gid):json_null(),"channel_id","self_mute",1,"self_deaf",1);
   if(d&&*conn)json_object_set_new(d,"connection_id",json_string(conn));
   int rc=ws_json(w,json_pack("{s:i,s:o}","op",4,"d",d));console_logf("[voice] leave command rc=%d",rc);
-  vl_lock();int stop=vl_ring_sent&&vl_epoch==epoch;if(vl_epoch==epoch){if(rc<0)vf_switch_cancel(&vl_switch);vl_reset();}vl_unlock();
+  vl_lock();int stop=vl_ring_sent&&vl_epoch==epoch;if(vl_epoch==epoch){if(rc<0&&!vl_retry_count)vf_switch_cancel(&vl_switch);vl_reset();}vl_unlock();
   if(stop){int h=vl_ring(cid,1,0);if(h==404)console_logf("[voice] ring already ended");else console_logf("[voice] stop ring HTTP=%d",h);}return rc;
  }
  return 0;
 }
 static void vf_voice_disconnect(void){vf_native_voice_mute(1);vf_native_voice_deafen(1);console_logf("[voice] gateway reset");if(gw_commands<0)return;vl_lock();
  if(__atomic_load_n(&gw_auth_bad,__ATOMIC_ACQUIRE)||!__atomic_load_n(&gw_run,__ATOMIC_ACQUIRE)){vf_switch_cancel(&vl_switch);vl_retry_count=0;vl_retry_at=0;}
- else if(vl_state==VL_SIGNAL_OK&&!vl_switch.pending&&!vl_switch.blocked&&vl_retry_count<3){
+ else if((vl_state==VL_QUEUED||vl_state==VL_JOINING||vl_state==VL_PROBE||vl_state==VL_SIGNAL_OK)&&!vl_switch.pending&&!vl_switch.blocked&&vl_retry_count<VF_RECONNECT_MAX){
   vf_call_target target={0};cp(target.channel,24,vl_channel);cp(target.guild,24,vl_guild);cp(target.me,24,vl_me);
-  if(vf_switch_queue(&vl_switch,&target)){vl_retry_at=gw_now()+(2000ull<<vl_retry_count++);console_logf("[voice] reconnect queued attempt=%u",vl_retry_count);}
- }else if(!vl_retry_count)vf_switch_cancel(&vl_switch);
+  if(vf_switch_queue(&vl_switch,&target)){vl_retry_at=gw_now()+vf_reconnect_delay(vl_retry_count++);console_logf("[voice] reconnect queued attempt=%u",vl_retry_count);}
+ }else if(!vl_switch.pending){vf_switch_cancel(&vl_switch);vl_retry_at=0;vl_retry_count=0;}
  vl_reset();vf_roster_clear(&gw_roster);vl_incoming[0]=vl_decline[0]=0;vl_unlock();}
 
 static void vf_voice_error(json_t *d){

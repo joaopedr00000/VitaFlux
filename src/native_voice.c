@@ -1,3 +1,4 @@
+#include "call_reconnect.h"
 #include "native_voice.h"
 #include "native_video.h"
 #include "video_360.h"
@@ -503,10 +504,12 @@ int vf_native_voice_run(ws_client *w,int (*alive)(void *),void (*ready)(void *),
  c->pc[0]=c->pc[1]=c->track=c->tx=c->rx=c->video_track=-1;c->mux=sceKernelCreateMutex("vf_rtc",0,0,NULL);if(c->mux<0){free(c);return -1;}
  SAVE(&media_ready,0);SAVE(&muted,1);SAVE(&deafened,1);SAVE(&ptt,0);SAVE(&received,0);SAVE(&signal_rtt,-1);peer_reset();vf_video_begin();rtcInitLogger(RTC_LOG_NONE,NULL);
  console_logf("[rtc] signaling entered");
- char *buf=NULL;size_t cap=0;int result=-2;unsigned long long deadline=now()+45000,last=now(),ping=now();
+ char *buf=NULL;size_t cap=0;int result=-2;unsigned long long deadline=now()+45000,last=now(),ping=now(),disconnected_since=0;
  while(alive(opaque)&&!LOAD(&c->overflow)){
   if(!c->media&&now()>deadline){result=-3;break;}
-  if(LOAD(&c->st[0])==RTC_FAILED||LOAD(&c->st[1])==RTC_FAILED||LOAD(&c->st[0])==RTC_CLOSED||LOAD(&c->st[1])==RTC_CLOSED||(c->media&&(LOAD(&c->st[0])==RTC_DISCONNECTED||(c->offer_seen&&LOAD(&c->st[1])==RTC_DISCONNECTED)))){result=-4;break;}
+  if(LOAD(&c->st[0])==RTC_FAILED||LOAD(&c->st[1])==RTC_FAILED||LOAD(&c->st[0])==RTC_CLOSED||LOAD(&c->st[1])==RTC_CLOSED){result=-4;break;}
+  int disconnected=c->media&&(LOAD(&c->st[0])==RTC_DISCONNECTED||(c->offer_seen&&LOAD(&c->st[1])==RTC_DISCONNECTED));
+  if(disconnected){if(!disconnected_since){disconnected_since=now();console_logf("[rtc] disconnect grace started");}else if(vf_rtc_disconnected_expired(now(),disconnected_since)){result=-4;break;}}else if(disconnected_since){disconnected_since=0;console_logf("[rtc] disconnect recovered");}
   int binary=0,n=ws_recv_ex(w,&buf,&cap,&binary);
   if(n<0){console_logf("[rtc] ws receive failed rc=%d",n);result=-5;break;}
   if(n>0){if(!c->joined)console_logf("[rtc] ws first signal bytes=%d binary=%d",n,binary);int ok=binary&&handle(c,w,(const unsigned char*)buf,(size_t)n);vf_clear(buf,(size_t)n);if(!ok){result=-6;break;}}
@@ -520,7 +523,7 @@ int vf_native_voice_run(ws_client *w,int (*alive)(void *),void (*ready)(void *),
   if(!request_audio_subscriptions(c,w)){result=-8;break;}
   video_pump(c,w);
   if(c->media){int m=LOAD(&muted)||LOAD(&deafened);if(m!=c->last_mute){unsigned char b[160];vf_writer x={b,0,sizeof b,1};vf_put_text(&x,1,c->sid);vf_put_num(&x,2,m);if(!x.ok||!vf_rtc_send_signal(w,5,b,x.n)){result=-8;break;}c->last_mute=m;}}
-  if(c->media&&now()-last>=5000){last=now();console_logf("[rtc] packets tx=%u rx=%u",LOAD(&c->sent),LOAD(&received));console_logf("[rtc] audio controls mute=%d deaf=%d ptt=%d mic=%d",LOAD(&muted),LOAD(&deafened),vf_native_voice_ptt_blocked(),LOAD(&mic_available));console_logf("[rtc] audio capture=%u inbound=%u rejected=%u",LOAD(&c->captured),LOAD(&c->rtp_in),LOAD(&c->rtp_rejected));console_logf("[rtc] rejects header=%u type=%u red=%u size=%u opus=%u decode=%u red_ok=%u",LOAD(&c->rtp_header),LOAD(&c->rtp_type),LOAD(&c->rtp_red),LOAD(&c->rtp_size),LOAD(&c->rtp_opus),LOAD(&c->rtp_decode),LOAD(&c->rtp_red_ok));}
+  if(c->media&&now()-last>=5000){last=now();vf_video_diagnostics();console_logf("[rtc] packets tx=%u rx=%u",LOAD(&c->sent),LOAD(&received));console_logf("[rtc] audio controls mute=%d deaf=%d ptt=%d mic=%d",LOAD(&muted),LOAD(&deafened),vf_native_voice_ptt_blocked(),LOAD(&mic_available));console_logf("[rtc] audio capture=%u inbound=%u rejected=%u",LOAD(&c->captured),LOAD(&c->rtp_in),LOAD(&c->rtp_rejected));console_logf("[rtc] rejects header=%u type=%u red=%u size=%u opus=%u decode=%u red_ok=%u",LOAD(&c->rtp_header),LOAD(&c->rtp_type),LOAD(&c->rtp_red),LOAD(&c->rtp_size),LOAD(&c->rtp_opus),LOAD(&c->rtp_decode),LOAD(&c->rtp_red_ok));}
   if(now()-ping>=5000){ping=now();c->ping_sent=ping;unsigned char b[16];vf_writer x={b,0,sizeof b,1};vf_put_num(&x,14,ping);if(!x.ok||ws_send_binary(w,b,(int)x.n)<0)break;}
   sceKernelDelayThread(10000);
  }

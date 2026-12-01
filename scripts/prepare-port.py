@@ -52,13 +52,36 @@ p.write_text(s)
 p=root/'ui/imagecache.c'
 s=p.read_text()
 s=s.replace('int rc = https_get_mbedtls(url, s_cacert, out, outn, &code, IMG_MAX_BYTES);','''char preview[2304];const char *target=url;
-    if(strstr(url,"/attachments/")||strstr(url,"/external/")){
-        int n=snprintf(preview,sizeof preview,"%s%swidth=320&format=webp&animated=true",url,strchr(url,'?')?"&":"?");
+    if(vf_public_media_url(url)&&(strstr(url,"/attachments/")||strstr(url,"/external/")||strstr(url,"/banners/")||strstr(url,"/splashes/"))){
+        int n=snprintf(preview,sizeof preview,"%s%swidth=320&height=320&format=webp&animated=true",url,strchr(url,'?')?"&":"?");
         if(n>0&&n<(int)sizeof preview)target=preview;
     }
     int rc = https_get_mbedtls(target, s_cacert, out, outn, &code, IMG_MAX_BYTES);
     if(rc!=0&&target!=url){free(*out);*out=NULL;*outn=0;rc=https_get_mbedtls(url,s_cacert,out,outn,&code,IMG_MAX_BYTES);}''')
 s=s.replace('if(s_run&&!imagecache_paused())made = decode_to_rgba(&s_cache[idx], bytes, n);','if(s_run&&!imagecache_paused())made = decode_to_rgba(&s_cache[idx], bytes, n);\n            console_dbgf("[img] decode result=%d bytes=%d",made,n);')
+# Decode still WebP directly to a bounded preview; avoid allocating a full
+# oversized canvas for a still. Animated images keep the existing frame cap.
+s=s.replace('#include "ui/imagecache.h"','#include "ui/imagecache.h"\n#include <webp/decode.h>',1)
+key='    WebPData wd = { bytes, (size_t)nb };'
+assert key in s
+s=s.replace(key,'''    WebPDecoderConfig cfg;
+    if (!WebPInitDecoderConfig(&cfg) || WebPGetFeatures(bytes, (size_t)nb, &cfg.input)!=VP8_STATUS_OK) return 0;
+    if(cfg.input.width<1||cfg.input.height<1||cfg.input.width>8192||cfg.input.height>8192)return 0;
+    if(!cfg.input.has_animation){
+        int w=cfg.input.width,h=cfg.input.height;
+        if(w>320||h>320){if(w>=h){h=h*320/w;w=320;}else{w=w*320/h;h=320;}if(w<1)w=1;if(h<1)h=1;}
+        unsigned char *px=malloc((size_t)w*h*4);if(!px)return 0;
+        cfg.options.use_scaling=(w!=cfg.input.width||h!=cfg.input.height);
+        cfg.options.scaled_width=w;cfg.options.scaled_height=h;
+        cfg.output.colorspace=MODE_RGBA;cfg.output.is_external_memory=1;
+        cfg.output.u.RGBA.rgba=px;cfg.output.u.RGBA.stride=w*4;cfg.output.u.RGBA.size=(size_t)w*h*4;
+        VP8StatusCode status=WebPDecode(bytes,(size_t)nb,&cfg);WebPFreeDecBuffer(&cfg.output);
+        if(status!=VP8_STATUS_OK){free(px);return 0;}
+        e->rgba=px;e->rgba_w=w;e->rgba_h=h;e->rgba_n=1;e->rgba_delay[0]=0;return 1;
+    }
+    if(cfg.input.width>1024||cfg.input.height>1024)return 0;
+    WebPData wd = { bytes, (size_t)nb };''',1)
+s=s.replace('if (pend < 3) break;','if (pend < 1) break;')
 p.write_text(s)
 
 # Give recording an explicit composer button and isolate modal hit testing.

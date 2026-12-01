@@ -343,15 +343,16 @@ static int do_request_ex(const char *method, const char *url, const char *cacert
         if(progress&&!progress(code==200&&hdr_len?n-hdr_len:0,code==200&&expected>0?(int)expected:0))break;
         if (n + 4096 > cap) {
             if (cap >= max_bytes + 65536) break;
-            int next = cap * 2;
+            int next = cap + (cap < 65536 ? cap : 65536);
             if (next > max_bytes + 65536) next = max_bytes + 65536;
             unsigned char *q = realloc(resp, (size_t)next + 1);
-            if (!q) break;
+            if (!q) {console_logf("[https] response allocation failed bytes=%u",(unsigned)next);break;}
             resp = q; cap = next;
         }
         int r = mbedtls_ssl_read(&ssl, resp + n, cap - n);
         if (r == MBEDTLS_ERR_SSL_WANT_READ || r == MBEDTLS_ERR_SSL_WANT_WRITE) continue;
         if (r <= 0) {
+            if(r<0&&r!=MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY)console_logf("[https] response read rc=%d",r);
             if (hdr_len && !chunked && expected < 0 && (r == 0 || r == MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY)) complete = 1;
             break;
         }
@@ -365,7 +366,7 @@ static int do_request_ex(const char *method, const char *url, const char *cacert
             chunked = mem_ci_has((char*)resp, hdr_len, "transfer-encoding: chunked") ||
                       mem_ci_has((char*)resp, hdr_len, "transfer-encoding:chunked");
             if (code == 204 || code == 304 || !strcmp(method, "HEAD")) { complete = 1; n = hdr_len; break; }
-            if (!chunked && expected > max_bytes) break;
+            if (!chunked && expected > max_bytes) {console_logf("[https] response exceeds limit bytes=%ld limit=%d",expected,max_bytes);break;}
         }
         if (chunked) {
             int q = chunks_complete(resp + hdr_len, n - hdr_len);
