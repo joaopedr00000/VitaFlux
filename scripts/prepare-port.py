@@ -341,3 +341,14 @@ s=s.replace(old_label,new_label)
 # Keep call switch accessible with touch and show the call controls immediately.
 s=s.replace('else {s_call_panel=false;s_call_hang_armed=0;s_want_bottom=true;}','else {s_call_panel=true;s_call_controls=false;s_call_hang_armed=0;s_want_bottom=true;}')
 p.write_text(s)
+
+# 01.31 video API still respects the Fluxer media allowlist and existing cap.
+p=root/'media/video_player.c'
+s=p.read_text()
+s=s.replace('static int video_play_internal(const char *url,const char *cacert_path,int can_download)\n{','static int video_play_internal(const char *url,const char *cacert_path,int can_download)\n{\n    if(!vf_media_url(url))return -2;\n    vita2d_wait_rendering_done();')
+p.write_text(s)
+p=root/'ui/browser.c'
+s=p.read_text().replace('"tpc_download"','"vf_download"')
+# Preserve the user-facing hint for screen unlock.
+s=s.replace('TR("Lock screen","Bloquear tela")','TR("Lock (hold START to unlock)","Bloquear (START desbloqueia)")')
+p.write_text(s)

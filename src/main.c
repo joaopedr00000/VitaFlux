@@ -158,7 +158,13 @@ int main(void){
  if(vita2d_init_advanced_with_msaa(16*1024*1024,SCE_GXM_MULTISAMPLE_2X)<0){console_logf("[gpu] init failed");return 1;}
  console_logf("[gpu] pool=16 MiB MSAA=2x");char a[256],b[256],c[256];net_app_path(a,sizeof a,"data/fonts/Inter-Regular.ttf");net_app_path(b,sizeof b,"data/fonts/Inter-SemiBold.ttf");net_app_path(c,sizeof c,"data/emoji_atlas.png");if(!ui_init(a,b,c)){vita2d_fini();return 1;}
  settings_load();sounds_init();if(!unlock_app()){sceKernelExitProcess(0);return 0;}vault_ok=startup_vault();int add=take_add_account();console_logf("[vault] open result=%d",vault_ok);if(!add&&vault_ok&&tokenstore_load(s.token,sizeof s.token)&&vf_token(s.token)){snprintf(status,sizeof status,"Restoring saved session...");}else{vf_clear(s.token,sizeof s.token);if(!vault_ok)snprintf(status,sizeof status,"Storage unavailable; login may be temporary");}int net=net_init();console_logf("[net] init=%d",net);if(net<0)snprintf(status,sizeof status,"Network init failed");unsigned prev=0;int run=1;int down=0,sx=0,sy=0,py=0,drag=0;sceCtrlSetSamplingMode(SCE_CTRL_MODE_ANALOG);sceTouchSetSamplingState(SCE_TOUCH_PORT_FRONT,SCE_TOUCH_SAMPLING_STATE_START);
+ int call_locked=0,call_guard=0;uint64_t power_next=0,unlock_start=0;
  while(run){SceCtrlData p={0};sceCtrlPeekBufferPositive(0,&p,1);unsigned e=p.buttons&~prev;prev=p.buttons;
+ uint64_t power_now=sceKernelGetSystemTimeWide();
+ if(stage==2&&voice_active()){if(power_now>=power_next){sceKernelPowerTick(SCE_KERNEL_POWER_TICK_DISABLE_AUTO_SUSPEND);power_next=power_now+10000000ULL;}}else power_next=0;
+ if(stage==2&&browser_wants_call_screen_lock()&&voice_media_ready()&&!browser_video_modal_active()&&!inlinekbd_active()){call_locked=1;unlock_start=0;down=0;voice_audio_ptt_set(0);vita2d_start_drawing();vita2d_clear_screen();vita2d_draw_rectangle(0,0,960,544,0xff000000);vita2d_end_drawing();vita2d_swap_buffers();scePowerRequestDisplayOff();}
+ if(call_locked){voice_audio_ptt_set(0);down=0;if(p.buttons&SCE_CTRL_START){if(!unlock_start)unlock_start=power_now;}else unlock_start=0;if(!voice_active()||(unlock_start&&power_now-unlock_start>=1000000ULL)){call_locked=0;call_guard=1;scePowerRequestDisplayOn();browser_notify(TR("Screen unlocked","Tela desbloqueada"));}else{sceKernelDelayThread(20000);continue;}}
+ if(call_guard){SceTouchData lt={0};int held=sceTouchPeek(SCE_TOUCH_PORT_FRONT,&lt,1)>0&&lt.reportNum>0;if(!p.buttons&&!held)call_guard=0;down=0;voice_audio_ptt_set(0);sceKernelDelayThread(20000);continue;}
  if(stage<2){if(e&SCE_CTRL_CIRCLE){if(stage==1||auth_thread>=0)cancel();else run=0;}else if(e&SCE_CTRL_CROSS){auth_auto=1;auth_next=0;}if(net>=0)auth_tick();}
  else{
  store_lock();int ready=store_ready();store_unlock();

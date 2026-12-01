@@ -1,6 +1,7 @@
 #include <mbedtls/platform_util.h>
 /* Adapted from ThePurpleChat/Cordless (MIT), see LICENSE. */
 #include "media_policy.h"
+#include "media/download_policy.h"
 #include "tls/https_get.h"
 #include "console.h"
 
@@ -181,14 +182,15 @@ static void collect_cookies(const char *hdr, int hdr_len, char *jar, size_t cap)
 
 // Core HTTPS request. `follow` chases 3xx as GET; `only_200` returns a body only on
 // 200 (else any status with a body); `cookie_jar`, if set, collects Set-Cookie pairs.
-static int do_request(const char *method, const char *url, const char *cacert_path,
+static int do_request_ex(const char *method, const char *url, const char *cacert_path,
                       const char *const *headers, const unsigned char *body, int body_len,
                       unsigned char **out, int *out_len, long *http_code,
                       int max_bytes, int depth, int follow, int only_200,
                       char *cookie_jar, size_t cookie_cap,https_update_progress progress,
-                      https_body_reader reader,https_body_progress sent_cb,void *reader_ctx)
+                      https_body_reader reader,https_body_progress sent_cb,void *reader_ctx,https_file_sink sink,https_file_progress file_progress,void *file_ctx)
 {
-    if (depth > 5 || max_bytes <= 0 || max_bytes > 0x3FFFFFFF) return -1;
+    if (depth > 5 || max_bytes < 0 || (!sink&&!max_bytes) || max_bytes > 0x3FFFFFFF) return -1;
+    if(sink&&(!download_url_ok(url)||follow||strcmp(method,"GET")||!file_progress||!file_progress(file_ctx,0,max_bytes)))return -1;
     if(follow&&!progress&&!vf_public_media_url(url)){console_logf("[media] request blocked");return -1;}
     if (!url || strpbrk(url, "\r\n\t ")) return -1;
     if(reader&&(follow||body||body_len<=0||strcmp(method,"POST")))return -1;
@@ -299,6 +301,38 @@ static int do_request(const char *method, const char *url, const char *cacert_pa
         free(chunk);if(sent!=body_len)goto done;
     }
 
+    /* File transfers use fixed memory and the exact original attachment size.
+     * Refuse unexpected transfer/content encoding rather than save wrong bytes. */
+    if(sink){
+        unsigned char *block=malloc(65537);if(!block)goto done;
+        int used=0,hlen=0,received=0;long code=0;
+        unsigned long long until=deadline_ms()+300000ULL;
+        while(!hlen&&used<65536&&deadline_ms()<until&&file_progress(file_ctx,0,max_bytes)){
+            int r=mbedtls_ssl_read(&ssl,block+used,65536-used);
+            if(r==MBEDTLS_ERR_SSL_WANT_READ||r==MBEDTLS_ERR_SSL_WANT_WRITE)continue;
+            if(r<=0)break;
+            used+=r;block[used]=0;hlen=header_length(block,used);
+        }
+        if(hlen&&sscanf((char*)block,"HTTP/%*d.%*d %ld",&code)==1){
+            if(http_code)*http_code=code;
+            int body_n=used-hlen;
+            if(code==200&&content_length(block,hlen)==max_bytes&&
+               !mem_ci_has((char*)block,hlen,"transfer-encoding:")&&
+               !mem_ci_has((char*)block,hlen,"content-encoding:")&&body_n<=max_bytes&&
+               (!body_n||sink(file_ctx,block+hlen,body_n))){
+                received=body_n;
+                while(received<max_bytes&&deadline_ms()<until&&file_progress(file_ctx,received,max_bytes)){
+                    int want=max_bytes-received;if(want>16384)want=16384;
+                    int r=mbedtls_ssl_read(&ssl,block,want);
+                    if(r==MBEDTLS_ERR_SSL_WANT_READ||r==MBEDTLS_ERR_SSL_WANT_WRITE)continue;
+                    if(r<=0||r>want||!sink(file_ctx,block,r))break;
+                    received+=r;
+                }
+                if(received==max_bytes&&file_progress(file_ctx,received,max_bytes))ret=0;
+            }
+        }
+        free(block);goto done;
+    }
     // Stop at the HTTP message boundary rather than waiting for TCP EOF.
     int cap = 16384, n = 0, hdr_len = 0, chunked = 0, complete = 0;
     long expected = -1, code = 0;
@@ -358,9 +392,9 @@ static int do_request(const char *method, const char *url, const char *cacert_pa
                 loc[k] = '\0'; break;
             }
         free(resp);
-        if (loc[0]) ret = do_request("GET", loc, cacert_path, headers, NULL, 0,
+        if (loc[0]) ret = do_request_ex("GET", loc, cacert_path, headers, NULL, 0,
                                      out, out_len, http_code, max_bytes, depth+1, follow, only_200,
-                                     cookie_jar, cookie_cap,progress,NULL,NULL,NULL);
+                                     cookie_jar, cookie_cap,progress,NULL,NULL,NULL,NULL,NULL,NULL);
         goto done;
     }
 
@@ -388,6 +422,16 @@ done:
     return ret;
 }
 
+static int do_request(const char *method,const char *url,const char *ca,const char *const *headers,const unsigned char *body,int body_len,unsigned char **out,int *len,long *http,int max_bytes,int depth,int follow,int only_200,char *cookies,size_t cap,https_update_progress progress,https_body_reader reader,https_body_progress sent_cb,void *ctx){
+ return do_request_ex(method,url,ca,headers,body,body_len,out,len,http,max_bytes,depth,follow,only_200,cookies,cap,progress,reader,sent_cb,ctx,NULL,NULL,NULL);
+}
+int https_get_attachment(const char *url,const char *ca,int expected,https_file_sink sink,https_file_progress progress,void *ctx,long *http){
+ if(http)*http=-1;if(!sink||!progress||expected<0||expected>TPC_DOWNLOAD_LIMIT||!download_url_ok(url))return -1;
+ char auth[544]={0};const char *headers[]={auth,"Accept: */*",NULL};extern int vf_media_auth(char *,size_t);
+ int private_url=vf_api_attachment(url);if(private_url&&!vf_media_auth(auth,sizeof auth))return -1;
+ int rc=do_request_ex("GET",url,ca,private_url?headers:NULL,NULL,0,NULL,NULL,http,expected,0,0,1,NULL,0,NULL,NULL,NULL,NULL,sink,progress,ctx);
+ mbedtls_platform_zeroize(auth,sizeof auth);return rc;
+}
 int https_get_mbedtls(const char *url, const char *cacert_path, unsigned char **out,
                       int *out_len, long *http_code, int max_bytes)
 {

@@ -11,6 +11,7 @@
 #include <stdlib.h>
 #include <strings.h>
 #include "media_policy.h"
+#include "media/download_policy.h"
 #include "upload_path.h"
 #include <psp2/apputil.h>
 #include "tls/https_get.h"
@@ -53,9 +54,21 @@ static const char *name(json_t *j){const char *s=str(j,"global_name");return *s?
 static int ext_is(const char *name,const char *ext){size_t a=strlen(name),b=strlen(ext);return a>=b&&!strcasecmp(name+a-b,ext);}
 static const char *asset_url(json_t *j){const char *p=str(j,"proxy_url");if(vf_media_url(p))return p;p=str(j,"proxy_src");if(vf_media_url(p))return p;p=str(j,"url");return vf_media_url(p)?p:"";}
 static int dimension(json_t *j,const char *k){json_int_t n=json_integer_value(json_object_get(j,k));return n>0&&n<=8192?(int)n:0;}
+static void vf_parse_attachment(json_t *a,message_attachment *m){
+ memset(m,0,sizeof *m);const char *id=str(a,"id"),*file=str(a,"filename"),*ct=str(a,"content_type"),*url=str(a,"url"),*preview=asset_url(a);
+ if(!vf_id(id))return;cp(m->id,sizeof m->id,id);cp(m->name,sizeof m->name,*file?file:"Attachment");
+ m->size=json_integer_value(json_object_get(a,"size"));
+ if(!strncmp(ct,"image/",6)||ext_is(file,".png")||ext_is(file,".jpg")||ext_is(file,".jpeg")||ext_is(file,".webp")||ext_is(file,".gif"))m->kind=1;
+ else if(!strncmp(ct,"video/",6)||ext_is(file,".mp4"))m->kind=2;
+ if(download_url_ok(url)&&strlen(url)<sizeof m->original)cp(m->original,sizeof m->original,url);
+ if(m->kind&&vf_media_url(preview)&&strlen(preview)<sizeof m->preview)cp(m->preview,sizeof m->preview,preview);
+ m->w=dimension(a,"width");m->h=dimension(a,"height");
+}
 static void parse_assets(json_t *j,message *m){
  json_t *arr=json_object_get(j,"attachments");size_t i;json_t *a;
+ m->has_attachments=json_is_array(arr)&&json_array_size(arr)>0;
  json_array_foreach(arr,i,a){
+  if(m->attachment_count<MAX_ATTACHMENTS){message_attachment *att=&m->attachments[m->attachment_count];vf_parse_attachment(a,att);if(att->id[0])m->attachment_count++;}
   const char *file=str(a,"filename"),*ct=str(a,"content_type"),*url=asset_url(a);if(!*url||strlen(url)>=sizeof m->video_url)continue;
   int image=!strncmp(ct,"image/",6)||ext_is(file,".png")||ext_is(file,".jpg")||ext_is(file,".jpeg")||ext_is(file,".webp")||ext_is(file,".gif");
   int audio=ext_is(file,".ogg")||ext_is(file,".opus")||ext_is(file,".wav")||!strncmp(ct,"audio/ogg",9)||!strncmp(ct,"audio/wav",9)||!strcmp(ct,"audio/x-wav")||!strcmp(ct,"audio/opus");
@@ -454,7 +467,7 @@ int discord_discover(const char *query,discord_discovery_guild *out,int cap,cons
  * The gateway worker owns all call network operations. */
 enum {VL_IDLE,VL_QUEUED,VL_JOINING,VL_PROBE,VL_SIGNAL_OK,VL_FAILED,VL_LEAVING};
 static int vl_state,vl_pending,vl_outgoing,vl_ring_sent,vl_epoch,vl_probe_busy,vl_error,vl_flags_dirty,vl_last_mute,vl_last_deaf;
-static unsigned long long vl_deadline,vl_incoming_until;
+static unsigned long long vl_deadline,vl_incoming_until,vl_clock;
 static char vl_guild[24],vl_channel[24],vl_conn[129],vl_incoming[24],vl_decline[24];
 static char vl_me[24];
 static voice_peer vl_peers[32];
@@ -462,10 +475,11 @@ static int vl_peer_n;
 static vf_call_switch vl_switch;
 static void vl_lock(void){sceKernelLockMutex(gw_commands,1,NULL);}
 static void vl_unlock(void){sceKernelUnlockMutex(gw_commands,1);}
-static void vl_reset(void){vl_state=VL_IDLE;vl_pending=0;vl_flags_dirty=0;vl_last_mute=vl_last_deaf=1;vl_outgoing=vl_ring_sent=0;vl_channel[0]=vl_guild[0]=vl_conn[0]=0;vl_peer_n=0;vl_epoch++;}
+static void vl_reset(void){vl_clock=0;vl_state=VL_IDLE;vl_pending=0;vl_flags_dirty=0;vl_last_mute=vl_last_deaf=1;vl_outgoing=vl_ring_sent=0;vl_channel[0]=vl_guild[0]=vl_conn[0]=0;vl_peer_n=0;vl_epoch++;}
 static int vl_is_ready(void){return gw_commands>=0&&__atomic_load_n(&gw_ready,__ATOMIC_ACQUIRE);}
 /* Only called with gateway mutex held and previous transport stopped. */
 static void vl_begin(const vf_call_target *t){
+ vl_clock=0;
  cp(vl_me,sizeof vl_me,t->me);cp(vl_channel,sizeof vl_channel,t->channel);cp(vl_guild,sizeof vl_guild,t->guild);vl_conn[0]=0;
  if(!strcmp(vl_incoming,t->channel))vl_incoming[0]=0;
  vl_peer_n=0;vl_outgoing=t->outgoing;vl_ring_sent=0;vl_error=0;vl_flags_dirty=0;vl_last_mute=vl_last_deaf=1;
@@ -503,6 +517,8 @@ const char *voice_status(void){if(gw_commands<0)return "Gateway unavailable";vl_
  if(blocked)return TR("Restart required: voice cleanup failed","Reinicie: falha ao liberar chamada");
  switch(state){case VL_QUEUED:return "LAB: preparing call (no audio)";case VL_JOINING:return "LAB: waiting for voice grant";case VL_PROBE:return "Connecting WebRTC audio...";case VL_SIGNAL_OK:return "Voice connected - experimental";case VL_FAILED:return error==1?"LAB: voice permission denied":error==2?"LAB: channel full":error==3?"LAB: P2P not supported":error==4?"LAB: encryption required":error==5?"LAB: voice grant failed":"LAB: failed - see log.txt";case VL_LEAVING:return "LAB: disconnecting";default:return "Voice lab inactive";}
 }
+int voice_clock_started(void){if(gw_commands<0)return 0;vl_lock();int yes=vl_clock!=0&&vl_state==VL_SIGNAL_OK;vl_unlock();return yes;}
+unsigned voice_elapsed_seconds(void){if(gw_commands<0)return 0;vl_lock();unsigned sec=vl_clock&&vl_state==VL_SIGNAL_OK?(unsigned)((gw_now()-vl_clock)/1000):0;vl_unlock();return sec;}
 int voice_ping_ms(void){return vf_native_voice_ping();}
 void voice_set_muted(int muted){if(gw_commands<0)return;vl_lock();int ready=vl_state==VL_SIGNAL_OK&&!vl_switch.pending&&vf_native_voice_ready();if(ready){if(!muted&&vf_native_voice_deafened())vf_native_voice_deafen(0);vf_native_voice_mute(muted);}vl_unlock();console_logf("[rtc] mute control value=%d ready=%d",!!muted,ready);if(ready)sounds_play(muted?SOUND_MUTE:SOUND_UNMUTE);}
 void voice_set_deafened(int deafened){if(gw_commands<0)return;vl_lock();int ready=vl_state==VL_SIGNAL_OK&&!vl_switch.pending&&vf_native_voice_ready();if(ready)vf_native_voice_deafen(deafened);vl_unlock();if(ready)sounds_play(deafened?SOUND_MUTE:SOUND_UNMUTE);}
@@ -533,7 +549,7 @@ static int vl_native_alive(void *arg){
 }
 static void vl_native_ready(void *arg){
  vl_probe_job *job=arg;vl_lock();
- if(vl_epoch==job->epoch&&vl_state==VL_PROBE){vl_state=VL_SIGNAL_OK;vl_deadline=~0ull;vl_flags_dirty=1;sounds_play(SOUND_JOIN);}
+ if(vl_epoch==job->epoch&&vl_state==VL_PROBE){vl_state=VL_SIGNAL_OK;vl_clock=gw_now();vl_deadline=~0ull;vl_flags_dirty=1;sounds_play(SOUND_JOIN);}
  vl_unlock();
 }
 static void *vl_probe_worker(void *arg){
@@ -629,4 +645,114 @@ static void vf_voice_error(json_t *d){
  else if(!strcmp(code,"VOICE_TOKEN_FAILED"))e=5;
  console_logf("[voice] gateway refusal class=%d",e);
  vl_lock();if(vl_state==VL_JOINING){vl_error=e;vl_state=VL_FAILED;vl_deadline=gw_now()+8000;}vl_unlock();
+}
+
+typedef struct {SceUID fd;int index,count;discord_download_progress progress;} attachment_sink;
+static int attachment_write(void *ctx,const unsigned char *p,int n){
+    attachment_sink *s=ctx;
+    while(n){int r=sceIoWrite(s->fd,p,n);if(r<=0)return 0;p+=r;n-=r;}return 1;
+}
+static int attachment_progress(void *ctx,int received,int total){
+    attachment_sink *s=ctx;return s->progress(s->index,s->count,received,total);
+}
+static int ensure_download_dir(const char *path){
+    sceIoMkdir(path,0777);SceIoStat st={0};
+    return sceIoGetstat(path,&st)>=0&&SCE_S_ISDIR(st.st_mode);
+}
+
+static json_t *attachment_message(const char *cid,const char *mid,const char *token,const char *ca){
+ (void)ca;if(!vf_id(cid)||!vf_id(mid)||!token||strcmp(token,session.token))return NULL;
+ char path[160];int rc;snprintf(path,sizeof path,"/v1/channels/%s/messages/%s",cid,mid);
+ json_t *root=call("GET",path,NULL,&rc);console_logf("[attachment] metadata HTTP=%ld",(long)rc);
+ if(rc==200&&root&&!strcmp(str(root,"id"),mid))return root;
+ if(root)json_decref(root);
+ if(rc!=403&&rc!=404&&rc!=405)return NULL;
+ snprintf(path,sizeof path,"/v1/channels/%s/messages?limit=25&around=%s",cid,mid);
+ json_t *list=call("GET",path,NULL,&rc),*entry,*match=NULL;size_t i;
+ console_logf("[attachment] history lookup HTTP=%ld",(long)rc);
+ if(rc==200)json_array_foreach(list,i,entry)if(!strcmp(str(entry,"id"),mid)){match=json_incref(entry);break;}
+ if(list)json_decref(list);return match;
+}
+static json_t *attachment_find(json_t *root,const char *aid){
+    json_t *atts=json_object_get(root,"attachments"),*a;size_t i;
+    json_array_foreach(atts,i,a){const char *id=json_string_value(json_object_get(a,"id"));if(id&&!strcmp(id,aid))return a;}
+    return NULL;
+}
+int discord_refresh_attachment(const char *cid,const char *mid,const char *aid,const char *token,const char *ca,message_attachment *out){
+    if(!out||!vf_id(aid))return 0;
+    json_t *root=attachment_message(cid,mid,token,ca);
+    if(!root)return 0;
+    json_t *a=attachment_find(root,aid);
+    if(a)vf_parse_attachment(a,out);
+    json_decref(root);
+    return a&&out->id[0]&&out->original[0];
+}
+
+static int save_attachment(const char *url,const char *name,int size,const char *ca,attachment_sink *s,long *status){
+    if(status)*status=0;
+    if(!download_url_ok(url)||size<0||size>TPC_DOWNLOAD_LIMIT)return 0;
+    char safe[144],dest[256],tmp[256];download_safe_name(name,safe,sizeof safe);
+    unsigned long long tick=(unsigned long long)sceKernelGetSystemTimeWide();
+    SceIoStat st={0};
+    int found=0;
+    for(unsigned i=0;i<1000;i++){
+        if(!i)snprintf(dest,sizeof dest,TPC_DOWNLOAD_DIR "/%s",safe);
+        else snprintf(dest,sizeof dest,TPC_DOWNLOAD_DIR "/%03u_%s",i,safe);
+        if(sceIoGetstat(dest,&st)<0){found=1;break;}
+    }
+    if(!found)return 0;
+    snprintf(tmp,sizeof tmp,TPC_DOWNLOAD_DIR "/.vf-%016llx-%d.part",tick,s->index);
+    s->fd=sceIoOpen(tmp,SCE_O_WRONLY|SCE_O_CREAT|SCE_O_EXCL,0666);
+    if(s->fd<0)return 0;
+    long http=0;
+    /* Dedicated TLS connection, no Discord authorization on CDN requests.
+     * The UI pauses image traffic but voice/gateway workers keep running. */
+    int rc=https_get_attachment(url,ca,size,attachment_write,attachment_progress,s,&http);
+    if(status)*status=http;
+    int sync=rc==0?sceIoSyncByFd(s->fd,0):-1;
+    int cl=sceIoClose(s->fd);s->fd=-1;
+    if(rc==0&&sync>=0&&cl>=0&&sceIoGetstat(tmp,&st)>=0&&st.st_size==size&&
+       sceIoGetstat(dest,&st)<0&&sceIoRename(tmp,dest)>=0){
+        console_logf("[download] saved bytes=%d",size);return 1;
+    }
+    sceIoRemove(tmp);console_logf("[download] failed rc=%d http=%ld sync=%d",rc,http,sync);return 0;
+}
+
+static int download_selected(const char *cid,const char *mid,const char *aid,const char *token,const char *ca,discord_download_progress progress,int *failed){
+    if(failed)*failed=0;
+    if(!progress||!vf_id(cid)||!vf_id(mid)||(aid&&*aid&&!vf_id(aid)))return -1;
+    if(!ensure_download_dir("ux0:Downloads")||!ensure_download_dir(TPC_DOWNLOAD_DIR))return -2;
+    json_t *root=attachment_message(cid,mid,token,ca);if(!root)return -3;
+    json_t *atts=json_object_get(root,"attachments"),*entry;size_t i;char ids[TPC_DOWNLOAD_MAX_FILES][24];int n=0;
+    json_array_foreach(atts,i,entry){
+        const char *id=json_string_value(json_object_get(entry,"id"));
+        if(vf_id(id)&&(!aid||!*aid||!strcmp(aid,id))&&n<TPC_DOWNLOAD_MAX_FILES)snprintf(ids[n++],24,"%s",id);
+    }
+    json_decref(root);
+    if(!n)return -4;
+    int saved=0,miss=0;
+    for(int k=0;k<n;k++){
+        if(!progress(k+1,n,0,0)){miss+=n-k;break;}
+        int ok=0;
+        for(int attempt=0;attempt<2;attempt++){
+            root=attachment_message(cid,mid,token,ca);if(!root)break;
+            json_t *a=attachment_find(root,ids[k]),*sz=json_object_get(a,"size");
+            const char *url=json_string_value(json_object_get(a,"url")),*name=json_string_value(json_object_get(a,"filename"));
+            json_int_t size=json_integer_value(sz);long http=0;
+            attachment_sink sink={-1,k+1,n,progress};
+            if(json_is_integer(sz)&&size>=0&&size<=TPC_DOWNLOAD_LIMIT)ok=save_attachment(url,name,(int)size,ca,&sink,&http);
+            json_decref(root);
+            if(ok||!(http==403||http==404)||!progress(k+1,n,0,0))break;
+            console_logf("[download] signed URL refresh retry HTTP=%ld",http);
+        }
+        if(ok)saved++;else miss++;
+    }
+    if(failed)*failed=miss;return saved;
+}
+int discord_download_attachments(const char *cid,const char *mid,const char *token,const char *ca,discord_download_progress progress,int *failed){
+    return download_selected(cid,mid,NULL,token,ca,progress,failed);
+}
+int discord_download_one(const char *cid,const char *mid,const char *aid,const char *token,const char *ca,discord_download_progress progress,int *failed){
+    if(!vf_id(aid))return -1;
+    return download_selected(cid,mid,aid,token,ca,progress,failed);
 }

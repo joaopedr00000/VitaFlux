@@ -47,10 +47,12 @@ static unsigned received;
 static int signal_rtt=-1;
 int vf_native_voice_ping(void){return LOAD(&signal_rtt);}
 static SceUID peer_mux=-1;
-static struct {char uid[24];int gain;unsigned long long speaking_until;} peers[32];
+static struct {char uid[24];int gain,local_muted;unsigned long long speaking_until;} peers[32];
 void vf_native_voice_init_controls(void){if(peer_mux<0)peer_mux=sceKernelCreateMutex("vf_peer_gain",0,0,NULL);}
 static int peer_index(const char *uid,int create){if(!vf_id(uid))return -1;int empty=-1;for(int i=0;i<32;i++){if(!strcmp(peers[i].uid,uid))return i;if(!peers[i].uid[0]&&empty<0)empty=i;}if(create&&empty>=0){snprintf(peers[empty].uid,24,"%s",uid);peers[empty].gain=100;return empty;}return -1;}
 int vf_native_peer_volume(const char *uid){int gain=100;if(peer_mux>=0&&sceKernelLockMutex(peer_mux,1,NULL)>=0){int i=peer_index(uid,0);if(i>=0)gain=peers[i].gain;sceKernelUnlockMutex(peer_mux,1);}return gain;}
+int voice_peer_is_muted(const char *uid){int v=0;if(peer_mux>=0&&sceKernelLockMutex(peer_mux,1,NULL)>=0){int i=peer_index(uid,0);if(i>=0)v=peers[i].local_muted;sceKernelUnlockMutex(peer_mux,1);}return v;}
+int voice_peer_toggle_mute(const char *uid){int v=-1;if(peer_mux>=0&&sceKernelLockMutex(peer_mux,1,NULL)>=0){int i=peer_index(uid,1);if(i>=0){peers[i].local_muted=!peers[i].local_muted;v=peers[i].local_muted;}sceKernelUnlockMutex(peer_mux,1);}return v;}
 void vf_native_peer_set_volume(const char *uid,int gain){if(peer_mux>=0&&sceKernelLockMutex(peer_mux,1,NULL)>=0){int i=peer_index(uid,1);if(i>=0)peers[i].gain=gain<0?0:gain>200?200:gain;sceKernelUnlockMutex(peer_mux,1);}}
 int vf_native_peer_speaking(const char *uid){int v=0;if(peer_mux>=0&&sceKernelLockMutex(peer_mux,1,NULL)>=0){int i=peer_index(uid,0);if(i>=0)v=peers[i].speaking_until>sceKernelGetProcessTimeWide()/1000ull;sceKernelUnlockMutex(peer_mux,1);}return v;}
 static void peer_activity(const char *uid,int active){if(!active)return;if(peer_mux>=0&&sceKernelLockMutex(peer_mux,1,NULL)>=0){int i=peer_index(uid,1);if(i>=0)peers[i].speaking_until=sceKernelGetProcessTimeWide()/1000ull+250;sceKernelUnlockMutex(peer_mux,1);}}
@@ -173,7 +175,7 @@ static int rx_worker(SceSize n,void *arg){
     if(s->count&&s->q[0].seq==s->next){got=opus_decode(s->dec,s->q[0].data,s->q[0].n,frame,FRAME,0);s->count--;memmove(s->q,s->q+1,s->count*sizeof(packet));s->losses=0;if(got==FRAME){c->decoded++;__atomic_add_fetch(&received,1,__ATOMIC_RELAXED);}}
     else if(s->losses++<3)got=opus_decode(s->dec,NULL,0,frame,FRAME,0);
     else{s->started=0;opus_decoder_ctl(s->dec,OPUS_RESET_STATE);continue;}
-    s->next++;if(got==FRAME){active++;int gain=vf_native_peer_volume(s->uid),peak=0;for(int j=0;j<FRAME;j++){int v=frame[j];int a=v<0?-v:v;if(a>peak)peak=a;mix[j]+=gain_sample(v,gain);}peer_activity(s->uid,peak>500);}
+    s->next++;if(got==FRAME&&!voice_peer_is_muted(s->uid)){active++;int gain=vf_native_peer_volume(s->uid),peak=0;for(int j=0;j<FRAME;j++){int v=frame[j];int a=v<0?-v:v;if(a>peak)peak=a;mix[j]+=gain_sample(v,gain);}peer_activity(s->uid,peak>500);}
    }unlock(c);
   }
   int16_t *out=pcm[index++&1];int d=LOAD(&deafened);
