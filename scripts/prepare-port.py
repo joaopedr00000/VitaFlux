@@ -282,3 +282,27 @@ s=p.read_text().replace('ux0:data/discord','ux0:data/VitaFlux').replace('"discor
 # Prefer a separate port, leaving MAIN available for voice.
 s=s.replace('port=sceAudioOutOpenPort(SCE_AUDIO_OUT_PORT_TYPE_MAIN,GRAIN,48000,SCE_AUDIO_OUT_MODE_MONO);','port=sceAudioOutOpenPort(SCE_AUDIO_OUT_PORT_TYPE_BGM,GRAIN,48000,SCE_AUDIO_OUT_MODE_MONO);')
 p.write_text(s)
+
+# Replace text/emoji approximations with the official Phosphor icon family.
+p=root/'ui/browser.c'
+s=p.read_text()
+a=s.index('                const char *pfx = (ty == CH_FORUM)')
+b=s.index('                // Experimental voice',a)
+s=s[:a]+'''                phosphor_icon channel_icon=ty==CH_FORUM?PI_CHAT_TEARDROP_TEXT:ty==CH_VOICE?PI_SPEAKER_HIGH:ty==CH_ANNOUNCE?PI_MEGAPHONE:PI_HASH;
+'''+s[b:]
+s=s.replace('ui_text_bold(SIDE_X + 16, text_y, FS_CHANNEL, ccol, pfx);','pi_draw(channel_icon,SIDE_X+21,y+rowh/2,18,ccol);')
+s=s.replace('ui_text(SIDE_X + 16, text_y, FS_CHANNEL, ccol, pfx);','pi_draw(channel_icon,SIDE_X+21,y+rowh/2,18,ccol);')
+s=s.replace('else pi_draw(PI_HASH,lx+16,cy,21,COL_TEXT_MUTED);','else pi_draw(c->type==CH_FORUM?PI_CHAT_TEARDROP_TEXT:c->type==CH_VOICE?PI_SPEAKER_HIGH:c->type==CH_ANNOUNCE?PI_MEGAPHONE:PI_HASH,lx+16,cy,21,COL_TEXT_MUTED);')
+s=s.replace('pi_draw(PI_AT,rx+slot/2,cy,22,COL_TEXT_BRIGHT);','pi_draw(PI_TRAY,rx+slot/2,cy,22,COL_TEXT_BRIGHT);')
+s=s.replace('pi_draw(PI_LIST,rx+slot/2,cy,22,COL_TEXT_BRIGHT);','pi_draw(PI_CHAT_TEARDROP_TEXT,rx+slot/2,cy,22,COL_TEXT_BRIGHT);')
+s=s.replace('if(open){ui_rounded_rect(13,cy-13,38,29,5,bg);ui_rounded_rect(13,cy-18,18,8,3,bg);}','if(open){pi_draw(PI_FOLDER_OPEN,RAIL_W/2,cy,34,bg);}')
+s=s.replace('ui_text(bx + 14, by + 11, FS_BODY, COL_TEXT_BRIGHT, labels[i]);','const phosphor_icon icons[]={PI_IMAGE,PI_CAMERA,PI_MICROPHONE,PI_CHART_BAR,PI_VIDEO,PI_FILE};\n        pi_draw(icons[i],bx+22,by+bh/2,22,COL_TEXT_BRIGHT);\n        ui_text(bx + 44, by + 11, FS_BODY, COL_TEXT_BRIGHT, labels[i]);')
+s=s.replace('const phosphor_icon ico[]={PI_USER,PI_SHIELD,PI_MICROPHONE,PI_PAINT_BRUSH,PI_TEXT_AA,PI_MONITOR,PI_TRANSLATE,PI_SIGN_OUT,PI_SHIELD,PI_CODE};','const phosphor_icon ico[]={PI_USER,PI_LOCK_KEY,PI_HEADPHONES,PI_PAINT_BRUSH,PI_TEXT_AA,PI_MONITOR,PI_GLOBE,PI_SIGN_OUT,PI_SHIELD,PI_WRENCH};')
+s=s.replace('ui_text_bold_clip(x+12,y+(h-FS_SMALL)/2-1,FS_SMALL,col,label,w-24);','''int icon=-1;
+    switch(id){case SA_NAME:case SA_BIO:case SA_CUSTOM:icon=PI_PENCIL_SIMPLE;break;case SA_AVATAR:icon=PI_IMAGE;break;case SA_SWITCH:icon=PI_USER_SWITCH;break;case SA_LOCK:case SA_LOCK_SET:case SA_LOCK_REMOVE:case SA_VAULT_UNLOCK:case SA_VAULT_TOGGLE:icon=PI_LOCK_KEY;break;case SA_LOGOUT:icon=PI_SIGN_OUT;break;case SA_MIC_TEST:case SA_MIC_SOURCE:icon=PI_MICROPHONE;break;case SA_AUDIO_TEST:icon=PI_SPEAKER_HIGH;break;case SA_DIAG_EXPORT:icon=PI_DOWNLOAD;break;case SA_DIAG_CLEAR:icon=PI_TRASH;break;default:break;}
+    if(icon>=0&&w>=128){pi_draw((phosphor_icon)icon,x+20,y+h/2,18,col);ui_text_bold_clip(x+36,y+(h-FS_SMALL)/2-1,FS_SMALL,col,label,w-44);}
+    else ui_text_bold_clip(x+12,y+(h-FS_SMALL)/2-1,FS_SMALL,col,label,w-24);''')
+s=s.replace('ui_text_bold_clip(503,15,FS_SMALL,COL_WHITE,TR("New group","Novo grupo"),160);','pi_draw(PI_USERS,510,27,21,COL_WHITE);ui_text_bold_clip(530,15,FS_SMALL,COL_WHITE,TR("New group","Novo grupo"),138);')
+s=s.replace('ui_text(36,72,FS_BODY,COL_WHITE,TR("Unread","Não lidas"));ui_text(508,72,FS_BODY,COL_WHITE,TR("Mentions","Menções"));','pi_draw(PI_TRAY,42,85,20,COL_WHITE);ui_text(63,72,FS_BODY,COL_WHITE,TR("Unread","Não lidas"));pi_draw(PI_AT,514,85,20,COL_WHITE);ui_text(535,72,FS_BODY,COL_WHITE,TR("Mentions","Menções"));')
+s=s.replace('ui_text_bold_clip(412,SCREEN_H-46,FS_SMALL,COL_TEXT_BRIGHT,TR("Camera lab (local)","Câmera (teste local)"),206);','pi_draw(PI_CAMERA,424,SCREEN_H-36,24,COL_TEXT_BRIGHT);ui_text_bold_clip(446,SCREEN_H-46,FS_SMALL,COL_TEXT_BRIGHT,TR("Camera lab (local)","Câmera (teste local)"),174);')
+p.write_text(s)

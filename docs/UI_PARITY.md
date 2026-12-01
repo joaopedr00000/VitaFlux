@@ -8,3 +8,6 @@ The inherited browser is compiled directly, preserving its layout, notification 
 
 ## 01.23
 Port original notification/call sounds, ringback, call controls with explicit button hints, measured LiveKit signaling RTT (not RTP delay), remote track/user mapping from LiveKit identities and SDP track SIDs, real per-user mixing and speech activity where identity is known. Capture and rejected RTP counters. Hardware validation required. Calls still start muted; no background calls, no video or echo cancellation claim. Unmapped remote tracks remain audible with default gain; never assign them to a guessed user.
+
+## 01.24 visual system
+Use Phosphor Core 2.1.1 (MIT), the SVG source family used by Fluxer web. All six weights packed with generated native IDs and on-demand 128-cell atlas. Channel list, folders, toolbar, attachments, settings, friends and inbox use semantic icons. No claim that every web feature is available on Vita.
