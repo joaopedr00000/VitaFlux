@@ -307,12 +307,22 @@ s=s.replace('ui_text(36,72,FS_BODY,COL_WHITE,TR("Unread","Não lidas"));ui_text(
 s=s.replace('ui_text_bold_clip(412,SCREEN_H-46,FS_SMALL,COL_TEXT_BRIGHT,TR("Camera lab (local)","Câmera (teste local)"),206);','pi_draw(PI_CAMERA,424,SCREEN_H-36,24,COL_TEXT_BRIGHT);ui_text_bold_clip(446,SCREEN_H-46,FS_SMALL,COL_TEXT_BRIGHT,TR("Camera lab (local)","Câmera (teste local)"),174);')
 p.write_text(s)
 
-# Use the supplied Fluxer mark in the home rail, not the generic Discord-style bubble.
+# Use one shared Fluxer texture for both home-rail drawing paths.
 p=root/'ui/browser.c'
 s=p.read_text()
-s=s.replace('nav_symbol(RAIL_W/2,hy,0,COL_WHITE,home_sel?COL_BLURPLE:COL_ELEVATED);','''static vita2d_texture *vf_brand_home;
-    static int vf_brand_tried;
+definition='static void draw_rail(guild *gs, int gcount)\n{'
+assert s.count(definition)==1, "Expected exactly one rail definition"
+s=s.replace(definition,'''static vita2d_texture *vf_brand_home;
+static int vf_brand_tried;
+static void vf_draw_home_brand(int hy,unsigned bg){
     if(!vf_brand_tried){vf_brand_tried=1;vf_brand_home=vita2d_load_PNG_file("app0:data/brand/home.png");}
     if(vf_brand_home)vita2d_draw_texture_scale(vf_brand_home,RAIL_W/2-19,hy-19,38.f/128.f,38.f/128.f);
-    else nav_symbol(RAIL_W/2,hy,0,COL_WHITE,home_sel?COL_BLURPLE:COL_ELEVATED);''')
+    else nav_symbol(RAIL_W/2,hy,0,COL_WHITE,bg);
+}
+'''+definition)
+old='nav_symbol(RAIL_W/2,hy,0,COL_WHITE,home_sel?COL_BLURPLE:COL_ELEVATED);'
+assert s.count(old)==2, "Expected two home-rail drawing paths"
+s=s.replace(old,'vf_draw_home_brand(hy,home_sel?COL_BLURPLE:COL_ELEVATED);')
+assert s.count('static vita2d_texture *vf_brand_home;')==1
+assert s.count('static int vf_brand_tried;')==1
 p.write_text(s)
