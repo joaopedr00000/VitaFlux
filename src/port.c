@@ -685,7 +685,7 @@ static int vf_voice_drain(ws_client *w){
   json_t *d=json_pack("{s:o,s:n,s:b,s:b}","guild_id",*conn&&*gid?json_string(gid):json_null(),"channel_id","self_mute",1,"self_deaf",1);
   if(d&&*conn)json_object_set_new(d,"connection_id",json_string(conn));
   int rc=ws_json(w,json_pack("{s:i,s:o}","op",4,"d",d));console_logf("[voice] leave command rc=%d",rc);
-  vl_lock();int stop=vl_ring_sent&&vl_epoch==epoch;if(vl_epoch==epoch){if(rc<0)vf_switch_cancel(&vl_switch);vl_reset();}vl_unlock();
+  vl_lock();int stop=vl_ring_sent&&vl_epoch==epoch;if(vl_epoch==epoch){if(rc<0&&!vl_retry_count)vf_switch_cancel(&vl_switch);vl_reset();}vl_unlock();
   if(stop){int h=vl_ring(cid,1,0);if(h==404)console_logf("[voice] ring already ended");else console_logf("[voice] stop ring HTTP=%d",h);}return rc;
  }
  return 0;
