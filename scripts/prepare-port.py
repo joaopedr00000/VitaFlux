@@ -66,6 +66,7 @@ p=root/'ui/browser.c'
 s=p.read_text()
 def change(old,new):
     global s
+    if old!=new and s.count(old)==0 and s.count(new)==1:return
     assert s.count(old)==1, old
     s=s.replace(old,new)
 change('if(x>=right-2*COMPOSE_SLOT){if(!__atomic_load_n(&s_uploading,__ATOMIC_ACQUIRE))attach_photo();return;}',
@@ -265,5 +266,5 @@ s=s.replace('else if(id==2){s_call_hang_armed=0;camera_preview_lab();}','else if
 s=s.replace('static void attach_poll(void){','static void attach_poll(void){\n    set_toast(TR("Poll creation not supported by this Fluxer adapter","Criação de enquetes ainda não suportada pelo adaptador Fluxer"));return;')
 # Keep the native app lock separate from encrypted vault protection.
 s=s.replace('s_accounts_n = accounts_load(s_accounts, ACCOUNTS_MAX);','mbedtls_platform_zeroize(s_accounts,sizeof s_accounts);s_accounts_n = accounts_load(s_accounts, ACCOUNTS_MAX);')
-s=s.replace("s_switch_tok[0] = '\\0';","mbedtls_platform_zeroize(s_switch_tok,sizeof s_switch_tok);mbedtls_platform_zeroize(s_accounts,sizeof s_accounts);")
+s=s.replace(r"s_switch_tok[0] = '\0';","mbedtls_platform_zeroize(s_switch_tok,sizeof s_switch_tok);mbedtls_platform_zeroize(s_accounts,sizeof s_accounts);")
 p.write_text(s)
