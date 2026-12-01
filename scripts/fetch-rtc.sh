@@ -12,3 +12,5 @@ fetch(){
 }
 fetch paullouisageneau/libdatachannel 443f6934d9007eb7076ab7825ba330f355fcbead deps/libdatachannel
 fetch Mbed-TLS/mbedtls 068ff080b369adfac81509f9b57b2afabaf82dc5 deps/mbedtls
+
+fetch lieff/minih264 fb3fa2faf21d588b39ab68999a919940abe301a5 deps/minih264

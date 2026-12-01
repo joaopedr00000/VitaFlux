@@ -486,3 +486,12 @@ s=s.replace(old,new,1)
 s=s.replace('int speaking=!p->muted&&!local_muted&&voice_peer_speaking(p->id);','int speaking=joined&&!p->muted&&!local_muted&&voice_peer_speaking(p->id);',1)
 assert 'sidebar_voice_n' not in s and 'sidebar_voice_peers' not in s
 p.write_text(s)
+
+# 01.30: call camera control opens the actual experimental video viewer.
+p=root/'ui/browser.c'
+s='#include "native_video.h"\n'+p.read_text()
+old='else if(id==2){s_call_hang_armed=0;set_toast(TR("Local camera preview (no transmission)","Prévia local da câmera (sem transmissão)"));camera_preview_lab();}'
+assert old in s
+s=s.replace(old,'else if(id==2){s_call_hang_armed=0;if(voice_media_ready())vf_video_modal();else set_toast(TR("Connect to a call first","Conecte-se a uma chamada primeiro"));}')
+s=s.replace('TR("Camera lab (local)","Câmera (teste local)")','TR("Live video / camera","Vídeo ao vivo / câmera")')
+p.write_text(s)
