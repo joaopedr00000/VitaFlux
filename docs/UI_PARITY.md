@@ -29,3 +29,5 @@ CangaçoDev BR / independent client credits, startup animation and About panel, 
 Experimental echo reduction lab, actual microphone route API and three-choice routing, bounded reconnect after gateway loss (no automatic microphone unmute). Correlation lab has synthetic host test. Not a full adaptive room AEC, requires physical tests.
 
 Release updater port: checks own GitHub releases, validates exact tag/asset URL, publisher P-256 signature and SHA256, stages unchanged-resource updates with verified backup and explicit restart, or saves a verified VPK for manual install if resources change. No trust key configured by this change; no unsigned installation. Experimental and not validated on hardware.
+
+Before automatic update commit/recovery, re-verify the signed saved VPK and compare its extracted executable/SFO hashes to the staged files. Without a publisher key, update recovery does not modify files. Added message-sound mute preference, self-speaking indicator and low-battery idle throttling. Hardware tests still required.

@@ -362,7 +362,7 @@ static void gw_dispatch(const char *event,json_t *d){
   json_t *notes=json_object_get(d,"notes");if(json_is_object(notes)){store_clear_notes();const char *k;json_t *v;json_object_foreach(notes,k,v)if(vf_id(k)&&json_is_string(v))store_set_note(k,json_string_value(v));}
   store_touch();
  }else if(!strcmp(event,"MESSAGE_CREATE")&&vf_id(cid)&&vf_id(mid)){
-  message m;parse_message(d,&m);channel *c=store_find_channel(cid);int own=!strcmp(m.author_id,store_me_id());if(!own&&(c&&(c->type==CH_DM||c->type==CH_GROUP_DM||!strcmp(cid,store_open_channel()))))sounds_play(SOUND_MESSAGE);
+  message m;parse_message(d,&m);channel *c=store_find_channel(cid);int own=!strcmp(m.author_id,store_me_id());if(!own&&!__atomic_load_n(&g_settings.mute_message_sounds,__ATOMIC_RELAXED)&&(c&&(c->type==CH_DM||c->type==CH_GROUP_DM||!strcmp(cid,store_open_channel()))))sounds_play(SOUND_MESSAGE);
   if(!strcmp(cid,store_open_channel())&&!store_msg_loading()){upsert_msg(&m);if(c&&idcmp(mid,c->last_message_id)>0)cp(c->last_message_id,sizeof c->last_message_id,mid);}
   else if(c&&!own&&idcmp(mid,c->last_message_id)>0){store_bump_unread(cid,mid,false);if(c->type==CH_DM||c->type==CH_GROUP_DM)store_notice_set(cid,mid,m.author,m.content);}
  }else if(!strcmp(event,"MESSAGE_UPDATE")&&vf_id(mid)&&!strcmp(cid,store_open_channel())){

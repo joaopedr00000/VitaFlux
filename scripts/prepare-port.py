@@ -424,3 +424,10 @@ s=s.replace('ui_text_clip(cx,345,FS_SMALL,COL_TEXT_MUTED,vf_log_build(),cw);',''
         else if(us==UP_MANUAL)ui_text_clip(cx,470,FS_SMALL,COL_TEXT_MUTED,"ux0:data/VitaFlux/updates/",cw);''')
 assert 'SA_UPDATE_APPLY' in s and 'vf_update_status(us)' in s
 p.write_text(s)
+
+# Reflect local capture activity on the self avatar and avoid disk reads at 60 FPS.
+p=root/'ui/browser.c'
+s=p.read_text()
+s=s.replace('t->speaking=!t->muted&&!t->local_muted&&voice_peer_speaking(t->id);','t->speaking=!t->muted&&!t->local_muted&&(t->self?voice_audio_local_speaking():voice_peer_speaking(t->id));')
+s=s.replace('char tail[2048]={0};vf_log_tail(tail,sizeof tail);','static char cached[2048];static unsigned long long refreshed;unsigned long long now=now_ms();if(!refreshed||now-refreshed>=500){vf_log_tail(cached,sizeof cached);refreshed=now;}char tail[2048];memcpy(tail,cached,sizeof tail);')
+p.write_text(s)

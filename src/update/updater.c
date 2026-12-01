@@ -9,6 +9,7 @@
 #include <jansson.h>
 #include <mbedtls/sha256.h>
 #include <mbedtls/pk.h>
+#include <psa/crypto.h>
 #include <zlib.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -75,6 +76,7 @@ static const char *const resources[]={
 #define NRES (sizeof resources/sizeof resources[0])
 typedef struct {uint32_t magic,size[4];unsigned char sha[4][32];char version[6];} Transaction;
 static int state,progress,cancelled,blocked;
+static bool verify_staged(const Transaction *j);
 static char ca_path[256];
 static void publish(update_state s){__atomic_store_n(&state,s,__ATOMIC_RELEASE);}
 static bool cancel_requested(void){return __atomic_load_n(&cancelled,__ATOMIC_ACQUIRE)!=0;}
@@ -153,8 +155,11 @@ static bool rollback(const Transaction *j){
  return a&&b&&sceIoSync("ux0:",0)>=0&&matches(live[0],j,0)&&matches(live[1],j,1);
 }
 int update_recover_startup(void){
+#ifndef VF_UPDATE_PUBKEY_HEX
+ if(exists(JOURNAL))blocked=1;return 1;
+#endif
  if(!exists(JOURNAL)){if(exists(TX))blocked=1;return 1;}
- Transaction j;if(!read_journal(&j)||!backups(&j)){blocked=1;return 1;}
+ Transaction j;if(!read_journal(&j)||!backups(&j)||!verify_staged(&j)){blocked=1;return 1;}
  bool old=matches(live[0],&j,0)&&matches(live[1],&j,1),next=matches(live[0],&j,2)&&matches(live[1],&j,3);
  if(old&&exists(APPLY)){unlink(APPLY);sceIoSync("ux0:",0);update_commit();return 0;}
  if(old||next)return 1;
@@ -166,13 +171,13 @@ int update_recover_startup(void){
 }
 void update_confirm_boot(void){
  if(blocked||!exists(JOURNAL))return;
- Transaction j;if(!read_journal(&j)||!backups(&j)){blocked=1;return;}
+ Transaction j;if(!read_journal(&j)||!backups(&j)||!verify_staged(&j)){blocked=1;return;}
  if(matches(live[0],&j,2)&&matches(live[1],&j,3)){console_logf("[update] confirmed %s",j.version);cleanup();}
  else if(matches(live[0],&j,0)&&matches(live[1],&j,1)){mark_failed(&j);console_logf("[update] old version recovered; no retry of %s",j.version);cleanup();}
  else blocked=1;
 }
 void update_commit(void){
- Transaction j;if(!read_journal(&j)||!backups(&j)||!matches(stage[2],&j,2)||!matches(stage[3],&j,3)||!matches(live[0],&j,0)||!matches(live[1],&j,1))return;
+ Transaction j;if(!read_journal(&j)||!backups(&j)||!verify_staged(&j)||!matches(stage[2],&j,2)||!matches(stage[3],&j,3)||!matches(live[0],&j,0)||!matches(live[1],&j,1))return;
  if(sceAppMgrUmount("app0:")<0){mark_failed(&j);return;}
  bool ok=replace_one(&j,0,false)&&replace_one(&j,1,false)&&sceIoSync("ux0:",0)>=0;
  if(ok){sceKernelDelayThread(500000);sceAppMgrLoadExec("app0:eboot.bin",NULL,NULL);}
@@ -211,16 +216,16 @@ static bool decode_entry(const unsigned char *in,uint32_t packed,unsigned char *
 /* Fixed manifest allowlist; no path from the ZIP is ever used as a filesystem
  * path. Every resource must be present exactly once, match its CRC and match
  * the installed resource SHA-256. Unknown/changed resources require VitaShell. */
-static int prepare(const unsigned char *zip,size_t n,const char *ver){
+static int prepare_checked(const unsigned char *zip,size_t n,const char *ver,const Transaction *check){
  if(n<22||NRES>63)return -1;
  size_t eo=n-22;while(eo>0&&le32(zip+eo)!=0x06054b50u){if(n-22-eo>=65535)return -1;eo--;}
  const unsigned char *end=zip+eo;if(le32(end)!=0x06054b50u||le16(end+4)||le16(end+6)||le16(end+8)!=NRES||le16(end+10)!=NRES||eo+22+le16(end+20)!=n)return -1;
  uint32_t cd=le32(end+16),cdsz=le32(end+12);if(cd>eo||cdsz!=eo-cd)return -1;
- if(mkdir(TX,0700)!=0)return -1;
+ if(!check&&mkdir(TX,0700)!=0)return -1;
  Transaction j={.magic=MAGIC};snprintf(j.version,sizeof j.version,"%s",ver);
  uint64_t seen=0;size_t pos=cd,total=0;bool resource_changed=false;int result=-1;
  for(unsigned i=0;i<NRES;i++){
-  if(cancel_requested()||pos>eo||eo-pos<46)goto done;
+  if((!check&&cancel_requested())||pos>eo||eo-pos<46)goto done;
   const unsigned char *h=zip+pos;if(le32(h)!=0x02014b50u||le16(h+34))goto done;
   uint16_t flags=le16(h+8),method=le16(h+10),nl=le16(h+28),xl=le16(h+30),cl=le16(h+32);
   uint32_t crc=le32(h+16),packed=le32(h+20),sz=le32(h+24),off=le32(h+42);
@@ -233,19 +238,20 @@ static int prepare(const unsigned char *zip,size_t n,const char *ver){
   unsigned char hash[32];if(ok)ok=mbedtls_sha256(out,sz,hash,0)==0;
   if(ok&&id==0)ok=sz<=8192&&sfo_valid(out,sz,ver);
   if(ok&&id==1)ok=sz>=4&&!memcmp(out,"SCE",3);
-  if(ok&&id<2){j.size[id+2]=sz;memcpy(j.sha[id+2],hash,32);ok=write_new(stage[id+2],out,sz);}
+  if(ok&&id<2){j.size[id+2]=sz;memcpy(j.sha[id+2],hash,32);ok=check?(check->size[id+2]==sz&&!memcmp(check->sha[id+2],hash,32)&&matches(stage[id+2],check,id+2)):write_new(stage[id+2],out,sz);}
   if(ok&&id>=2){char path[256];unsigned char installed[32];uint32_t size;snprintf(path,sizeof path,MAIN "/%s",resources[id]);if(!get_hash(path,installed,&size)||size!=sz||memcmp(hash,installed,32))resource_changed=true;}
   free(out);if(!ok)goto done;pos+=46u+nl+xl+cl;
  }
  if(pos!=eo||seen!=((UINT64_C(1)<<NRES)-1))goto done;
  if(resource_changed){result=1;goto done;}
+ if(check){result=0;goto done;}
  if(!installed_version_ok()||cancel_requested())goto done;
  for(int i=0;i<2;i++){if(!get_hash(live[i],j.sha[i],&j.size[i])||!copy_new(live[i],stage[i])||!matches(stage[i],&j,i))goto done;}
  if(!matches(stage[2],&j,2)||!matches(stage[3],&j,3)||cancel_requested())goto done;
  if(!write_new(JOURNAL,&j,sizeof j)||sceIoSync("ux0:",0)<0)goto done;
  result=0;
 done:
- if(result!=0)cleanup();return result;
+ if(!check&&result!=0)cleanup();return result;
 }
 static int net_progress(int got,int total){
  if(total>0&&__atomic_load_n(&state,__ATOMIC_ACQUIRE)==UP_DOWNLOADING){int pc=(int)((long long)got*100/total);if(pc>100)pc=100;__atomic_store_n(&progress,pc,__ATOMIC_RELAXED);}
@@ -267,19 +273,53 @@ static bool checksum(const char *txt,unsigned char out[32]){
 }
 /* Manifest binds the exact application, release version, VPK variant, size and SHA-256.
  * Never accept a checksum alone as publisher authentication. */
-static bool signed_manifest(const char *ver,int size,const unsigned char hash[32],
-                            const char *manifest_url,const char *signature_url){
+/* Revalidate the publisher signature on every startup before trusting a journal.
+ * The journal is not an authority for the executable hash: the signed VPK is. */
+static bool verify_proof(const char *ver,int size,const unsigned char hash[32],const unsigned char *m,int mn,const unsigned char *sig,int sn){
 #ifdef VF_UPDATE_PUBKEY_HEX
- unsigned char key[256],*m=NULL,*sig=NULL,digest_bytes[32];int mn=0,sn=0;bool ok=false;
- const char *hex=VF_UPDATE_PUBKEY_HEX;size_t kn=strlen(hex)/2;if(strlen(hex)%2||kn<32||kn>sizeof key)return false;
+ unsigned char key[256],digest_bytes[32];bool ok=false;
+ const char *hex=VF_UPDATE_PUBKEY_HEX;size_t kn=strlen(hex)/2;if(strlen(hex)%2||kn<32||kn>sizeof key||psa_crypto_init()!=PSA_SUCCESS)return false;
  for(size_t i=0;i<kn;i++){int a=hexval(hex[i*2]),b=hexval(hex[i*2+1]);if(a<0||b<0)return false;key[i]=(unsigned char)(a*16+b);}
  char digest[65];for(int i=0;i<32;i++)snprintf(digest+i*2,3,"%02x",hash[i]);
  char canonical[256];int len=snprintf(canonical,sizeof canonical,"VitaFlux-release-v1\napp=%s\nversion=%s\nasset=%s\nsize=%d\nsha256=%s\n",APP_TITLEID,ver,ASSET,size,digest);
  mbedtls_pk_context pk;mbedtls_pk_init(&pk);
- if(len>0&&len<(int)sizeof canonical&&mbedtls_pk_parse_public_key(&pk,key,kn)==0&&mbedtls_pk_can_do(&pk,MBEDTLS_PK_ECDSA)&&fetch(manifest_url,&m,&mn,1024)&&mn==len&&!memcmp(m,canonical,len)&&fetch(signature_url,&sig,&sn,128)&&sn>0&&mbedtls_sha256(m,mn,digest_bytes,0)==0)ok=mbedtls_pk_verify(&pk,MBEDTLS_MD_SHA256,digest_bytes,32,sig,sn)==0;
- mbedtls_pk_free(&pk);free(m);free(sig);return ok;
+ if(len>0&&len<(int)sizeof canonical&&mn==len&&sn>0&&sn<=128&&!memcmp(m,canonical,len)&&mbedtls_pk_parse_public_key(&pk,key,kn)==0&&mbedtls_pk_can_do(&pk,MBEDTLS_PK_ECDSA)&&mbedtls_sha256(m,mn,digest_bytes,0)==0)ok=mbedtls_pk_verify(&pk,MBEDTLS_MD_SHA256,digest_bytes,32,sig,sn)==0;
+ mbedtls_pk_free(&pk);return ok;
 #else
- (void)ver;(void)size;(void)hash;(void)manifest_url;(void)signature_url;return false;
+ (void)ver;(void)size;(void)hash;(void)m;(void)mn;(void)sig;(void)sn;return false;
+#endif
+}
+static unsigned char *read_limited(const char *path,int *n,int cap){
+ *n=0;FILE *fp=fopen(path,"rb");if(!fp)return NULL;
+ if(fseek(fp,0,SEEK_END)){fclose(fp);return NULL;}long size=ftell(fp);
+ if(size<=0||size>cap||fseek(fp,0,SEEK_SET)){fclose(fp);return NULL;}
+ unsigned char *p=malloc(size);if(!p){fclose(fp);return NULL;}
+ bool ok=fread(p,1,size,fp)==(size_t)size&&fgetc(fp)==EOF&&!ferror(fp);fclose(fp);
+ if(!ok){free(p);return NULL;}*n=(int)size;return p;
+}
+static bool keep_proof(const char *path,const unsigned char *p,int n){
+ if(write_new(path,p,n))return true;
+ int old_n=0;unsigned char *old=read_limited(path,&old_n,1024);
+ bool same=old&&old_n==n&&!memcmp(old,p,n);free(old);return same;
+}
+static bool signed_manifest(const char *ver,int size,const unsigned char hash[32],const char *manifest_url,const char *signature_url){
+ unsigned char *m=NULL,*sig=NULL;int mn=0,sn=0;char mp[160],sp[160];
+ snprintf(mp,sizeof mp,ROOT "/VitaFlux-update-%s.vpk.manifest",ver);
+ snprintf(sp,sizeof sp,ROOT "/VitaFlux-update-%s.vpk.sig",ver);
+ bool ok=fetch(manifest_url,&m,&mn,1024)&&fetch(signature_url,&sig,&sn,128)&&verify_proof(ver,size,hash,m,mn,sig,sn)&&keep_proof(mp,m,mn)&&keep_proof(sp,sig,sn);
+ free(m);free(sig);return ok;
+}
+static bool verify_staged(const Transaction *j){
+#ifndef VF_UPDATE_PUBKEY_HEX
+ (void)j;return false;
+#else
+ char vp[160],mp[160],sp[160];int vn=0,mn=0,sn=0;unsigned char hash[32];
+ snprintf(vp,sizeof vp,ROOT "/VitaFlux-update-%s.vpk",j->version);
+ snprintf(mp,sizeof mp,ROOT "/VitaFlux-update-%s.vpk.manifest",j->version);
+ snprintf(sp,sizeof sp,ROOT "/VitaFlux-update-%s.vpk.sig",j->version);
+ unsigned char *v=read_limited(vp,&vn,LIMIT),*m=read_limited(mp,&mn,1024),*s=read_limited(sp,&sn,128);
+ bool ok=v&&m&&s&&mbedtls_sha256(v,vn,hash,0)==0&&verify_proof(j->version,vn,hash,m,mn,s,sn)&&prepare_checked(v,vn,j->version,j)==0;
+ free(v);free(m);free(s);return ok;
 #endif
 }
 static int worker(SceSize argc,void *arg){
@@ -319,7 +359,7 @@ static int worker(SceSize argc,void *arg){
  if(exists(save)){uint32_t old;unsigned char hash[32];if(!get_hash(save,hash,&old)||old!=(uint32_t)n||memcmp(hash,expected,32))goto done;}
  else if(!write_new(save,data,n))goto done;
  if(cancel_requested())goto done;
- int rc=prepare(data,n,best);
+ int rc=prepare_checked(data,n,best,NULL);
  if(rc==0)result=UP_READY;
  else if(rc==1){result=UP_MANUAL;console_logf("[update] assets changed; verified package retained: %s",save);}
  else {console_logf("[update] package/preflight rejected: %s",save);}
@@ -345,7 +385,7 @@ void update_cancel(void){__atomic_store_n(&cancelled,1,__ATOMIC_RELEASE);}
 int vf_update_request_apply(void){
  if(update_poll(NULL)!=UP_READY)return 0;
  Transaction j;
- if(!read_journal(&j)||!backups(&j)||!matches(stage[2],&j,2)||!matches(stage[3],&j,3))return 0;
+ if(!read_journal(&j)||!backups(&j)||!verify_staged(&j)||!matches(stage[2],&j,2)||!matches(stage[3],&j,3))return 0;
  unsigned char one=1;return write_new(APPLY,&one,1)&&sceIoSync("ux0:",0)>=0;
 }
 const char *vf_update_status(update_state s){switch(s){case UP_CHECKING:return "Checking / Verificando";case UP_DOWNLOADING:return "Downloading / Baixando";case UP_VERIFYING:return "Verifying / Verificando assinatura";case UP_READY:return "Verified update staged / Atualizacao preparada";case UP_CURRENT:return "No newer package / Sem pacote mais recente";case UP_MANUAL:return "Verified VPK saved / VPK verificado salvo";case UP_UNTRUSTED:return "Release signature/key missing / Assinatura ou chave ausente";case UP_CANCELLED:return "Cancelled / Cancelado";case UP_FAILED:return "Update check failed / Falha na atualizacao";default:return "Idle / Inativo";}}
