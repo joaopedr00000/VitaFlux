@@ -789,7 +789,7 @@ static void settings_action(int id,int x,int tap){
     if(id>=VF_SA_ACCENT_HEX&&id<=VF_SA_BANNER){vf_profile_action(id);return;}''')
 profile_replace('draw_avatar(cx+56,132,42,u,name,COL_BLURPLE);',r'''unsigned rgb=(unsigned)(vf_accent_preview<0?s_me_accent:(unsigned)vf_accent_preview)&0xffffffu;
         unsigned swatch=0xff000000u|((rgb&0xffu)<<16)|(rgb&0xff00u)|((rgb>>16)&0xffu);
-        if(vf_accent_preview>=0||s_me_accent)ui_rounded_rect(cx+4,80,cw-8,100,10,swatch);
+        if(vf_accent_preview>=0||s_me_accent)ui_rounded_rect(cx+8,80,8,100,4,swatch);
         draw_avatar(cx+56,132,42,u,name,COL_BLURPLE);''')
 profile_replace('setting_button(SA_LOGOUT,cx+2*(bw+8),432,cw-2*(bw+8),52,TR("Log out","Sair da conta"),COL_RED,COL_WHITE);',r'''setting_button(SA_LOGOUT,cx+2*(bw+8),432,cw-2*(bw+8),52,TR("Log out","Sair da conta"),COL_RED,COL_WHITE);
         int pw=(cw-24)/4;
