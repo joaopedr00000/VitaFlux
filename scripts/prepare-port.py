@@ -882,8 +882,14 @@ s=s.replace('else {s_call_panel=true;s_call_controls=false;s_call_hang_armed=0;s
 # A repeated click on the active channel is not an expand action.
 gp_replace('if (voice_active() && strcmp(voice_channel_id(), c->id) == 0) {s_call_panel=true;s_call_controls=false;s_call_hang_armed=0;}','if (voice_active() && strcmp(voice_channel_id(), c->id) == 0) {return;}')
 gp_replace('if(voice_active()&&!strcmp(voice_channel_id(),s_open_ch.id)){s_call_panel=true;s_call_controls=false;s_call_hang_armed=0;}','if(voice_active()&&!strcmp(voice_channel_id(),s_open_ch.id)){return;}')
-# Keep only the global bottom-left voice bar, rather than a second chat card.
+# Server calls use the global voice bar; private/group DMs retain the original
+# ThePurpleChat embedded desktop-style call card above the conversation.
 a=s.index('static bool call_compact_visible(void){')
 b=s.index('\n}',a)+2
-s=s[:a]+'static bool call_compact_visible(void){return false;}'+s[b:]
+s=s[:a]+'''static bool call_compact_visible(void){
+    return voice_active()&&s_have_open&&!s_forum_view&&
+           (s_open_ch.type==CH_DM||s_open_ch.type==CH_GROUP_DM)&&
+           !strcmp(s_open_ch.id,voice_channel_id())&&
+           !s_call_panel&&!s_settings_open&&!s_friends_open&&!s_discover_open&&!s_inbox_mode;
+}'''+s[b:]
 p.write_text(s)

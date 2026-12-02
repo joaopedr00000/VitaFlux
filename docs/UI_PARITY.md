@@ -121,3 +121,6 @@ Shared open_channel UI and voice_join adapter now reject channels marked locked 
 
 ### Discovery and compact call entry
 Public Explore uses POST /v1/discovery/guilds/{guild_id}/join (official API, 204), not an invitation code. Confirm a selection by tapping again, reject parallel joins, display HTTP-based errors, merge authenticated guild/channel data via GUILD_CREATE and a REST fallback without duplicate channels. Calls entered or accepted via touch/controller stay minimized; global bottom-left voice bar remains the explicit expand control, redundant in-chat compact card disabled. Hardware validation pending.
+
+### Private call layout correction
+Override the previous global-only compact call decision: preserve ThePurpleChat's embedded desktop-style call card above the active DM/group DM conversation, with avatars and original controls; server calls remain in the bottom-left global voice bar. Starting/accepting calls does not automatically expand a full-screen panel. Explicit expand controls remain available. Hardware layout verification pending.
