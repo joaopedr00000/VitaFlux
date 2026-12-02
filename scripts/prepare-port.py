@@ -741,3 +741,66 @@ s=s.replace('ui_richtext_draw(txt_x, cy, FS_BODY, COL_TEXT, msgs[i].content, tw,
 s=s.replace('pi_draw(PI_PHONE,txt_x-20,y+12,18,COL_GREEN);snprintf(line,sizeof line,"%s %s",msgs[i].author,msgs[i].content);','int missed=msgs[i].call_ended&&msgs[i].call_participants_known&&!msgs[i].call_me_participated&&strcmp(msgs[i].author_id,store_me_id());pi_draw(PI_PHONE,txt_x-20,y+12,18,missed?COL_RED:COL_GREEN);snprintf(line,sizeof line,"%s %s",msgs[i].author,msgs[i].content);')
 s=s.replace('ui_text_clip(txt_x,y+2,FS_SMALL,COL_TEXT_MUTED,line,tw-dw-12);','int aw=ui_text_bold_w(FS_SMALL,msgs[i].author);if(aw>tw/3)aw=tw/3;ui_text_bold_clip(txt_x,y+2,FS_SMALL,COL_TEXT_BRIGHT,msgs[i].author,aw);ui_text_clip(txt_x+aw+6,y+2,FS_SMALL,COL_TEXT_MUTED,msgs[i].content,tw-dw-aw-18);')
 p.write_text(s)
+
+
+# Profile editing: real Fluxer REST endpoints, not local-only cosmetics.
+p=root/'ui/browser.c'
+s=p.read_text()
+def profile_replace(old,new):
+    global s
+    if s.count(old)!=1: raise SystemExit('profile UI anchor mismatch: '+old[:90])
+    s=s.replace(old,new,1)
+profile_replace('static char     s_me_bio[256];','static char     s_me_bio[256];\nstatic int vf_accent_preview=-1;')
+profile_replace('static void settings_action(int id,int x,int tap){',r'''extern int vf_profile_accent(int color);
+extern int vf_profile_banner(const char *path);
+enum { VF_SA_ACCENT_HEX=1001,VF_SA_ACCENT_PALETTE,VF_SA_ACCENT_SAVE,VF_SA_BANNER };
+static int vf_hex_color(const char *p){
+    if(*p=='#')p++;
+    if(strlen(p)!=6)return -1;
+    int n=0;
+    for(int i=0;i<6;i++){int c=(unsigned char)p[i],v=c>='0'&&c<='9'?c-'0':c>='a'&&c<='f'?c-'a'+10:c>='A'&&c<='F'?c-'A'+10:-1;if(v<0)return -1;n=n*16+v;}
+    return n;
+}
+static void vf_profile_action(int id){
+    if(s_me_loading){set_toast(TR("Profile loading","Carregando perfil"));return;}
+    if(id==VF_SA_ACCENT_HEX){
+        char in[16],out[16];snprintf(in,sizeof in,"#%06X",(unsigned)(vf_accent_preview<0?s_me_accent:(unsigned)vf_accent_preview)&0xffffffu);
+        if(ime_get_text(TR("Accent colour (HEX)","Cor de destaque (HEX)"),in,out,sizeof out)){
+            int v=vf_hex_color(out);if(v<0){set_toast(TR("Use six HEX digits","Use seis dígitos HEX"));return;}vf_accent_preview=v;
+        }
+    }else if(id==VF_SA_ACCENT_PALETTE){
+        static const int colors[]={0x4339d9,0x5865f2,0x3498db,0x2ecc71,0xf1c40f,0xe67e22,0xe74c3c,0xe84393,0x9b59b6,0x202225,0xffffff,0x000000};
+        int current=vf_accent_preview<0?(int)s_me_accent:vf_accent_preview,idx=-1;
+        for(unsigned i=0;i<sizeof colors/sizeof colors[0];i++)if(colors[i]==current)idx=(int)i;
+        vf_accent_preview=colors[(idx+1)%(sizeof colors/sizeof colors[0])];
+    }else if(id==VF_SA_ACCENT_SAVE){
+        if(vf_accent_preview<0){set_toast(TR("Choose a colour first","Escolha uma cor primeiro"));return;}
+        int rc=vf_profile_accent(vf_accent_preview);
+        if(rc>=200&&rc<300){s_me_accent=(unsigned)vf_accent_preview;vf_accent_preview=-1;set_toast(TR("Colour saved","Cor salva"));}
+        else set_toast(TR("Could not save colour","Não foi possível salvar a cor"));
+    }else if(id==VF_SA_BANNER){
+        char path[1024];if(!photo_pick(path,sizeof path))return;
+        int rc=vf_profile_banner(path);
+        if(rc>=200&&rc<300){set_toast(TR("Banner saved; reopen settings","Banner salvo; reabra as configurações"));}
+        else set_toast(TR("Banner rejected: premium or image limit","Banner recusado: assinatura ou limite da imagem"));
+    }
+}
+static void settings_action(int id,int x,int tap){
+    if(id>=VF_SA_ACCENT_HEX&&id<=VF_SA_BANNER){vf_profile_action(id);return;}''')
+profile_replace('draw_avatar(cx+56,132,42,u,name,COL_BLURPLE);',r'''unsigned rgb=(unsigned)(vf_accent_preview<0?s_me_accent:(unsigned)vf_accent_preview)&0xffffffu;
+        unsigned swatch=0xff000000u|((rgb&0xffu)<<16)|(rgb&0xff00u)|((rgb>>16)&0xffu);
+        if(vf_accent_preview>=0||s_me_accent)ui_rounded_rect(cx+4,80,cw-8,100,10,swatch);
+        draw_avatar(cx+56,132,42,u,name,COL_BLURPLE);''')
+profile_replace('setting_button(SA_LOGOUT,cx+2*(bw+8),432,cw-2*(bw+8),52,TR("Log out","Sair da conta"),COL_RED,COL_WHITE);',r'''setting_button(SA_LOGOUT,cx+2*(bw+8),432,cw-2*(bw+8),52,TR("Log out","Sair da conta"),COL_RED,COL_WHITE);
+        int pw=(cw-24)/4;
+        char hexlabel[24];snprintf(hexlabel,sizeof hexlabel,"#%06X",rgb);
+        setting_button(VF_SA_ACCENT_HEX,cx,492,pw,40,hexlabel,COL_ELEVATED,COL_TEXT_BRIGHT);
+        setting_button(VF_SA_ACCENT_PALETTE,cx+pw+8,492,pw,40,TR("Palette","Paleta"),COL_ELEVATED,COL_TEXT_BRIGHT);
+        setting_button(VF_SA_ACCENT_SAVE,cx+2*(pw+8),492,pw,40,TR("Save colour","Salvar cor"),vf_accent_preview>=0?COL_BLURPLE:COL_ELEVATED,COL_TEXT_BRIGHT);
+        setting_button(VF_SA_BANNER,cx+3*(pw+8),492,cw-3*(pw+8),40,TR("Banner","Banner"),COL_ELEVATED,COL_TEXT_BRIGHT);''')
+# Count UTF-8 code points in the saved bio; the provider enforces the actual instance limit.
+profile_replace('setting_button(SA_BIO,cx+12,300,half-24,40,TR("Edit bio","Editar biografia"),COL_SIDEBAR,COL_TEXT_BRIGHT);',r'''unsigned bio_count=0;for(const unsigned char *bp=(const unsigned char *)s_me_bio;*bp;bp++)if((*bp&0xc0)!=0x80)bio_count++;
+        char bio_count_text[24];snprintf(bio_count_text,sizeof bio_count_text,"%u",bio_count);
+        ui_text_clip(cx+12,270,FS_TINY,COL_TEXT_MUTED,bio_count_text,half-24);
+        setting_button(SA_BIO,cx+12,300,half-24,40,TR("Edit bio","Editar biografia"),COL_SIDEBAR,COL_TEXT_BRIGHT);''')
+p.write_text(s)
