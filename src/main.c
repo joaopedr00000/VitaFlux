@@ -28,6 +28,9 @@ const char *vf_log_display(void);
 #include "voice/voice.h"
 #include "voice/voice_audio.h"
 #include "native_voice.h"
+#include "profile_0136.h"
+#include <psp2/rtc.h>
+#include <math.h>
 #include "media/sounds.h"
 #include "qrcodegen.h"
 #include "update/updater.h"
@@ -119,22 +122,36 @@ static void refresh(void){if(!vf_id(channelid))return;char p[128];snprintf(p,siz
 static void open_channel(void){const char *id=field(json_array_get(channels,ci),"id");if(!vf_id(id))return;snprintf(channelid,sizeof channelid,"%s",id);refresh();}
 static void send_msg(const char *msg){if(!vf_id(channelid)||!*msg)return;char p[128];snprintf(p,sizeof p,"/v1/channels/%s/messages",channelid);json_t *b=json_pack("{s:s,s:{s:[]}}","content",msg,"allowed_mentions","parse");if(!b)return;json_t *j=vf_request(&s,"POST",p,b,1);json_decref(b);if(!j){err("Send failed; not retried");return;}json_decref(j);refresh();}
 static const char *ch_name(json_t *c){const char *name=field(c,"name");if(*name)return name;name=field(json_array_get(json_object_get(c,"recipients"),0),"username");return *name?name:"Direct message";}
+static vita2d_texture *loading_logo;
+static int loading_logo_tried;
+static void loading_center(int y,int size,unsigned color,const char *text,int width,int bold){
+ int w=bold?ui_text_bold_w(size,text):ui_text_w(size,text);if(w>width)w=width;
+ if(bold)ui_text_bold_clip((960-w)/2,y,size,color,text,w);
+ else ui_text_clip((960-w)/2,y,size,color,text,w);
+}
+static void draw_loading_content(int authenticated){
+ char name[96]="",id[24]="",avatar[40]="",bio[VF_BIO_CAP]="";
+ if(authenticated)vf_loading_identity(name,id,avatar,bio);
+ if(!loading_logo_tried){loading_logo_tried=1;loading_logo=vita2d_load_PNG_file("app0:data/brand/home.png");}
+ unsigned bg=RGBA8(15,17,27,255),panel=RGBA8(29,29,32,255),accent=RGBA8(111,119,255,255);
+ ui_rect(0,0,960,544,bg);ui_rounded_rect(20,72,920,414,4,panel);
+ if(loading_logo)vita2d_draw_texture_scale(loading_logo,19,28,36.f/128,36.f/128);
+ ui_text_bold(60,28,FS_TITLE,COL_TEXT_BRIGHT,"Fluxer");
+ unsigned step=(unsigned)(clock_ms()/90)%12;
+ for(unsigned i=0;i<12;i++){float a=(float)i*0.5235988f;unsigned k=(i+12-step)%12;vita2d_draw_fill_circle(905+(int)(cosf(a)*14),45+(int)(sinf(a)*14),2.5f,k<4?accent:RGBA8(55,57,75,255));}
+ vita2d_draw_fill_circle(480,212,61,accent);vita2d_draw_fill_circle(480,212,57,bg);
+ if(authenticated&&id[0])vf_loading_avatar(480,212,52,id,avatar,name);
+ else ui_avatar_placeholder(480,212,52,"F",COL_BLURPLE);
+ loading_center(291,FS_TITLE,COL_TEXT_BRIGHT,name[0]?name:TR("Connecting to Fluxer","Conectando ao Fluxer"),780,1);
+ if(bio[0]){ui_rounded_rect(155,334,650,74,12,RGBA8(44,44,53,255));ui_text_clip(171,354,FS_SMALL,COL_TEXT_MUTED,bio,618);}
+ else if(id[0]){char text[48];snprintf(text,sizeof text,"ID  %s",id);int w=ui_text_w(FS_SMALL,text)+32;ui_rounded_rect((960-w)/2,334,w,34,17,RGBA8(44,44,53,255));loading_center(341,FS_SMALL,COL_TEXT_MUTED,text,w-20,0);}
+ loading_center(435,FS_SMALL,COL_TEXT_MUTED,authenticated?TR("Loading communities and channels...","Carregando comunidades e canais..."):status,820,0);
+ ui_text_bold(24,507,FS_SMALL,COL_TEXT_BRIGHT,"CangaçoDev");ui_text(126,507,FS_SMALL,COL_TEXT_MUTED,TR("Presents:","Apresenta:"));ui_text_bold(211,507,FS_SMALL,accent,"VitaFlux");
+ SceDateTime dt={0};char copy[160];if(sceRtcGetCurrentClockLocalTime(&dt)>=0&&dt.year>=1970&&dt.year<=9999)snprintf(copy,sizeof copy,TR("© %u Fluxer. All rights reserved.","© %u Fluxer. Todos os direitos reservados."),(unsigned)dt.year);else snprintf(copy,sizeof copy,"%s",TR("© Fluxer. All rights reserved.","© Fluxer. Todos os direitos reservados."));
+ int w=ui_text_w(FS_TINY,copy);ui_text_clip(936-w,510,FS_TINY,COL_TEXT_MUTED,copy,w+2);
+}
 static void draw_brand_splash(void){
- vita2d_texture *logo=vita2d_load_PNG_file("app0:data/brand/home.png");
- unsigned long long start=clock_ms();
- do{
-  unsigned elapsed=(unsigned)(clock_ms()-start);
-  vita2d_start_drawing();vita2d_clear_screen();ui_rect(0,0,960,544,COL_CHAT);
-  if(logo)vita2d_draw_texture_scale(logo,416,102,1.0f,1.0f);
-  ui_text_bold(386,246,FS_TITLE,COL_TEXT_BRIGHT,"VitaFlux");
-  ui_text_bold(318,298,FS_HEADER,COL_BLURPLE,"CangaçoDev BR");
-  ui_text_clip(220,350,FS_BODY,COL_TEXT_MUTED,TR("Independent client for Fluxer","Cliente independente para Fluxer"),650);
-  ui_text_clip(220,389,FS_SMALL,COL_TEXT_MUTED,"Fluxer and logo: Fluxer Platform AB",650);
-  ui_rounded_rect(320,452,320,6,3,COL_ELEVATED);
-  ui_rounded_rect(320,452,elapsed<1500?(int)(320*elapsed/1500):320,6,3,COL_BLURPLE);
-  vita2d_end_drawing();vita2d_swap_buffers();sceKernelDelayThread(16000);
- }while(clock_ms()-start<1500);
- vita2d_wait_rendering_done();if(logo)vita2d_free_texture(logo);
+ vita2d_start_drawing();vita2d_clear_screen();draw_loading_content(0);vita2d_end_drawing();vita2d_swap_buffers();
 }
 static void draw_handoff_qr(void){
  static char cached[32];static uint8_t qr[qrcodegen_BUFFER_LEN_FOR_VERSION(8)],temp[qrcodegen_BUFFER_LEN_FOR_VERSION(8)];static int good;
@@ -154,8 +171,8 @@ static void draw(void){
   if(trace)console_logf("[gpu] frame=%u begin",n);
   vita2d_wait_rendering_done();
   vita2d_set_clear_color(COL_CHAT);vita2d_start_drawing();vita2d_clear_screen();
-  if(!ready){ui_text(60,140,FS_HEADER,COL_TEXT_BRIGHT,"Loading Fluxer communities and channels...");ui_prime_glyphs();}
-  else if(browser_video_modal_active())browser_video_modal_draw();else browser_draw();
+  if(!ready){draw_loading_content(1);ui_prime_glyphs();}
+  else{if(loading_logo){vita2d_wait_rendering_done();vita2d_free_texture(loading_logo);loading_logo=NULL;}if(browser_video_modal_active())browser_video_modal_draw();else browser_draw();}
   if(g_settings.perf_overlay&&perf_overlay[0]){ui_rect(0,0,960,22,COL_ELEVATED);ui_text_clip(6,2,FS_TINY,COL_TEXT_BRIGHT,perf_overlay,948);}
   if(vf_log_health()<0){ui_rect(0,0,960,24,COL_RED);ui_text_clip(8,3,FS_TINY,COL_WHITE,"LOG WRITE FAILED - Settings > Diagnostics",944);}
   if(trace)console_logf("[gpu] frame=%u drawn",n);
@@ -164,6 +181,7 @@ static void draw(void){
   return;
  }
  vita2d_set_clear_color(COL_CHAT);vita2d_start_drawing();vita2d_clear_screen();
+ if(stage==0&&auth_auto&&vf_token(s.token)){draw_loading_content(0);vita2d_end_drawing();vita2d_swap_buffers();return;}
  ui_rect(0,0,960,52,COL_TOPBAR);ui_avatar_placeholder(30,26,19,"F",COL_BLURPLE);ui_text_bold(59,12,FS_TITLE,COL_TEXT_BRIGHT,"VitaFlux");ui_text_clip(680,16,FS_SMALL,COL_TEXT_MUTED,stage==2?user:"CangaçoDev BR",260);
  if(stage<2){ui_rounded_rect(120,100,720,320,14,COL_ELEVATED);ui_text_bold(150,130,FS_TITLE,COL_TEXT_BRIGHT,stage==1?"Link this device":"Connect to Fluxer");ui_text_clip(150,185,FS_BODY,COL_TEXT,status,660);if(stage==1){ui_text_bold(150,230,38,COL_BLURPLE,s.code);ui_text(150,300,FS_SMALL,COL_TEXT_MUTED,"Enter this code on your signed-in Fluxer device.");ui_text_clip(150,330,FS_SMALL,COL_TEXT_MUTED,"Approval checked automatically / O Cancel",480);draw_handoff_qr();}else ui_text(150,245,FS_BODY,COL_TEXT_MUTED,auth_auto?"Connecting automatically...":"X Start secure sign-in");}
  else{ui_rect(0,52,76,447,COL_GUILDBAR);ui_rect(76,52,234,447,COL_SIDEBAR);ui_rect(310,52,650,46,COL_TOPBAR);
@@ -200,7 +218,7 @@ int main(void){
  if(stage<2){if(e&SCE_CTRL_CIRCLE){if(stage==1||auth_thread>=0)cancel();else run=0;}else if(e&SCE_CTRL_CROSS){auth_auto=1;auth_next=0;}if(net>=0)auth_tick();}
  else{
  store_lock();int ready=store_ready();store_unlock();
- if(!ready){draw();sceKernelDelayThread(16000);continue;}
+ if(!ready){char uid[24];store_lock();snprintf(uid,sizeof uid,"%s",store_me_id());store_unlock();if(vf_id(uid)){static int early_cache=0;if(!early_cache){imagecache_set_account(uid);early_cache=1;}imagecache_pump();}draw();sceKernelDelayThread(16000);continue;}
  static int cache_account_ready=0;if(!cache_account_ready){char uid[24];store_lock();snprintf(uid,sizeof uid,"%s",store_me_id());store_unlock();if(vf_id(uid)){imagecache_set_account(uid);cache_account_ready=1;console_logf("[media] image cache account ready");}}
  if(remember_account&&tokenstore_unlocked()){char uid[24],nm[96],av[40];store_lock();snprintf(uid,sizeof uid,"%s",store_me_id());snprintf(nm,sizeof nm,"%s",store_me_name());snprintf(av,sizeof av,"%s",store_me_avatar());store_unlock();if(vf_id(uid)){remember_account=0;tokenstore_save_account(s.token,nm,uid,av);}}
  voice_audio_ptt_set(!inlinekbd_active()&&!browser_video_modal_active()&&voice_active()&&(p.buttons&SCE_CTRL_SELECT));

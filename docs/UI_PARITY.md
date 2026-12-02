@@ -58,3 +58,6 @@ Follow-up: mixed-font clipping measures the same emoji-aware renderer and trunca
 
 ## 01.35 visual hotfix
 Circular alpha-masked avatars; consistent static WebP URLs and normalized hash, refreshed group/DM icon metadata, optional channel icons, display-only mention resolution with neutral fallback, compact read control and bold call author/missed call color. P2P transport is not implemented: upstream requires explicit consent, voice grant, peer signaling, ICE/DTLS/SRTP, mesh lifecycle, and admission handling. Keep existing LiveKit SFU path until native P2P is tested. Active-call join action in history remains pending.
+
+## 01.36 work in progress (experimental-0136, no automatic build)
+User-supplied LiveArea background/launch, same bubble, loading panel bound to authenticated account, local RTC year and no artificial splash wait. Profile editor with palette, HEX, draft preview, Unicode counter and official PATCH /users/@me; no banner or subscription changes. Bio remains raw Markdown in payload; preview currently plain wrapped text, full rich preview pending. P2P transport and active-call join pending. This branch is not a verified release.

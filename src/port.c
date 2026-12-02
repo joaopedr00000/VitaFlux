@@ -27,6 +27,7 @@
 #include "native_voice.h"
 #include "native_video.h"
 #include "visual_meta.h"
+#include "profile_0136.h"
 #include "flux_expressions.h"
 #include "voice_roster.h"
 #include "call_switch.h"
@@ -260,9 +261,13 @@ static int sync_worker(SceSize n,void *arg){
  }
  return sceKernelExitDeleteThread(0);
 }
+static char loading_bio[VF_BIO_CAP];
+void vf_loading_identity(char nm[96],char id[24],char av[40],char bio[VF_BIO_CAP]){
+ store_lock();cp(nm,96,store_me_name());cp(id,24,store_me_id());cp(av,40,store_me_avatar());cp(bio,VF_BIO_CAP,loading_bio);store_unlock();
+}
 static int bootstrap(SceSize n,void *arg){
  (void)n;(void)arg;int rc;json_t *j=call("GET","/v1/users/@me",NULL,&rc);
- if(j){store_lock();store_set_me(str(j,"username"),str(j,"global_name"),str(j,"id"),str(j,"avatar"));store_unlock();json_decref(j);}
+ if(j){store_lock();store_set_me(str(j,"username"),str(j,"global_name"),str(j,"id"),str(j,"avatar"));cp(loading_bio,sizeof loading_bio,str(j,"bio"));store_unlock();json_decref(j);}
  j=call("GET","/v1/users/@me/channels",NULL,&rc);if(json_is_array(j)){store_lock();store_clear_dms();size_t i;json_t *v;json_array_foreach(j,i,v)add_dm(v);store_unlock();}if(j)json_decref(j);
  j=call("GET","/v1/users/@me/guilds",NULL,&rc);
  if(json_is_array(j)){
@@ -364,6 +369,13 @@ int discord_send_video(const char *cid,const char *path,const char *token,const 
 static int owned_body(const char *method,const char *path,json_t *b){if(!b)return -1;int rc=request_status(method,path,b);json_decref(b);return rc;}
 int discord_get_me(const char *token,const char *ca,discord_user *out){if(!out)return -1;int rc;json_t *j=call("GET","/v1/users/@me",NULL,&rc);if(j){memset(out,0,sizeof *out);cp(out->id,sizeof out->id,str(j,"id"));cp(out->username,sizeof out->username,str(j,"username"));cp(out->global_name,sizeof out->global_name,str(j,"global_name"));cp(out->avatar,sizeof out->avatar,str(j,"avatar"));json_decref(j);}return rc;}
 void discord_json_to_message(json_t *j,message *out){if(out)parse_message(j,out);}
+int vf_profile_save(unsigned rgb,const char *bio){
+ int n=vf_bio_count(bio);if(rgb>0xffffffu||n<0||n>VF_BIO_MAX)return -1;
+ json_t *b=json_object();if(!b)return -1;
+ json_object_set_new(b,"accent_color",json_integer(rgb));
+ json_object_set_new(b,"bio",*bio?json_string(bio):json_null());
+ int rc=request_status("PATCH","/v1/users/@me",b);json_decref(b);return rc;
+}
 static int profile_field(const char *key,const char *value){if(!value)return -1;json_t *b=json_object();if(!b)return -1;json_object_set_new(b,key,*value?json_string(value):json_null());int rc;json_t *j=call("PATCH","/v1/users/@me",b,&rc);json_decref(b);if(j){store_lock();store_set_me(str(j,"username"),str(j,"global_name"),str(j,"id"),str(j,"avatar"));store_touch();store_unlock();json_decref(j);}return rc;}
 int discord_set_bio(const char *bio,const char *token,const char *ca){return profile_field("bio",bio);}
 int discord_set_global_name(const char *name,const char *token,const char *ca){return profile_field("global_name",name);}
@@ -375,7 +387,7 @@ int discord_set_avatar(const char *path,const char *token,const char *ca){
  vf_clear(raw,n);vf_clear(enc,cap);free(raw);free(enc);return rc;
 }
 int discord_get_user_profile(const char *uid,const char *gid,const char *token,const char *ca,char *bio,size_t cap,unsigned *accent,discord_profile_extra *extra){
- if(!vf_id(uid))return -1;char p[160];snprintf(p,sizeof p,"/v1/users/%s/profile?with_mutual_guilds=true%s%s",uid,vf_id(gid)?"&guild_id=":"",vf_id(gid)?gid:"");int rc;json_t *j=call("GET",p,NULL,&rc);if(j){json_t *user=json_object_get(j,"user");if(json_is_object(user))vf_visual_bot_note(uid,json_is_true(json_object_get(user,"bot")));json_t *prof=json_object_get(j,"user_profile");if(!prof)prof=j;if(bio&&cap)cp(bio,cap,str(prof,"bio"));if(accent)*accent=(unsigned)json_integer_value(json_object_get(prof,"accent_color"));if(extra){memset(extra,0,sizeof *extra);cp(extra->banner,sizeof extra->banner,str(prof,"banner"));json_t *arr=json_object_get(j,"mutual_guilds");size_t i;json_t *v;json_array_foreach(arr,i,v){if(extra->n_guilds>=16)break;if(vf_id(str(v,"id")))cp(extra->guild_ids[extra->n_guilds++],24,str(v,"id"));}}json_decref(j);}return rc;
+ if(!vf_id(uid))return -1;char p[160];snprintf(p,sizeof p,"/v1/users/%s/profile?with_mutual_guilds=true%s%s",uid,vf_id(gid)?"&guild_id=":"",vf_id(gid)?gid:"");int rc;json_t *j=call("GET",p,NULL,&rc);if(j){json_t *user=json_object_get(j,"user");if(json_is_object(user))vf_visual_bot_note(uid,json_is_true(json_object_get(user,"bot")));json_t *prof=json_object_get(j,"user_profile");if(!prof)prof=j;if(bio&&cap)cp(bio,cap,str(prof,"bio"));if(accent){json_t *ac=json_object_get(prof,"accent_color");*accent=json_is_integer(ac)?vf_rgb_abgr((unsigned)json_integer_value(ac)):0;}if(extra){memset(extra,0,sizeof *extra);cp(extra->banner,sizeof extra->banner,str(prof,"banner"));json_t *arr=json_object_get(j,"mutual_guilds");size_t i;json_t *v;json_array_foreach(arr,i,v){if(extra->n_guilds>=16)break;if(vf_id(str(v,"id")))cp(extra->guild_ids[extra->n_guilds++],24,str(v,"id"));}}json_decref(j);}return rc;
 }
 static int relation(const char *method,const char *uid,int type){if(!vf_id(uid))return -1;char path[100];snprintf(path,sizeof path,"/v1/users/@me/relationships/%s",uid);return type?owned_body(method,path,json_pack("{s:i}","type",type)):request_status(method,path,NULL);}
 int discord_friend_accept(const char *uid,const char *t,const char *c){return relation("PUT",uid,1);}

@@ -741,3 +741,65 @@ s=s.replace('ui_richtext_draw(txt_x, cy, FS_BODY, COL_TEXT, msgs[i].content, tw,
 s=s.replace('pi_draw(PI_PHONE,txt_x-20,y+12,18,COL_GREEN);snprintf(line,sizeof line,"%s %s",msgs[i].author,msgs[i].content);','int missed=msgs[i].call_ended&&msgs[i].call_participants_known&&!msgs[i].call_me_participated&&strcmp(msgs[i].author_id,store_me_id());pi_draw(PI_PHONE,txt_x-20,y+12,18,missed?COL_RED:COL_GREEN);snprintf(line,sizeof line,"%s %s",msgs[i].author,msgs[i].content);')
 s=s.replace('ui_text_clip(txt_x,y+2,FS_SMALL,COL_TEXT_MUTED,line,tw-dw-12);','int aw=ui_text_bold_w(FS_SMALL,msgs[i].author);if(aw>tw/3)aw=tw/3;ui_text_bold_clip(txt_x,y+2,FS_SMALL,COL_TEXT_BRIGHT,msgs[i].author,aw);ui_text_clip(txt_x+aw+6,y+2,FS_SMALL,COL_TEXT_MUTED,msgs[i].content,tw-dw-aw-18);')
 p.write_text(s)
+
+# 01.36: live account loading and profile editor, no premium mutations.
+p=root/'ui/browser.c'
+s='#include "profile_0136.h"\n'+p.read_text()
+a=s.index('static void draw_guild_icon(int cx, int cy, int half,')
+# definition follows actual draw_avatar, not its forward declaration
+a=s.index('static void draw_guild_icon(int cx, int cy, int half,',s.index('static void vf_draw_default_avatar('))
+s=s[:a]+'''void vf_loading_avatar(int x,int y,int r,const char *id,const char *av,const char *name){
+ char url[256]="";if(id&&*id){if(av&&*av){if(av[0]=='a'&&av[1]=='_')av+=2;snprintf(url,sizeof url,"https://fluxerusercontent.com/avatars/%s/%s.webp?size=128",id,av);}else snprintf(url,sizeof url,"vf-default:%s",id);}
+ draw_avatar(x,y,r,url,name,COL_BLURPLE);
+}
+'''+s[a:]
+s=s.replace('s_me_bio[256]','s_me_bio[VF_BIO_CAP]').replace('char bio[256] = ""; unsigned accent = 0;','char bio[VF_BIO_CAP] = ""; unsigned accent = 0;')
+a=s.index('static void edit_bio(void)\n{');b=s.index('static void store_msg_content',a)
+s=s[:a]+'''static void edit_bio(void)
+{
+    if(s_me_loading){set_toast(TR("Profile still loading","Perfil ainda carregando"));return;}
+    char draft[VF_BIO_CAP],name[96],uid[24],avatar[40];snprintf(draft,sizeof draft,"%s",s_me_bio);
+    store_lock();snprintf(name,sizeof name,"%s",store_me_name());snprintf(uid,sizeof uid,"%s",store_me_id());snprintf(avatar,sizeof avatar,"%s",store_me_avatar());store_unlock();
+    unsigned rgb=((s_me_accent&255u)<<16)|(s_me_accent&0xff00u)|((s_me_accent>>16)&255u);
+    if(!s_me_accent)rgb=0x4641d9;
+    int sel=0,prev_touch=1;unsigned prev=0;SceCtrlData pad={0};sceCtrlPeekBufferPositive(0,&pad,1);prev=pad.buttons;
+    const unsigned palette[]={0x4641d9,0x184a19,0x00bba7,0x2b7fff,0xf0b100,0xad46ff,0x6a7282,0xdc3232};
+    while(1){
+      sceCtrlPeekBufferPositive(0,&pad,1);unsigned press=pad.buttons&~prev;prev=pad.buttons;
+      SceTouchData td={0};int touch=sceTouchPeek(SCE_TOUCH_PORT_FRONT,&td,1)>0&&td.reportNum;
+      if(touch&&!prev_touch){int x=td.report[0].x/2,y=td.report[0].y/2;
+        if(x>=32&&x<432&&y>=138&&y<184){sel=(x-32)/50;rgb=palette[sel];}
+        else if(x<460&&y>=85&&y<130)press|=SCE_CTRL_SQUARE;
+        else if(x<460&&y>=215&&y<429)press|=SCE_CTRL_TRIANGLE;
+        else if(y>=476&&x>=480)press|=SCE_CTRL_CROSS;
+        else if(y>=476&&x<480)press|=SCE_CTRL_CIRCLE;
+      }prev_touch=touch;
+      if(press&SCE_CTRL_CIRCLE)break;
+      if(press&SCE_CTRL_LEFT){sel=(sel+7)%8;rgb=palette[sel];}
+      if(press&SCE_CTRL_RIGHT){sel=(sel+1)%8;rgb=palette[sel];}
+      if(press&SCE_CTRL_SQUARE){char hex[16],out[16];snprintf(hex,sizeof hex,"#%06X",rgb);if(ime_get_text(TR("Accent color HEX","Cor de destaque HEX"),hex,out,sizeof out)){unsigned v;if(vf_hex_rgb(out,&v))rgb=v;else set_toast(TR("Invalid HEX","HEX inválido"));}sceCtrlPeekBufferPositive(0,&pad,1);prev=pad.buttons;}
+      if(press&SCE_CTRL_TRIANGLE){char text[VF_BIO_CAP];if(ime_get_text(TR("About me","Sobre mim"),draft,text,sizeof text)&&vf_bio_count(text)>=0&&vf_bio_count(text)<=VF_BIO_MAX)snprintf(draft,sizeof draft,"%s",text);sceCtrlPeekBufferPositive(0,&pad,1);prev=pad.buttons;}
+      if(press&SCE_CTRL_CROSS){int rc=vf_profile_save(rgb,draft);if(rc>=200&&rc<300){s_me_accent=vf_rgb_abgr(rgb);snprintf(s_me_bio,sizeof s_me_bio,"%s",draft);set_toast(TR("Profile saved","Perfil salvo"));break;}set_toast(TR("Profile update rejected","Atualização do perfil recusada"));}
+      vita2d_start_drawing();vita2d_clear_screen();ui_rect(0,0,960,544,COL_CHAT);
+      ui_text_bold(24,14,FS_TITLE,COL_TEXT_BRIGHT,TR("Profile customization","Personalização do perfil"));
+      ui_text_bold(32,56,FS_BODY,COL_TEXT_BRIGHT,TR("Accent color","Cor de destaque"));char hex[20];snprintf(hex,sizeof hex,"#%06X",rgb);
+      ui_rounded_rect(32,85,400,45,7,COL_ELEVATED);ui_text(46,94,FS_BODY,COL_TEXT_BRIGHT,hex);ui_rounded_rect(380,85,52,45,6,vf_rgb_abgr(rgb));
+      for(int i=0;i<8;i++){int x=32+i*50;ui_rounded_rect(x,138,44,44,7,palette[i]==rgb?COL_WHITE:COL_ELEVATED);ui_rounded_rect(x+3,141,38,38,5,vf_rgb_abgr(palette[i]));}
+      ui_text_bold(32,195,FS_BODY,COL_TEXT_BRIGHT,TR("About me","Sobre mim"));ui_rounded_rect(32,225,400,196,8,COL_ELEVATED);
+      char clipped[256];snprintf(clipped,sizeof clipped,"%s",draft);ui_text_wrapped(44,239,FS_SMALL,COL_TEXT_MUTED,clipped,376,24);
+      char count[32];snprintf(count,sizeof count,"%d / %d",vf_bio_count(draft),VF_BIO_MAX);ui_text(325,392,FS_TINY,COL_TEXT_MUTED,count);
+      ui_text_clip(32,431,FS_TINY,COL_TEXT_MUTED,TR("Square: HEX | Triangle: bio","Quadrado: HEX | Triângulo: biografia"),400);
+      ui_text_bold(500,56,FS_BODY,COL_TEXT_BRIGHT,TR("Profile preview","Prévia do perfil"));
+      ui_rounded_rect(500,85,428,335,10,COL_ELEVATED);ui_rounded_rect(500,85,428,105,10,vf_rgb_abgr(rgb));
+      vita2d_draw_fill_circle(558,190,44,COL_ELEVATED);vf_loading_avatar(558,190,39,uid,avatar,name);
+      ui_text_bold_clip(520,242,FS_TITLE,COL_TEXT_BRIGHT,name,388);ui_text_wrapped(520,281,FS_SMALL,COL_TEXT_MUTED,clipped,388,24);
+      ui_rounded_rect(24,476,432,54,8,COL_ELEVATED);ui_text_bold(42,493,FS_BODY,COL_TEXT_BRIGHT,TR("O: Cancel","O: Cancelar"));
+      ui_rounded_rect(480,476,448,54,8,COL_BLURPLE);ui_text_bold(500,493,FS_BODY,COL_WHITE,TR("X: Save profile","X: Salvar perfil"));
+      vita2d_end_drawing();vita2d_swap_buffers();sceDisplayWaitVblankStart();
+    }
+}
+'''+s[b:]
+# Forward declaration as implementation resides later in the drawing helpers.
+s=s.replace('static void edit_bio(void)\n{','void vf_loading_avatar(int,int,int,const char*,const char*,const char*);\nstatic void edit_bio(void)\n{',1)
+s=s.replace('TR("Edit bio","Editar biografia")','TR("Customize profile","Personalizar perfil")')
+p.write_text(s)
