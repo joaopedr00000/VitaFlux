@@ -260,6 +260,7 @@ static int sync_worker(SceSize n,void *arg){
  }
  return sceKernelExitDeleteThread(0);
 }
+int vf_remote_settings(int field,int op,int value,int *out);
 static int bootstrap(SceSize n,void *arg){
  (void)n;(void)arg;int rc;json_t *j=call("GET","/v1/users/@me",NULL,&rc);
  if(j){store_lock();store_set_me(str(j,"username"),str(j,"global_name"),str(j,"id"),str(j,"avatar"));store_unlock();json_decref(j);}
@@ -273,6 +274,7 @@ static int bootstrap(SceSize n,void *arg){
  char p[100];snprintf(p,sizeof p,"/v1/guilds/%s/channels",ids[k]);json_t *a=call("GET",p,NULL,&rc);if(json_is_array(a)){store_lock();guild *g=store_find_guild(ids[k]);if(g){size_t z;json_t *c;json_array_foreach(a,z,c){const char *id=str(c,"id");if(!vf_id(id))continue;store_add_channel(g,id,str(c,"name"),(int)json_integer_value(json_object_get(c,"type")),(int)json_integer_value(json_object_get(c,"position")),str(c,"parent_id"),str(c,"last_message_id"));vf_visual_channel_note(id,g->id,c);channel *ch=store_find_channel(id);if(ch)cp(ch->avatar,sizeof ch->avatar,str(c,"icon"));}}store_touch();store_unlock();}if(a)json_decref(a);if(rc==429||rc==401)break;
  }
  }if(j)json_decref(j);
+ int prefs[10];vf_remote_settings(-1,0,0,prefs);
  store_lock();store_set_ready(true);store_touch();store_unlock();console_logf("[port] bootstrap finished");gateway_start(session.token,gw_ca);SceUID t=sceKernelCreateThread("vf_sync",sync_worker,0x75,0x40000,0,SCE_KERNEL_CPU_MASK_USER_1,NULL);if(t>=0&&sceKernelStartThread(t,0,NULL)<0)sceKernelDeleteThread(t);return sceKernelExitDeleteThread(0);
 }
 int vf_port_start(const vf_session *s,const char *ca){
@@ -365,6 +367,47 @@ static int owned_body(const char *method,const char *path,json_t *b){if(!b)retur
 int discord_get_me(const char *token,const char *ca,discord_user *out){if(!out)return -1;int rc;json_t *j=call("GET","/v1/users/@me",NULL,&rc);if(j){memset(out,0,sizeof *out);cp(out->id,sizeof out->id,str(j,"id"));cp(out->username,sizeof out->username,str(j,"username"));cp(out->global_name,sizeof out->global_name,str(j,"global_name"));cp(out->avatar,sizeof out->avatar,str(j,"avatar"));json_decref(j);}return rc;}
 void discord_json_to_message(json_t *j,message *out){if(out)parse_message(j,out);}
 static int profile_field(const char *key,const char *value){if(!value)return -1;json_t *b=json_object();if(!b)return -1;json_object_set_new(b,key,*value?json_string(value):json_null());int rc;json_t *j=call("PATCH","/v1/users/@me",b,&rc);json_decref(b);if(j){store_lock();store_set_me(str(j,"username"),str(j,"global_name"),str(j,"id"),str(j,"avatar"));store_touch();store_unlock();json_decref(j);}return rc;}
+/* Settings API: read authoritative values, patch one field, validate returned state.
+ * Never send the entire settings object or overwrite unrelated flag bits. */
+static const char *vf_pref_keys[]={"profile_privacy","friend_source_flags","default_guilds_restricted","bot_default_guilds_restricted","incoming_call_flags","group_dm_add_permission_flags","developer_mode","sensitive_content_friend_dm_filter","sensitive_content_non_friend_dm_filter","sensitive_content_guild_filter"};
+#define VF_PREF_N 10
+static int vf_silent_calls;
+int vf_incoming_silent(void){return __atomic_load_n(&vf_silent_calls,__ATOMIC_ACQUIRE);}
+static int vf_pref_value(json_t *j,int i){json_t *v=json_object_get(j,vf_pref_keys[i]);if(i==2||i==3||i==6)return json_is_boolean(v)?json_is_true(v):-1;if(!json_is_integer(v))return -1;json_int_t n=json_integer_value(v);return n>=0&&n<=65535?(int)n:-1;}
+int vf_remote_settings(int field,int op,int value,int *out){
+ int rc=0;json_t *j=call("GET","/v1/users/@me/settings",NULL,&rc);
+ if(!json_is_object(j)||rc!=200){if(j)json_decref(j);return rc==200?-1:rc;}
+ if(field>=0){
+  if(field>=VF_PREF_N||vf_pref_value(j,field)<0){json_decref(j);return -1;}
+  int current=vf_pref_value(j,field),next=value;
+  if(op==1)next=current^value; /* toggle specific bit */
+  else if(op==2)next=(current&32)|value; /* call source, preserve silent */
+  else if(op==3)next=!current;
+  if((field==0&&next>2)||(field==1&&(next&~7))||(field==4&&(next&~63))||(field==5&&(next&~31))||next<0){json_decref(j);return -1;}
+  json_t *b=json_object();if(!b){json_decref(j);return -1;}
+  json_t *v=(field==2||field==3||field==6)?json_boolean(next):json_integer(next);
+  if(json_object_set_new(b,vf_pref_keys[field],v)<0){json_decref(b);json_decref(j);return -1;}
+  json_decref(j);j=call("PATCH","/v1/users/@me/settings",b,&rc);json_decref(b);
+  if(!json_is_object(j)||rc!=200){if(j)json_decref(j);return rc==200?-1:rc;}
+ }
+ for(int i=0;i<VF_PREF_N;i++)out[i]=vf_pref_value(j,i);
+ if(out[4]>=0)__atomic_store_n(&vf_silent_calls,(out[4]&32)!=0,__ATOMIC_RELEASE);
+ json_decref(j);return 200;
+}
+int vf_profile_details(char *pron,size_t pn,char *tz,size_t tn,char *mail,size_t mn,char *tag,size_t dn,int *mfa){
+ int rc;json_t *j=call("GET","/v1/users/@me",NULL,&rc);if(!json_is_object(j)||rc!=200){if(j)json_decref(j);return rc==200?-1:rc;}
+ cp(pron,pn,str(j,"pronouns"));cp(tz,tn,str(j,"timezone"));cp(tag,dn,str(j,"discriminator"));const char *email=str(j,"email"),*at=strrchr(email,'@');if(at)snprintf(mail,mn,"********%s",at);else if(mn)mail[0]=0;
+ json_t *v=json_object_get(j,"mfa_enabled");*mfa=json_is_boolean(v)?json_is_true(v):-1;json_decref(j);return 200;
+}
+int vf_profile_text(int kind,const char *value){
+ if(kind==0)return profile_field("pronouns",value);
+ if(kind==1){/* Do not disclose a new timezone by default. */
+  json_t *b=json_pack("{s:s,s:i}","timezone",value,"timezone_privacy_flags",0);
+  return owned_body("PATCH","/v1/users/@me",b);
+ }
+ if(kind==2)return profile_field("avatar","");
+ return -1;
+}
 int discord_set_bio(const char *bio,const char *token,const char *ca){return profile_field("bio",bio);}
 int discord_set_global_name(const char *name,const char *token,const char *ca){return profile_field("global_name",name);}
 static int vf_profile_image(const char *key,const char *path){
