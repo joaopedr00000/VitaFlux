@@ -122,6 +122,7 @@ static void vgp_draw(void){
  int max=vgp_max();if(max){int sh=VGP_HEIGHT*VGP_HEIGHT/(VGP_HEIGHT+max);if(sh<22)sh=22;ui_rounded_rect(SCREEN_W-5,VGP_TOP+(VGP_HEIGHT-sh)*vgp_scroll/max,3,sh,2,COL_TEXT_MUTED);}
  ui_rect(x,VGP_BOTTOM,w,SCREEN_H-VGP_BOTTOM,COL_SIDEBAR);ui_rect(x,VGP_BOTTOM,w,1,COL_DIVIDER);
  char footer[160];if(vgp_tab&&vgp_partial)snprintf(footer,sizeof footer,"%s",TR("Recent history limited","Histórico recente limitado"));
+ else if(!vgp_tab&&vgp_n>=0&&vgp_online<0)snprintf(footer,sizeof footer,"%s: %d | %s",TR("Members","Membros"),vgp_total,TR("Refreshing...","Atualizando..."));
  else if(!vgp_tab&&vgp_n>=0)snprintf(footer,sizeof footer,"%s: %d | %s: %d",TR("Members","Membros"),vgp_total,TR("Online","Online"),vgp_online);
  else snprintf(footer,sizeof footer,"%s",TR("Left/Right: tabs","Esquerda/Direita: abas"));
  ui_text_clip(x+12,VGP_BOTTOM+5,FS_TINY,COL_TEXT_MUTED,footer,w-24);
