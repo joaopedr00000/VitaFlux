@@ -154,7 +154,19 @@ static void draw(void){
   if(trace)console_logf("[gpu] frame=%u begin",n);
   vita2d_wait_rendering_done();
   vita2d_set_clear_color(COL_CHAT);vita2d_start_drawing();vita2d_clear_screen();
-  if(!ready){ui_text(60,140,FS_HEADER,COL_TEXT_BRIGHT,"Loading Fluxer communities and channels...");ui_prime_glyphs();}
+  if(!ready){
+   char uid[24],nm[96],av[40],url[256];store_lock();
+   snprintf(uid,sizeof uid,"%s",store_me_id());snprintf(nm,sizeof nm,"%s",store_me_name());snprintf(av,sizeof av,"%s",store_me_avatar());store_unlock();
+   ui_rounded_rect(180,102,600,330,18,COL_ELEVATED);
+   vita2d_texture *tex=NULL;int valid=vf_id(uid);
+   if(valid&&av[0]){const char *hash=av;if(!strncmp(hash,"a_",2))hash+=2;snprintf(url,sizeof url,"https://fluxerusercontent.com/avatars/%s/%s.webp?size=128",uid,hash);tex=imagecache_get(url);}
+   if(tex){unsigned w=vita2d_texture_get_width(tex),h=vita2d_texture_get_height(tex);if(w&&h)vita2d_draw_texture_scale(tex,416,136,128.0f/w,128.0f/h);}
+   else ui_avatar_placeholder(480,200,58,nm[0]?nm:"F",COL_BLURPLE);
+   ui_text_bold_clip(204,280,FS_TITLE,COL_TEXT_BRIGHT,nm[0]?nm:"VitaFlux",552);
+   if(valid)ui_text_clip(204,323,FS_SMALL,COL_TEXT_MUTED,uid,552);
+   ui_text_clip(204,364,FS_BODY,COL_TEXT_MUTED,TR("Loading communities and channels...","Carregando comunidades e canais..."),552);
+   int progress=(int)((clock_ms()/10)%480);ui_rounded_rect(240,404,480,6,3,COL_CHAT);ui_rounded_rect(240+progress%432,404,48,6,3,COL_BLURPLE);ui_prime_glyphs();
+  }
   else if(browser_video_modal_active())browser_video_modal_draw();else browser_draw();
   if(g_settings.perf_overlay&&perf_overlay[0]){ui_rect(0,0,960,22,COL_ELEVATED);ui_text_clip(6,2,FS_TINY,COL_TEXT_BRIGHT,perf_overlay,948);}
   if(vf_log_health()<0){ui_rect(0,0,960,24,COL_RED);ui_text_clip(8,3,FS_TINY,COL_WHITE,"LOG WRITE FAILED - Settings > Diagnostics",944);}
