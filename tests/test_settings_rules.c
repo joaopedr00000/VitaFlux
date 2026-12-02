@@ -18,5 +18,7 @@ int main(void){
  assert(vf_settings_next_flags(7,0,2,1)==2);
  assert(vf_settings_next_flags(5,0,16,8)==16);
  assert(vf_settings_next_flags(2,1,1,0)==-1);
+ assert(vf_settings_next_flags(10,3,0,1)==0);
+ assert(vf_settings_next_flags(10,3,0,0)==1);
  return 0;
 }
