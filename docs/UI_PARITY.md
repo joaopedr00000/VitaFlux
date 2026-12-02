@@ -58,3 +58,8 @@ Follow-up: mixed-font clipping measures the same emoji-aware renderer and trunca
 
 ## 01.35 visual hotfix
 Circular alpha-masked avatars; consistent static WebP URLs and normalized hash, refreshed group/DM icon metadata, optional channel icons, display-only mention resolution with neutral fallback, compact read control and bold call author/missed call color. P2P transport is not implemented: upstream requires explicit consent, voice grant, peer signaling, ICE/DTLS/SRTP, mesh lifecycle, and admission handling. Keep existing LiveKit SFU path until native P2P is tested. Active-call join action in history remains pending.
+
+## 01.36 — profile and account loading experiment
+Add real PATCH /v1/users/@me accent_color integer support, explicit save, HEX input and a bounded preset palette with a local colour swatch. Add profile banner upload with the existing 2 MiB JPEG/PNG path and server-enforced entitlement; no bypass of Plutonium. Profile shows a saved-bio UTF-8 code-point count (inherited keyboard and bio buffer limits remain). During authenticated community loading, display available account name, ID and cached avatar or placeholder. No avatar or user information shown before account unlock. The initial branded splash remains. Build and physical tests required; no release requested.
+
+Still pending: native P2P peer connections and consent (current SFU only); active-call history join; full Markdown bio rendering/editing; animated banner and full picker; background calls; adaptive AEC; Vita screen sharing and non-H264 codecs; native polls and interactions only when the provider exposes supported APIs; instance discovery and self-hosted support; advanced administration and all physical voice/video regression tests.
