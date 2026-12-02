@@ -836,3 +836,11 @@ gp_replace('if(y<TOPBAR_H&&s_notify_r[2]&&x>=s_notify_r[0]&&x<s_notify_r[0]+s_no
 gp_replace('s_members_collapsed = !s_members_collapsed; return;','vgp_context_open(); return;')
 p.write_text(s)
 print("Contextual guild panel installed")
+
+# A visible lock is not an invitation to connect. Guard the shared channel
+# entry point for both physical controls and touch; active call card stays accessible.
+p=Path("upstream/src/ui/browser.c")
+s=p.read_text()
+gp_replace('else if (voice_join(s_cur_guild_id, c->id, s_token, s_cacert) < 0)',
+           'else if (vf_visual_locked(c->id)) set_toast(TR("Voice channel is locked","Canal de voz bloqueado"));\n        else if (voice_join(s_cur_guild_id, c->id, s_token, s_cacert) < 0)')
+p.write_text(s)
