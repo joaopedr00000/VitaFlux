@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Use supplied images, not generated substitutes. Vita requires indexed PNGs."""
 from pathlib import Path
+from shutil import copyfile
 from PIL import Image,ImageOps
 from hashlib import sha256
 root=Path('assets/livearea')
@@ -37,6 +38,9 @@ for srcpath,target,size in [
     with Image.open(path) as chk:
         assert chk.mode=='P' and chk.size==size
     print(target,size)
+
+copyfile('sce_sys/livearea/contents/bg.png','sce_sys/livearea/contents/bg137.png')
+copyfile('sce_sys/livearea/contents/startup.png','sce_sys/livearea/contents/startup137.png')
 
 # Reproduce the static panel and native-resolution wordmark from the user's
 # 960x544 loading concept. Profile identity, spinner and localized credits

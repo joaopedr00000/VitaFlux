@@ -7,7 +7,7 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 include("$ENV{VITASDK}/share/vita.cmake" REQUIRED)
 set(CMAKE_C_STANDARD 11)
-set(VF_APP_VERSION "01.36")
+set(VF_APP_VERSION "01.37")
 set(VF_BUILD_ID "$ENV{VF_BUILD_ID}")
 if(NOT VF_BUILD_ID MATCHES "^[0-9a-f]+$")
  execute_process(COMMAND git -c safe.directory=${CMAKE_SOURCE_DIR} rev-parse --short=12 HEAD WORKING_DIRECTORY ${CMAKE_SOURCE_DIR} OUTPUT_VARIABLE VF_BUILD_ID OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
@@ -39,6 +39,9 @@ vita_create_vpk(VitaFlux.vpk VFLX00001 eboot.bin VERSION "${VF_APP_VERSION}" NAM
  FILE sce_sys/livearea/contents/bg.png sce_sys/livearea/contents/bg.png
  FILE sce_sys/livearea/contents/startup.png sce_sys/livearea/contents/startup.png
  FILE sce_sys/livearea/contents/template.xml sce_sys/livearea/contents/template.xml
+ FILE sce_sys/livearea/contents/bg137.png sce_sys/livearea/contents/bg137.png
+ FILE sce_sys/livearea/contents/startup137.png sce_sys/livearea/contents/startup137.png
+ FILE sce_sys/pic0.png data/brand/splash.png
  FILE sce_sys/icon0.png data/brand/home.png
  FILE assets/generated/loading.png data/brand/loading.png
  FILE assets/avatars/rounded/0.png data/avatars/0.png
