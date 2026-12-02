@@ -32,12 +32,17 @@ void discord_call_participants(message *out,json_t *call){
  out->call_participants_known=true;size_t i;json_t *v;json_array_foreach(a,i,v){const char *id=json_string_value(v);if(id&&!strcmp(id,me))out->call_me_participated=true;}
 }
 void discord_call_summary(message *out,const char *ended_timestamp,int ended){
- if(!out)return;out->call_ended=!!ended;if(!ended){snprintf(out->content,sizeof out->content,"%s",TR("Voice call","Chamada de voz"));return;}
- const char *me=store_me_id();int missed=out->call_participants_known&&!out->call_me_participated&&me&&*me&&out->author_id[0]&&strcmp(me,out->author_id);
- const char *label=missed?TR("Missed call","Chamada perdida"):TR("Call ended","Chamada encerrada");
- SceRtcTick a={0},b={0};if(settings_utc_tick(out->timestamp,&a)&&ended_timestamp&&settings_utc_tick(ended_timestamp,&b)&&b.tick>=a.tick){
- unsigned long long sec=(b.tick-a.tick)/1000000ULL;snprintf(out->content,sizeof out->content,"%s - %02llu:%02llu",label,sec/60,sec%60);
- }else snprintf(out->content,sizeof out->content,"%s",label);
+ if(!out)return;out->call_ended=!!ended;
+ if(!ended){snprintf(out->content,sizeof out->content,"%s",TR("started a call.","iniciou uma chamada."));return;}
+ SceRtcTick a={0},b={0};
+ if(settings_utc_tick(out->timestamp,&a)&&ended_timestamp&&settings_utc_tick(ended_timestamp,&b)&&b.tick>=a.tick){
+  unsigned long long min=(b.tick-a.tick)/60000000ULL,h=min/60,m=min%60;char dur[100];
+  if(!min)snprintf(dur,sizeof dur,"%s",TR("a few seconds","poucos segundos"));
+  else if(h&&m)snprintf(dur,sizeof dur,TR("%llu h and %llu min","%llu h e %llu min"),h,m);
+  else if(h)snprintf(dur,sizeof dur,TR("%llu h","%llu h"),h);
+  else snprintf(dur,sizeof dur,TR("%llu min","%llu min"),m);
+  snprintf(out->content,sizeof out->content,TR("started a call that lasted %s.","iniciou uma chamada que durou %s."),dur);
+ }else snprintf(out->content,sizeof out->content,"%s",TR("started a call that ended.","iniciou uma chamada encerrada."));
 }
 void gateway_voice_update(const char *guild_id, const char *channel_id) {  }
 void gateway_voice_set_muted(int muted) {  }

@@ -541,3 +541,97 @@ assert old in s
 s=s.replace(old,'else if(i==3)vf_expression_modal(s_open_ch.id,s_open_gid);',1)
 s=s.replace('TR("Create poll","Criar enquete")','TR("GIFs / stickers","GIFs / stickers")')
 p.write_text(s)
+
+# 01.34 — Fluxer visual parity. Only two community actions.
+p=root/'ui/browser.c'
+s='#include "visual_meta.h"\n'+p.read_text()
+s=s.replace('https://fluxerusercontent.com/channel-icons/','https://fluxerusercontent.com/icons/').replace('?size=64','?size=128')
+# Official avatar hashes use static hash (strip a_ for static PNG).
+# Use bounded official default textures, shared by all users.
+old='static void draw_avatar(int cx, int cy, int r, const char *url,\n                        const char *fallback_name, unsigned bg)\n{'
+assert old in s
+s=s.replace(old,'''static vita2d_texture *vf_default_avatars[6];
+static int vf_avatar_tried[6];
+static unsigned vf_avatar_index(const char *key){
+    if(key&&*key){const char *p=strstr(key,"/avatars/");if(p){p+=9;if(*p>='0'&&*p<='9')return (unsigned)(strtoull(p,NULL,10)%6);}
+    p=strstr(key,"/icons/");if(p){p+=7;if(*p>='0'&&*p<='9')return (unsigned)(strtoull(p,NULL,10)%6);}}
+    unsigned h=2166136261u;for(const unsigned char *p=(const unsigned char*)(key?key:"");*p;p++)h=(h^*p)*16777619u;return h%6;
+}
+static void vf_draw_default_avatar(int cx,int cy,int r,const char *key,unsigned bg){
+    unsigned k=vf_avatar_index(key);
+    if(!vf_avatar_tried[k]){char path[64];vf_avatar_tried[k]=1;snprintf(path,sizeof path,"app0:data/avatars/%u.png",k);vf_default_avatars[k]=vita2d_load_PNG_file(path);}
+    vita2d_texture *t=vf_default_avatars[k];
+    if(t){float w=vita2d_texture_get_width(t),h=vita2d_texture_get_height(t);if(w>0&&h>0){vita2d_draw_texture_scale(t,cx-r,cy-r,2.f*r/w,2.f*r/h);return;}}
+    ui_avatar_placeholder(cx,cy,r,key,bg);
+}
+static void draw_avatar(int cx, int cy, int r, const char *url,
+                        const char *fallback_name, unsigned bg)
+{''',1)
+s=s.replace('if (!t) { ui_avatar_placeholder(cx, cy, r, fallback_name, bg); return; }','if (!t) { vf_draw_default_avatar(cx,cy,r,(url&&url[0])?url:fallback_name,bg); return; }',1)
+s=s.replace('else snprintf(url,256,"https://fluxerusercontent.com/embed/avatars/%u.png",(unsigned)((strtoull(id,NULL,10)>>22)%6));','else snprintf(url,256,"vf-default:%s",id);')
+s=s.replace('vita2d_texture *t = (url && url[0]) ? icon_shaped(url, 0) : NULL;','vita2d_texture *t = (url && url[0] && strncmp(url,"vf-default:",11)) ? icon_shaped(url, 0) : NULL;')
+s=s.replace('if(key&&*key){const char *p=strstr(key,"/avatars/");','if(key&&*key){if(!strncmp(key,"vf-default:",11))return (unsigned)(strtoull(key+11,NULL,10)%6);const char *p=strstr(key,"/avatars/");')
+# Default avatar for direct and group conversation, plus presence badge.
+old='draw_avatar(SIDE_X + 30, y + rowh / 2, 20, durl, row->ch->name, COL_BLURPLE);'
+assert old in s
+s=s.replace(old,'''if(!durl[0])snprintf(durl,sizeof durl,"vf-default:%s",row->ch->recipient_id[0]?row->ch->recipient_id:row->ch->id);
+                draw_avatar(SIDE_X + 30, y + rowh / 2, 20, durl, row->ch->name, COL_BLURPLE);
+                if(row->ch->type==CH_DM&&row->ch->recipient_id[0]){store_lock();int st=store_member_status(row->ch->recipient_id);store_unlock();draw_status_dot(SIDE_X+44,y+rowh/2+14,st,sel?COL_SELECTED:COL_SIDEBAR);}''',1)
+s=s.replace('vita2d_draw_fill_circle(cx, cy, 5, ring);\n    vita2d_draw_fill_circle(cx, cy, 3, dot);','''vita2d_draw_fill_circle(cx,cy,8,ring);
+    vita2d_draw_fill_circle(cx,cy,6,dot);
+    if(status==0)vita2d_draw_fill_circle(cx,cy,3,ring);
+    else if(status==2)vita2d_draw_fill_circle(cx+3,cy-3,4,ring);
+    else if(status==3)ui_rounded_rect(cx-4,cy-1,8,2,1,ring);''',1)
+s=s.replace('ui_text_bold_clip(cx+146,cy+120,FS_TITLE,COL_TEXT_BRIGHT,s_prof_name,cw-180);','''int bot=vf_visual_bot(s_prof_id);
+    ui_text_bold_clip(cx+146,cy+120,FS_TITLE,COL_TEXT_BRIGHT,s_prof_name,cw-180-(bot?60:0));
+    if(bot){int bx=cx+146+ui_text_bold_w(FS_TITLE,s_prof_name)+10;if(bx>cx+cw-76)bx=cx+cw-76;ui_rounded_rect(bx,cy+120,50,26,6,COL_BLURPLE);ui_text_bold(bx+7,cy+124,FS_SMALL,COL_WHITE,"BOT");}''',1)
+s=s.replace('if(s_prof_avatar[0])snprintf(url,sizeof url,"https://fluxerusercontent.com/avatars/%s/%s.png?size=128",s_prof_id,s_prof_avatar);','if(s_prof_avatar[0])snprintf(url,sizeof url,"https://fluxerusercontent.com/avatars/%s/%s.png?size=128",s_prof_id,s_prof_avatar);else snprintf(url,sizeof url,"vf-default:%s",s_prof_id);')
+# Locks for permission-restricted channels; occupancy from actual cached roster.
+s=s.replace('pi_draw(PI_SPEAKER_HIGH,SIDE_X+24,y+24,23,c);','pi_draw(vf_visual_locked(row->ch->id)?PI_LOCK_KEY:PI_SPEAKER_HIGH,SIDE_X+24,y+24,23,c);')
+s=s.replace('if(!joined)snprintf(dur,sizeof dur,"%d",sidebar_voice[r].n);','if(!joined){int lim=vf_visual_limit(row->ch->id);if(lim)snprintf(dur,sizeof dur,"%02d/%02d",sidebar_voice[r].n,lim);else snprintf(dur,sizeof dur,"%02d",sidebar_voice[r].n);}')
+s=s.replace('ty==CH_VOICE?PI_SPEAKER_HIGH:','ty==CH_VOICE?(vf_visual_locked(row->ch->id)?PI_LOCK_KEY:PI_SPEAKER_HIGH):',1)
+old='pi_draw(channel_icon,SIDE_X+21,y+rowh/2,18,ccol);'
+s=s.replace(old,old+'''if(ty==CH_VOICE){char count[16];int lim=vf_visual_limit(row->ch->id);if(lim){snprintf(count,sizeof count,"00/%02d",lim);ui_text_clip(SIDE_X+SIDE_W-60,y+14,FS_TINY,COL_TEXT_MUTED,count,56);}}''')
+s=s.replace('row->ch->name, SIDE_W - 66);','row->ch->name, SIDE_W - (ty==CH_VOICE&&vf_visual_limit(row->ch->id)?120:66));')
+old='ui_text_clip(SIDE_X+79,py+6,FS_SMALL,speaking?COL_GREEN:COL_TEXT_MUTED,name,SIDE_W-108);'
+assert old in s
+s=s.replace(old,'''ui_text_clip(SIDE_X+79,py+6,FS_SMALL,speaking?COL_GREEN:COL_TEXT_MUTED,name,SIDE_W-(p->streaming?154:108));
+                    if(p->streaming){ui_rounded_rect(SIDE_X+SIDE_W-65,py+6,60,20,10,COL_RED);ui_text_bold_clip(SIDE_X+SIDE_W-60,py+8,FS_TINY,COL_WHITE,TR("LIVE","AO VIVO"),54);}''',1)
+s=s.replace('if(local_muted)pi_draw(PI_SPEAKER_SLASH,SIDE_X+SIDE_W-17,py+16,17,COL_RED);','if(!p->streaming&&local_muted)pi_draw(PI_SPEAKER_SLASH,SIDE_X+SIDE_W-17,py+16,17,COL_RED);')
+s=s.replace('else if(p->muted)pi_draw(p->deafened?PI_HEADPHONES_SLASH:PI_MICROPHONE_SLASH,SIDE_X+SIDE_W-17,py+16,17,COL_TEXT_MUTED);','else if(!p->streaming&&p->muted)pi_draw(p->deafened?PI_HEADPHONES_SLASH:PI_MICROPHONE_SLASH,SIDE_X+SIDE_W-17,py+16,17,COL_TEXT_MUTED);')
+s=s.replace('if(vf_video_user_on(tiles[i].id)||(tiles[i].self&&vf_video_camera_active())){','if(tiles[i].streaming){ui_rounded_rect(left+6,top+5,70,26,10,COL_RED);ui_text_bold_clip(left+12,top+10,FS_TINY,COL_WHITE,TR("LIVE","AO VIVO"),62);}\n        else if(vf_video_user_on(tiles[i].id)||(tiles[i].self&&vf_video_camera_active())){')
+# Community modal touch/controller: no Discord template import; no folder actions in this modal.
+s=s.replace('s_as_folder_r[3][4];  // modal button hit rects','s_as_folder_r[3][4],s_as_close_r[4];  // modal button hit rects')
+s=s.replace('int *r[]={s_as_create_r,s_as_join_r,s_as_folder_r[0],s_as_folder_r[1],s_as_folder_r[2]};if(modal_rects(1,r,5,pressed))','int *r[]={s_as_create_r,s_as_join_r,s_as_close_r};if(modal_rects(1,r,3,pressed))')
+s=s.replace('else if(IN_R4(s_as_folder_r[0])){s_addserver_open=0;folder_edit_local(0);}\n            else if(IN_R4(s_as_folder_r[1])){s_addserver_open=0;folder_edit_local(1);}\n            else if(IN_R4(s_as_folder_r[2])){s_addserver_open=0;folder_edit_local(2);}','else if(IN_R4(s_as_close_r)){s_addserver_open=0;}')
+a=s.index('static void draw_addserver(void)\n{');b=s.index('// Mention picker:',a)
+s=s[:a]+'''static void draw_addserver(void)
+{
+    if(!s_addserver_open)return;
+    ui_rect(0,0,SCREEN_W,SCREEN_H,RGBA8(0,0,0,0xB0));
+    int cw=760,ch=310,cx=(SCREEN_W-cw)/2,cy=(SCREEN_H-ch)/2;
+    ui_rounded_rect(cx,cy,cw,ch,14,COL_ELEVATED);
+    ui_rounded_rect(cx+1,cy+1,cw-2,ch-2,13,COL_CHAT);
+    ui_text_bold_clip(cx+24,cy+20,FS_TITLE,COL_TEXT_BRIGHT,TR("Add a community","Adicionar uma comunidade"),cw-90);
+    ui_text_clip(cx+24,cy+66,FS_BODY,COL_TEXT_MUTED,TR("Create a community or join an existing one.","Crie uma nova comunidade ou entre em uma existente."),cw-48);
+    s_as_close_r[0]=cx+cw-56;s_as_close_r[1]=cy+12;s_as_close_r[2]=44;s_as_close_r[3]=44;
+    pi_draw(PI_X,cx+cw-34,cy+34,27,COL_TEXT_MUTED);
+    int *rects[]={s_as_create_r,s_as_join_r};const char *labels[]={TR("Create community","Criar comunidade"),TR("Join community","Entrar na comunidade")};
+    for(int i=0;i<2;i++){int w=(cw-66)/2,x=cx+24+i*(w+18),y=cy+112;ui_rounded_rect(x,y,w,168,12,COL_ELEVATED);ui_rounded_rect(x+1,y+1,w-2,166,11,COL_CHAT);
+      vita2d_draw_fill_circle(x+w/2,y+57,34,COL_BLURPLE);pi_draw(i?PI_LINK:PI_HOUSE,x+w/2,y+57,30,COL_WHITE);
+      int tw=ui_text_bold_w(FS_BODY,labels[i]);ui_text_bold_clip(x+(w-tw)/2,y+109,FS_BODY,COL_TEXT_BRIGHT,labels[i],w-16);
+      rects[i][0]=x;rects[i][1]=y;rects[i][2]=w;rects[i][3]=168;}
+    int *focus[]={s_as_create_r,s_as_join_r,s_as_close_r};modal_outline(1,focus,3);
+}
+
+'''+s[b:]
+# Keep the existing conversation history mechanics; type 3 is drawn as a system row.
+old='if (msgs[i].type == 7)\n                    snprintf(line, sizeof(line), "%s joined the server", msgs[i].author);'
+assert old in s
+s=s.replace(old,'''if(msgs[i].type==3){char date[40]="";SceDateTime dt;if(settings_local_iso(msgs[i].timestamp,&dt))snprintf(date,sizeof date,"%02d/%02d/%04d %02d:%02d",dt.day,dt.month,dt.year,dt.hour,dt.minute);
+                    pi_draw(PI_PHONE,txt_x-20,y+12,18,COL_GREEN);snprintf(line,sizeof line,"%s %s",msgs[i].author,msgs[i].content);
+                    int dw=ui_text_w(FS_TINY,date);ui_text_clip(txt_x,y+2,FS_SMALL,COL_TEXT_MUTED,line,tw-dw-12);ui_text_clip(txt_x+tw-dw,y+5,FS_TINY,COL_TEXT_MUTED,date,dw);line[0]=0;
+                }else if (msgs[i].type == 7)
+                    snprintf(line, sizeof(line), "%s joined the server", msgs[i].author);''')
+# Preserve existing emoji-aware mixed-font drawing and avoid 64px CDN paths.
+p.write_text(s)

@@ -10,3 +10,5 @@ Based on ThePurpleChat and Cordless by Brendon Moncada and contributors (MIT).
 Additional credits: VitaSDK, libvita2d, Phosphor, NanoSVG, LiveKit, libdatachannel, libjuice, libsrtp, usrsctp, Mbed TLS, Opus, QR Code generator by Project Nayuki, and all contributors. Third-party licenses remain applicable.
 
 minih264 by lieff and contributors, CC0 1.0; experimental camera encoder.
+
+Fluxer default avatar artwork: Fluxer Platform AB, official assets 0–5 from fluxerapp/fluxer revision 912ae297e8435d40a9e4c16ed5050835212b2aeb; artwork CC BY-SA 4.0. https://github.com/fluxerapp/fluxer
