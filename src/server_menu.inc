@@ -48,8 +48,17 @@ static void vf_folder_commit(void){
  char name[96];if(!ime_get_text(TR("Folder name","Nome da pasta"),"",name,sizeof name)||!name[0])return;
  if(vf_server_current()<0){vf_server_menu=0;return;}
  folder_load();char fid[32];unsigned color=0x5865f2;
- snprintf(fid,sizeof fid,"local-%016llx",(unsigned long long)sceKernelGetProcessTimeWide());
+ /* RTC helper is already available in the inherited browser. Check IDs
+  * under the store lock, including saved overrides for currently absent guilds. */
+ unsigned long long serial=(unsigned long long)now_ms();
  int valid=0,needed=0;store_lock();
+ for(;;serial++){
+  snprintf(fid,sizeof fid,"local-%016llx",serial);
+  int exists=0;
+  for(int i=0;i<fp.no;i++)if(!strcmp(fp.overrides[i].folder_id,fid)){exists=1;break;}
+  if(!exists)for(int i=0;i<fp.nf;i++)if(!strcmp(fp.opened[i],fid)){exists=1;break;}
+  if(!exists)break;
+ }
  for(int k=0;k<vf_folder_n;k++)if(vf_folder_rows[k].selected&&store_find_guild(vf_folder_rows[k].id)){valid++;int i=0;for(;i<fp.no;i++)if(!strcmp(fp.overrides[i].guild_id,vf_folder_rows[k].id))break;if(i==fp.no)needed++;}
  if(valid<2||fp.no+needed>MAX_GUILDS){store_unlock();set_toast(TR("Folder capacity reached","Limite de pastas atingido"));return;}
  for(int k=0;k<vf_folder_n;k++)if(vf_folder_rows[k].selected&&store_find_guild(vf_folder_rows[k].id))folder_override(vf_folder_rows[k].id,fid,name,color);
