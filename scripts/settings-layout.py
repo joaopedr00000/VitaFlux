@@ -12,7 +12,11 @@ static int vf_mfa=-1,vf_details_ok;
 extern int vf_profile_details(char *,size_t,char *,size_t,char *,size_t,char *,size_t,int *);
 extern int vf_profile_text(int,const char *);
 static unsigned vf_codepoints(const char *s){unsigned n=0;for(;*s;s++)if(((unsigned char)*s&0xc0)!=0x80)n++;return n;}""")
-one('char bio[256] = ""; unsigned accent = 0;', 'char bio[1281] = ""; unsigned accent = 0;')
+a=s.index('static int me_prof_worker(')
+b=s.index('static void open_settings(',a)
+worker=s[a:b]
+if 'char bio[256]' not in worker: raise SystemExit('profile worker missing bio: '+worker[:500])
+s=s[:a]+worker.replace('char bio[256]','char bio[1281]',1)+s[b:]
 one('    s_me_loading = false;\n    return sceKernelExitDeleteThread(0);', '''    vf_details_ok=vf_profile_details(vf_pronouns,sizeof vf_pronouns,vf_timezone,sizeof vf_timezone,vf_masked_mail,sizeof vf_masked_mail,vf_discriminator,sizeof vf_discriminator,&vf_mfa)==200;
     s_me_loading = false;
     return sceKernelExitDeleteThread(0);''')
