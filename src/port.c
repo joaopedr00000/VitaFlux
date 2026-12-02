@@ -2,6 +2,7 @@
 #include "fluxer.h"
 #include "guild_panel.h"
 #include "voice_security.h"
+#include "voice_permissions.h"
 #include "persistent_cache.h"
 #include "discovery_join.h"
 #include "settings_extra.h"
@@ -828,9 +829,37 @@ static int vl_start(const char *gid,const char *cid,int outgoing){
  }
  vl_begin(&t);vl_unlock();console_logf("[voice] start queued");return 0;
 }
+/* Called on the UI's join worker. Authoritative REST data, never the icon.
+ * Do not queue a voice state change or disconnect another call until allowed. */
 int voice_join(const char *gid,const char *cid,const char *t,const char *ca){
- if(vf_visual_locked(cid)){console_logf("[voice] blocked channel: no join queued");return -1;}
- return vl_start(gid,cid,0);
+ (void)t;(void)ca;
+ if(!vf_id(gid)||!vf_id(cid)||!vl_is_ready())return VF_JOIN_ERROR;
+ char uid[24],path[120];store_lock();cp(uid,sizeof uid,store_me_id());store_unlock();
+ if(!vf_id(uid))return VF_JOIN_UNVERIFIED;
+ vl_lock();int epoch=vl_epoch,initial=vl_state;vl_unlock();
+ int rc=0,result=VF_JOIN_UNVERIFIED;json_t *g=NULL,*m=NULL,*ch=NULL;
+ snprintf(path,sizeof path,"/v1/channels/%s",cid);ch=call("GET",path,NULL,&rc);
+ if(rc==403||rc==404){result=VF_JOIN_DENIED;goto done;}
+ if(rc!=200||!json_is_object(ch)||strcmp(str(ch,"id"),cid)||strcmp(str(ch,"guild_id"),gid)||json_integer_value(json_object_get(ch,"type"))!=CH_VOICE)goto done;
+ snprintf(path,sizeof path,"/v1/guilds/%s",gid);g=call("GET",path,NULL,&rc);
+ if(rc==403||rc==404){result=VF_JOIN_DENIED;goto done;}
+ if(rc!=200||!json_is_object(g)||strcmp(str(g,"id"),gid))goto done;
+ if(strcmp(str(g,"owner_id"),uid)){
+  snprintf(path,sizeof path,"/v1/guilds/%s/members/@me",gid);m=call("GET",path,NULL,&rc);
+  if(rc==403||rc==404){result=VF_JOIN_DENIED;goto done;}
+  if(rc!=200||!json_is_object(m))goto done;
+ }
+ int allowed=vf_voice_permission(g,m,ch,gid,uid,cid);
+ if(allowed<0)goto done;
+ if(!allowed){result=VF_JOIN_DENIED;goto done;}
+ store_lock();int current=!strcmp(uid,store_me_id());store_unlock();
+ vl_lock();int unchanged=epoch==vl_epoch&&!(initial!=VL_LEAVING&&vl_state==VL_LEAVING);vl_unlock();
+ if(!current||!unchanged){result=VF_JOIN_CANCELLED;goto done;}
+ result=vl_start(gid,cid,0);
+done:
+ if(g)json_decref(g);if(m)json_decref(m);if(ch)json_decref(ch);
+ console_logf("[voice] permission preflight result=%d",result);
+ return result;
 }
 int voice_join_private(const char *cid,const char *t,const char *ca){return vl_start("",cid,1);}
 int voice_accept(const char *cid,const char *t,const char *ca){return vl_start("",cid,0);}

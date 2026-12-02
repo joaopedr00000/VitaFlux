@@ -124,3 +124,6 @@ Public Explore uses POST /v1/discovery/guilds/{guild_id}/join (official API, 204
 
 ### Private call layout correction
 Override the previous global-only compact call decision: preserve ThePurpleChat's embedded desktop-style call card above the active DM/group DM conversation, with avatars and original controls; server calls remain in the bottom-left global voice bar. Starting/accepting calls does not automatically expand a full-screen panel. Explicit expand controls remain available. Hardware layout verification pending.
+
+### Effective voice permission correction
+Replaces visual lock admission. On a separate join worker, query the authenticated channel, guild and current member, validate matching identifiers, resolve owner/administrator and 64-bit role permissions, then apply everyone, aggregate role and member overwrites in documented order. Require VIEW_CHANNEL and CONNECT. Refuse before queueing or switching calls on denied or incomplete data; show distinct messages. The server remains authoritative for final admission. Visual lock continues to indicate general restriction. The original ThePurpleChat embedded private call layout from the previous commit is retained, with server calls minimized. Host tests cover owner, administrator, role allow/deny precedence, member overwrite and malformed masks. Real server and console tests pending.

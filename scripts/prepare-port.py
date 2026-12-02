@@ -841,8 +841,7 @@ print("Contextual guild panel installed")
 # entry point for both physical controls and touch; active call card stays accessible.
 p=Path("upstream/src/ui/browser.c")
 s=p.read_text()
-gp_replace('else if (voice_join(s_cur_guild_id, c->id, s_token, s_cacert) < 0)',
-           'else if (vf_visual_locked(c->id)) set_toast(TR("Voice channel is locked","Canal de voz bloqueado"));\n        else if (voice_join(s_cur_guild_id, c->id, s_token, s_cacert) < 0)')
+# Permission admission is installed after the compact-call transforms; the lock is visual only.
 p.write_text(s)
 
 # Discovery joins are not invitation joins. Keep a confirmation and one in-flight request.
@@ -892,4 +891,35 @@ s=s[:a]+'''static bool call_compact_visible(void){
            !strcmp(s_open_ch.id,voice_channel_id())&&
            !s_call_panel&&!s_settings_open&&!s_friends_open&&!s_discover_open&&!s_inbox_mode;
 }'''+s[b:]
+p.write_text(s)
+
+# Run real permission preflight outside render/input thread. All guild channel
+# selections use open_channel; the original DM call card remains untouched.
+p=Path("upstream/src/ui/browser.c")
+s=p.read_text()
+gp_replace('static void open_channel(const channel *c)\n{',r'''#include "voice_permissions.h"
+static volatile int vf_join_busy;
+static char vf_join_gid[24],vf_join_cid[24];
+static int vf_join_worker(SceSize n,void *arg){
+    (void)n;(void)arg;
+    int rc=voice_join(vf_join_gid,vf_join_cid,s_token,s_cacert);
+    if(rc==VF_JOIN_DENIED)set_toast(TR("Voice channel is locked","Canal de voz bloqueado"));
+    else if(rc==VF_JOIN_UNVERIFIED)set_toast(TR("Could not verify permissions. Try again.","Não foi possível verificar permissões. Tente novamente."));
+    else if(rc<0&&rc!=VF_JOIN_CANCELLED)set_toast(TR("Voice join failed","Falha ao entrar na chamada"));
+    __atomic_store_n(&vf_join_busy,0,__ATOMIC_RELEASE);
+    return sceKernelExitDeleteThread(0);
+}
+static void vf_join_channel(const char *gid,const char *cid){
+    if(__atomic_exchange_n(&vf_join_busy,1,__ATOMIC_ACQ_REL))return;
+    snprintf(vf_join_gid,sizeof vf_join_gid,"%s",gid);snprintf(vf_join_cid,sizeof vf_join_cid,"%s",cid);
+    SceUID th=sceKernelCreateThread("vf_join_check",vf_join_worker,0x60,0x80000,0,SCE_KERNEL_CPU_MASK_USER_1,NULL);
+    if(th<0||sceKernelStartThread(th,0,NULL)<0){
+        if(th>=0)sceKernelDeleteThread(th);__atomic_store_n(&vf_join_busy,0,__ATOMIC_RELEASE);
+        set_toast(TR("Could not start permission check","Não foi possível verificar permissões"));
+    }else set_toast(TR("Checking voice permissions...","Verificando permissões de voz..."));
+}
+static void open_channel(const channel *c)
+{''')
+gp_replace('else if (voice_join(s_cur_guild_id, c->id, s_token, s_cacert) < 0)\n            set_toast(TR("Voice join failed. See log.txt.","Falha ao entrar na chamada. Veja log.txt."));\n        else {s_call_panel=false;s_call_controls=false;s_call_hang_armed=0;}',
+           'else {s_call_panel=false;s_call_controls=false;s_call_hang_armed=0;vf_join_channel(s_cur_guild_id,c->id);}')
 p.write_text(s)

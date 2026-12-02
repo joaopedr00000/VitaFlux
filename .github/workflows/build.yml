@@ -50,6 +50,7 @@ jobs:
       - run: cc -std=c11 -Wall -Wextra -Werror -Isrc tests/test_guild_panel.c -o /tmp/test-guild-panel && /tmp/test-guild-panel
       - run: cc -std=c11 -Wall -Wextra -Werror -Isrc tests/test_cache_policy.c -o /tmp/test-cache-policy && /tmp/test-cache-policy
       - run: cc -std=c11 -Wall -Wextra -Werror -Isrc tests/test_discovery_join.c -o /tmp/test-discovery-join && /tmp/test-discovery-join
+      - run: cc -std=c11 -Wall -Wextra -Werror -Isrc tests/test_voice_permissions.c -ljansson -o /tmp/test-voice-permissions && /tmp/test-voice-permissions
       - run: cc -std=c11 -Wall -Wextra -Isrc -c src/media/mp4.c -o /tmp/vf-mp4.o
   vita-build:
     needs: host-tests
