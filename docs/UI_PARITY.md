@@ -118,3 +118,6 @@ Encrypted per-account cache using existing vault-derived AES-GCM privatefile and
 
 ### Locked voice channels and cache consistency
 Shared open_channel UI and voice_join adapter now reject channels marked locked by the same visual metadata predicate before queueing a connection. An existing connected call may still open its own card. No change to the current lock inference (everyone deny CONNECT/VIEW_CHANNEL); full effective role-overwrite evaluation remains a separate improvement. Member snapshots are only persisted once both authoritative SYNC windows have arrived; cached presence remains unknown until then. Role metadata is discarded across guild switches, explicit forbidden/not found invalidates the selected member snapshot, channel deletion invalidates its chat cache. Full validation on console pending.
+
+### Discovery and compact call entry
+Public Explore uses POST /v1/discovery/guilds/{guild_id}/join (official API, 204), not an invitation code. Confirm a selection by tapping again, reject parallel joins, display HTTP-based errors, merge authenticated guild/channel data via GUILD_CREATE and a REST fallback without duplicate channels. Calls entered or accepted via touch/controller stay minimized; global bottom-left voice bar remains the explicit expand control, redundant in-chat compact card disabled. Hardware validation pending.

@@ -3,6 +3,7 @@
 #include "guild_panel.h"
 #include "voice_security.h"
 #include "persistent_cache.h"
+#include "discovery_join.h"
 #include "settings_extra.h"
 #include "settings_rules.h"
 #include "api/discord.h"
@@ -604,6 +605,24 @@ static void gp_apply(json_t *d){
  if(accepted){gp_total=(int)json_integer_value(json_object_get(d,"member_count"));gp_online=(int)json_integer_value(json_object_get(d,"online_count"));gp_ready=1;gp_cached=gp_fresh_windows!=3u;gp_save=!gp_cached;if(gp_cached)gp_online=-1;store_touch();}
 }
 static void read_states(json_t *arr){size_t i;json_t *x;json_array_foreach(arr,i,x){const char *id=str(x,"id"),*mid=str(x,"last_message_id");channel *c=store_find_channel(id);if(!c||!vf_id(mid))continue;cp(c->last_read_id,sizeof c->last_read_id,mid);c->unread=idcmp(c->last_message_id,mid)>0;c->mentions=(int)json_integer_value(json_object_get(x,"mention_count"));if(c->unread)store_seed_dm_unread(c,1,false);}}
+/* Under store lock. Merge only missing channels, retaining unread state. */
+static int vf_merge_joined_guild(json_t *d,json_t *channels){
+ const char *gid=str(d,"id");if(!vf_id(gid)||json_is_true(json_object_get(d,"unavailable")))return 0;
+ guild *g=store_find_guild(gid);
+ if(!g)g=store_add_guild(gid,str(d,"name"),str(d,"icon"));
+ if(!g)return 0;
+ if(json_is_string(json_object_get(d,"name")))cp(g->name,sizeof g->name,str(d,"name"));
+ if(json_object_get(d,"icon"))cp(g->icon,sizeof g->icon,str(d,"icon"));
+ size_t i;json_t *v;json_array_foreach(channels,i,v){
+  const char *id=str(v,"id");if(!vf_id(id))continue;
+  if(!store_find_channel(id)){
+   store_add_channel(g,id,str(v,"name"),(int)json_integer_value(json_object_get(v,"type")),(int)json_integer_value(json_object_get(v,"position")),str(v,"parent_id"),str(v,"last_message_id"));
+   channel *ch=store_find_channel(id);if(ch)cp(ch->avatar,sizeof ch->avatar,str(v,"icon"));
+  }
+  vf_visual_channel_note(id,gid,v);
+ }
+ store_touch();return 1;
+}
 static void gw_dispatch(const char *event,json_t *d){
  if(!strcmp(event,"USER_SETTINGS_UPDATE")){json_t *flags=json_object_get(d,"incoming_call_flags");if(json_is_integer(flags))__atomic_store_n(&vf_silent_calls,(json_integer_value(flags)&32)!=0,__ATOMIC_RELEASE);}
 
@@ -617,6 +636,7 @@ static void gw_dispatch(const char *event,json_t *d){
   arr=json_object_get(d,"relationships");if(json_is_array(arr))apply_relationships(arr);
   json_t *notes=json_object_get(d,"notes");if(json_is_object(notes)){store_clear_notes();const char *k;json_t *v;json_object_foreach(notes,k,v)if(vf_id(k)&&json_is_string(v))store_set_note(k,json_string_value(v));}
   store_touch();
+ }else if(!strcmp(event,"GUILD_CREATE")&&vf_id(mid)){vf_merge_joined_guild(d,json_object_get(d,"channels"));
  }else if(!strcmp(event,"MESSAGE_CREATE")&&vf_id(cid)&&vf_id(mid)){
   message m;parse_message(d,&m);channel *c=store_find_channel(cid);int own=!strcmp(m.author_id,store_me_id());if(!own&&!__atomic_load_n(&g_settings.mute_message_sounds,__ATOMIC_RELAXED)&&(c&&(c->type==CH_DM||c->type==CH_GROUP_DM||!strcmp(cid,store_open_channel()))))sounds_play(SOUND_MESSAGE);
   if(!strcmp(cid,store_open_channel())&&!store_msg_loading()){upsert_msg(&m);if(c&&idcmp(mid,c->last_message_id)>0)cp(c->last_message_id,sizeof c->last_message_id,mid);}
@@ -745,6 +765,21 @@ int discord_get_active_threads(const char *gid,const char *parent,channel *out,i
   json_t *a=json_object_get(j,"threads");size_t i;json_t *v;json_array_foreach(a,i,v){if(n>=max)break;if(!vf_id(str(v,"id")))continue;channel *ch=&out[n++];memset(ch,0,sizeof *ch);cp(ch->id,sizeof ch->id,str(v,"id"));cp(ch->name,sizeof ch->name,str(v,"name"));cp(ch->parent_id,sizeof ch->parent_id,parent);cp(ch->last_message_id,sizeof ch->last_message_id,str(v,"last_message_id"));ch->type=(int)json_integer_value(json_object_get(v,"type"));}
   int more=json_is_true(json_object_get(j,"has_more"));json_decref(j);if(!more)break;
  }return n;
+}
+int vf_discovery_join(const char *gid){
+ char path[100];if(!vf_id(gid)||!vf_discovery_join_path(gid,path,sizeof path))return -1;
+ int rc=request_status("POST",path,NULL);console_logf("[discovery] join HTTP=%d",rc);
+ if(rc>=200&&rc<300){
+  /* GUILD_CREATE is the main update; REST fallback if gateway is delayed. */
+  int status=0;snprintf(path,sizeof path,"/v1/guilds/%s",gid);
+  json_t *g=call("GET",path,NULL,&status);
+  if(json_is_object(g)&&!strcmp(str(g,"id"),gid)){
+   snprintf(path,sizeof path,"/v1/guilds/%s/channels",gid);
+   json_t *a=call("GET",path,NULL,&status);store_lock();vf_merge_joined_guild(g,a);store_unlock();if(a)json_decref(a);
+  }
+  if(g)json_decref(g);
+ }
+ return rc;
 }
 int discord_discover(const char *query,discord_discovery_guild *out,int cap,const char *t,const char *c){
  if(!out||cap<=0)return -1;char enc[200]="",path[320];if(query&&*query&&!pct(query,enc,sizeof enc))return -1;snprintf(path,sizeof path,"/v1/discovery/guilds?limit=%d%s%s",cap>48?48:cap,*enc?"&query=":"",enc);

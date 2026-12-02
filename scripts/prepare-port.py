@@ -844,3 +844,46 @@ s=p.read_text()
 gp_replace('else if (voice_join(s_cur_guild_id, c->id, s_token, s_cacert) < 0)',
            'else if (vf_visual_locked(c->id)) set_toast(TR("Voice channel is locked","Canal de voz bloqueado"));\n        else if (voice_join(s_cur_guild_id, c->id, s_token, s_cacert) < 0)')
 p.write_text(s)
+
+# Discovery joins are not invitation joins. Keep a confirmation and one in-flight request.
+p=Path("upstream/src/ui/browser.c")
+s=p.read_text()
+gp_replace('static void discover_touch(int x,int y,int dy,bool tap){',r'''extern int vf_discovery_join(const char *gid);
+static char vf_discover_join_id[24];
+static volatile int vf_discover_join_busy;
+static int vf_discover_join_worker(SceSize sz,void *arg){
+    (void)sz;(void)arg;
+    int rc=vf_discovery_join(vf_discover_join_id);
+    if(rc>=200&&rc<300)set_toast(TR("Joined!","Entrou no servidor!"));
+    else if(rc==403)set_toast(TR("Joining denied by server","Entrada não autorizada pelo servidor"));
+    else if(rc==429)set_toast(TR("Too many requests. Try again later.","Muitas solicitações. Tente mais tarde."));
+    else if(rc==400||rc==404)set_toast(TR("Community unavailable or limit reached","Comunidade indisponível ou limite atingido"));
+    else set_toast(TR("Couldn't join this server.","Não foi possível entrar no servidor."));
+    __atomic_store_n(&vf_discover_join_busy,0,__ATOMIC_RELEASE);
+    return sceKernelExitDeleteThread(0);
+}
+static void discover_touch(int x,int y,int dy,bool tap){''')
+a=s.index('            if(s_discover[i].invite[0]){',s.index('static void discover_touch(int x,int y,int dy,bool tap){'))
+b=s.index('}else set_toast(TR("No public invite available","Sem convite público disponível"));',a)+len('}else set_toast(TR("No public invite available","Sem convite público disponível"));')
+s=s[:a]+r'''            if(__atomic_load_n(&vf_discover_join_busy,__ATOMIC_ACQUIRE))return;
+            if(s_discover_sel!=i){s_discover_sel=i;set_toast(TR("Tap again to join","Toque novamente para entrar"));return;}
+            snprintf(vf_discover_join_id,sizeof vf_discover_join_id,"%s",s_discover[i].id);
+            __atomic_store_n(&vf_discover_join_busy,1,__ATOMIC_RELEASE);
+            SceUID th=sceKernelCreateThread("vf_discover_join",vf_discover_join_worker,0x60,0x80000,0,SCE_KERNEL_CPU_MASK_USER_1,NULL);
+            if(th<0||sceKernelStartThread(th,0,NULL)<0){if(th>=0)sceKernelDeleteThread(th);__atomic_store_n(&vf_discover_join_busy,0,__ATOMIC_RELEASE);set_toast(TR("Couldn't start request","Não foi possível iniciar a solicitação"));}
+            else {s_discover_sel=-1;set_toast(TR("Joining...","Entrando..."));}'''+s[b:]
+# Calls open compact; explicit clicks on the bottom-left voice bar still expand.
+gp_replace('else {s_call_panel=true;s_call_controls=false;s_call_hang_armed=0;}','else {s_call_panel=false;s_call_controls=false;s_call_hang_armed=0;}')
+old='if(voice_accept(incoming,s_token,s_cacert)==0){s_call_panel=true;s_call_controls=false;s_call_hang_armed=0;s_pad_options=false;}'
+assert s.count(old)==2
+s=s.replace(old,old.replace('s_call_panel=true','s_call_panel=false'))
+s=s.replace('else{s_call_panel=true;s_call_controls=false;s_call_hang_armed=0;s_want_bottom=true;}','else{s_call_panel=false;s_call_controls=false;s_call_hang_armed=0;s_want_bottom=true;}')
+s=s.replace('else {s_call_panel=true;s_call_controls=false;s_call_hang_armed=0;s_want_bottom=true;}','else {s_call_panel=false;s_call_controls=false;s_call_hang_armed=0;s_want_bottom=true;}')
+# A repeated click on the active channel is not an expand action.
+gp_replace('if (voice_active() && strcmp(voice_channel_id(), c->id) == 0) {s_call_panel=true;s_call_controls=false;s_call_hang_armed=0;}','if (voice_active() && strcmp(voice_channel_id(), c->id) == 0) {return;}')
+gp_replace('if(voice_active()&&!strcmp(voice_channel_id(),s_open_ch.id)){s_call_panel=true;s_call_controls=false;s_call_hang_armed=0;}','if(voice_active()&&!strcmp(voice_channel_id(),s_open_ch.id)){return;}')
+# Keep only the global bottom-left voice bar, rather than a second chat card.
+a=s.index('static bool call_compact_visible(void){')
+b=s.index('\n}',a)+2
+s=s[:a]+'static bool call_compact_visible(void){return false;}'+s[b:]
+p.write_text(s)
