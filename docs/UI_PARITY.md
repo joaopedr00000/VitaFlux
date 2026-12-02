@@ -107,3 +107,5 @@ Manual CI workflow_dispatch input instance_origin accepts a canonical lowercase 
 
 ### Visual parity
 Refine contextual member/mention tab bar with theme-consistent selected underline, semantic icons, muted inactive labels and compact bot badge. Keep official role names and colors unchanged. More screens, animation and pixel comparison on hardware remain ongoing.
+
+VP8 host tests also encode a real 640×360 keyframe, fragment/reassemble it and decode with libvpx, and cover missing whole frames. These tests establish format compatibility on the host only. Bundled libvpx license and patent grant.

@@ -16,21 +16,21 @@ static inline int vf_vp8_payload(const unsigned char *p,size_t n,size_t *off,int
  if(k>=n)return 0;
  *off=k;return 1;
 }
+/* fu is used only here as "have sequence"; keep across completed VP8 frames.
+ * Sequence gaps including completely lost frames invalidate inter-frame references. */
 static inline int vf_vp8_push(vf_h264_au *a,const unsigned char *p,size_t n,uint16_t seq,uint32_t ts,int marker){
  size_t off=0;int start=0;
+ if(a->fu&&(int16_t)(seq-a->next)<0)return 0;
  if(!vf_vp8_payload(p,n,&off,&start)){vf_au_reset(a);return -1;}
- if(a->started&&ts==a->ts&&(int16_t)(seq-a->next)<0)return 0;
- int gap=a->started&&ts!=a->ts;
+ int gap=(a->fu&&seq!=a->next)||(a->started&&ts!=a->ts);
  if(!a->started||ts!=a->ts){
   vf_au_reset(a);
   if(!start)return -1;
+  if(gap&&(p[off]&1))return -1;
   a->started=1;a->ts=ts;a->next=seq;
-  if(gap&&(p[off]&1)){vf_au_reset(a);return -1;}
- }
- if(seq!=a->next)a->bad=1;
- a->next=(uint16_t)(seq+1);
- if(!a->bad&&!vf_au_put(a,p+off,n-off))a->bad=1;
- if(a->bad){vf_au_reset(a);return -1;}
+ }else if(gap||start){vf_au_reset(a);return -1;}
+ a->next=(uint16_t)(seq+1);a->fu=1;
+ if(!vf_au_put(a,p+off,n-off)){vf_au_reset(a);return -1;}
  if(marker){a->started=0;return a->n?1:-1;}
  return 0;
 }

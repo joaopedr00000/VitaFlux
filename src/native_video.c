@@ -302,7 +302,7 @@ static void video_modal(const char *initial_uid){
   if(focused&&au){
    unsigned g=gen;int codec=VF_CODEC_NONE;size_t n=take_au(au,&g,&codec);
    if(g!=gen){decoder_close(&d);gen=g;blocked=0;memset(&source,0,sizeof source);fps=0;last_shown=shown;sample=sceKernelGetProcessTimeWide();}
-   if(n&&codec==VF_CODEC_VP8){int rc=vp8_decode(&d,au,n,&source);if(rc>0)shown++;else if(rc<0){errors++;if(errors==1||errors%60==0)console_logf("[video] VP8 decode error");}}
+   if(n&&codec==VF_CODEC_VP8){int rc=vp8_decode(&d,au,n,&source);if(rc>0)shown++;else if(rc<0){decoder_close(&d);if(lock_video()){if(L(&rx_codec)==VF_CODEC_VP8){rx_need_key=1;pending_n=0;__atomic_add_fetch(&epoch,1,__ATOMIC_RELEASE);}unlock_video();}errors++;if(errors==1||errors%60==0)console_logf("[video] VP8 decode error");}}
    if(n&&codec==VF_CODEC_H264){
     vf_sps_size incoming={0};int sp=vf_au_sps(au,n,&incoming);
     if(sp<0){if(!blocked){errors++;console_logf("[video] unsupported source SPS");}decoder_close(&d);blocked=1;memset(&source,0,sizeof source);}

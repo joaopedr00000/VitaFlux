@@ -26,7 +26,7 @@ jobs:
           ref: 139b944e8c1fb3dc4858e7a259fa11a06a8ff845
           path: upstream
           persist-credentials: false
-      - run: sudo apt-get update && sudo apt-get install -y libjansson-dev libmbedtls-dev libopus-dev
+      - run: sudo apt-get update && sudo apt-get install -y libjansson-dev libmbedtls-dev libopus-dev libvpx-dev
       - run: python3 scripts/prepare-ui-0131.py && python3 scripts/prepare-port.py && python3 scripts/prepare-vault.py && bash tests/host_vault.sh
       - run: cc -std=c11 -Wall -Wextra -Werror -Isrc src/fluxer_model.c tests/test_model.c -ljansson -o /tmp/test-model && /tmp/test-model
       - run: cc -std=c11 -Wall -Wextra -Werror -Isrc tests/test_media.c -o /tmp/test-media && /tmp/test-media
@@ -40,6 +40,7 @@ jobs:
       - run: cc -std=c11 -Wall -Wextra -Werror -Isrc tests/test_voice_opus.c -lopus -o /tmp/test-voice-opus && /tmp/test-voice-opus
       - run: cc -std=c11 -Wall -Wextra -Werror -Isrc tests/test_video_rtp.c -o /tmp/test-video-rtp && /tmp/test-video-rtp
       - run: cc -std=c11 -Wall -Wextra -Werror -Isrc tests/test_video_vp8.c -o /tmp/test-video-vp8 && /tmp/test-video-vp8
+      - run: cc -std=c11 -Wall -Wextra -Werror -Isrc tests/test_vp8_decode.c -lvpx -o /tmp/test-vp8-decode && /tmp/test-vp8-decode
       - run: cc -std=c11 -Wall -Wextra -Werror -Isrc tests/test_voice_security.c -o /tmp/test-voice-security && /tmp/test-voice-security
       - run: python3 tests/test_instance_build.py
       - run: cc -std=c11 -Wall -Wextra -Werror -Isrc tests/test_video_360.c -o /tmp/test-video-360 && /tmp/test-video-360

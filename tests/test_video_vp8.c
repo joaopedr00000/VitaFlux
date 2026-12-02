@@ -11,6 +11,10 @@ int main(void){
  assert(vf_vp8_push(&a,q,sizeof q,7,11,1)==-1);
  assert(vf_vp8_push(&a,q,sizeof q,8,12,1)==-1);
  assert(vf_vp8_push(&a,p,2,9,12,1)==-1);
+ vf_au_reset(&a);
+ unsigned char delta[]={0x10,1,2,3};
+ assert(vf_vp8_push(&a,p,sizeof p,20,20,1)==1);
+ assert(vf_vp8_push(&a,delta,sizeof delta,22,21,1)==-1);
  assert(vf_vp8_size_ok(360,640));assert(!vf_vp8_size_ok(1280,720));assert(!vf_vp8_size_ok(640,480));
  return 0;
 }
