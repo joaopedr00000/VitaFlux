@@ -7,7 +7,7 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 include("$ENV{VITASDK}/share/vita.cmake" REQUIRED)
 set(CMAKE_C_STANDARD 11)
-set(VF_APP_VERSION "01.32")
+set(VF_APP_VERSION "01.33")
 set(VF_BUILD_ID "$ENV{VF_BUILD_ID}")
 if(NOT VF_BUILD_ID MATCHES "^[0-9a-f]+$")
  execute_process(COMMAND git -c safe.directory=${CMAKE_SOURCE_DIR} rev-parse --short=12 HEAD WORKING_DIRECTORY ${CMAKE_SOURCE_DIR} OUTPUT_VARIABLE VF_BUILD_ID OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
@@ -19,7 +19,7 @@ else()
 endif()
 set(BASE "${CMAKE_SOURCE_DIR}/upstream")
 include(cmake/native-rtc.cmake)
-add_executable(vitaflux src/main.c src/update/updater.c ${BASE}/third_party/qrcodegen.c src/fluxer.c src/fluxer_model.c src/compat.c src/port.c src/port_pending.c src/native_voice.c src/native_video.c src/vita_rtc_compat.c src/rtc_runtime.cpp ${BASE}/src/ui/photo.c ${BASE}/src/ui/camera.c ${BASE}/src/tls/ws_client.c ${BASE}/src/util/b64.c src/mic_test.c ${BASE}/src/media/sounds.c ${BASE}/src/media/record.c ${BASE}/src/ui/imagecache.c ${BASE}/third_party/stb_impl.c ${BASE}/src/media/audio_player.c ${BASE}/src/media/video_player.c ${BASE}/src/media/mp4.c ${BASE}/src/auth/tokenstore.c ${BASE}/src/auth/privatefile.c ${BASE}/src/storage.c
+add_executable(vitaflux src/main.c src/update/updater.c ${BASE}/third_party/qrcodegen.c src/fluxer.c src/fluxer_model.c src/compat.c src/port.c src/port_pending.c src/native_voice.c src/native_video.c src/flux_expressions.c src/vita_rtc_compat.c src/rtc_runtime.cpp ${BASE}/src/ui/photo.c ${BASE}/src/ui/camera.c ${BASE}/src/tls/ws_client.c ${BASE}/src/util/b64.c src/mic_test.c ${BASE}/src/media/sounds.c ${BASE}/src/media/record.c ${BASE}/src/ui/imagecache.c ${BASE}/third_party/stb_impl.c ${BASE}/src/media/audio_player.c src/media/video_player_port.c ${BASE}/src/media/mp4.c ${BASE}/src/auth/tokenstore.c ${BASE}/src/auth/privatefile.c ${BASE}/src/storage.c
  ${BASE}/src/ui/browser.c ${BASE}/src/model/store.c ${BASE}/src/model/settings.c src/phosphor_cache.c ${BASE}/src/ui/ime.c ${BASE}/src/util/clipboard.c
  ${BASE}/src/net_common.c src/https_get.c ${BASE}/src/tls/ca_bundle.c ${BASE}/src/tls/vita_mbedtls_port.c
  ${BASE}/src/ui/ui.c ${BASE}/src/ui/theme.c ${BASE}/src/ui/inlinekbd.c ${BASE}/src/model/i18n.c)
@@ -31,7 +31,7 @@ target_compile_definitions(vitaflux PRIVATE APP_TITLEID="VFLX00001" VOICE_JOIN_E
 target_compile_options(vitaflux PRIVATE -O2 -Wall -fno-pic -fno-pie)
 target_link_options(vitaflux PRIVATE "-Wl,--defsym=__sce_headroom=0x4000" "-Wl,--wrap=pthread_create" "-Wl,-u,pthread_cancel" "-Wl,-u,pthread_once")
 set_target_properties(vitaflux PROPERTIES LINKER_LANGUAGE CXX)
-target_link_libraries(vitaflux PRIVATE -Wl,--start-group jansson datachannel-static usrsctp juice-static srtp2 mbedtls mbedx509 mbedcrypto vita2d freetype png jpeg webpdemux webp opus z bz2 SceNet_stub SceNetCtl_stub SceLibKernel_stub SceKernelThreadMgr_stub SceKernelModulemgr_stub SceSysmodule_stub SceProcessmgr_stub SceIofilemgr_stub SceRtc_stub SceCommonDialog_stub SceIme_stub SceDisplay_stub SceGxm_stub SceCtrl_stub ScePgf_stub ScePvf_stub SceAppMgr_stub SceAppUtil_stub SceSysmem_stub SceTouch_stub SceClipboard_stub SceVideodec_stub SceCodecEngine_stub SceAudiodec_stub SceAudio_stub SceAudioIn_stub SceCamera_stub ScePower_stub m -Wl,--whole-archive pthread -Wl,--no-whole-archive -Wl,--end-group)
+target_link_libraries(vitaflux PRIVATE -Wl,--start-group jansson datachannel-static usrsctp juice-static srtp2 mbedtls mbedx509 mbedcrypto vita2d freetype png jpeg webpdemux webp opus z bz2 SceNet_stub SceNetCtl_stub SceLibKernel_stub SceKernelThreadMgr_stub SceKernelModulemgr_stub SceSysmodule_stub SceProcessmgr_stub SceIofilemgr_stub SceRtc_stub SceCommonDialog_stub SceIme_stub SceDisplay_stub SceGxm_stub SceCtrl_stub ScePgf_stub ScePvf_stub SceAppMgr_stub SceAppUtil_stub SceSysmem_stub SceTouch_stub SceClipboard_stub SceDmacmgr_stub SceVideodec_stub SceCodecEngine_stub SceAudiodec_stub SceAudio_stub SceAudioIn_stub SceCamera_stub ScePower_stub m -Wl,--whole-archive pthread -Wl,--no-whole-archive -Wl,--end-group)
 vita_create_self(eboot.bin vitaflux)
 vita_create_vpk(VitaFlux.vpk VFLX00001 eboot.bin VERSION "${VF_APP_VERSION}" NAME "VitaFlux"
  FILE sce_sys/icon0.png sce_sys/icon0.png

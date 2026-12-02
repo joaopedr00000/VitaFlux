@@ -532,3 +532,12 @@ assert old in s
 s=s.replace(old,new,1)
 s=s.replace('D-pad: select | X: mute user | L/R: volume | START: controls','D-pad: select | X: watch/mute | L/R: volume | START: controls').replace('Direcional: selecionar | X: silenciar usuário | L/R: volume | START: controles','Direcional: selecionar | X: assistir/silenciar | L/R: volume | START: controles')
 p.write_text(s)
+
+# 01.33: use the existing attachment-menu slot for real Fluxer expression APIs, not unsupported polls.
+p=root/'ui/browser.c'
+s='#include "flux_expressions.h"\n'+p.read_text()
+old='else if(i==3)attach_poll();'
+assert old in s
+s=s.replace(old,'else if(i==3)vf_expression_modal(s_open_ch.id,s_open_gid);',1)
+s=s.replace('TR("Create poll","Criar enquete")','TR("GIFs / stickers","GIFs / stickers")')
+p.write_text(s)

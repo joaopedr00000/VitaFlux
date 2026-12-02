@@ -85,7 +85,7 @@ jobs:
             unzip -p build/VitaFlux.vpk "$p" | cmp - "$p"
           done
           arm_build_id="${GITHUB_SHA:0:12}"
-          strings build/vitaflux | grep -F "VitaFlux 01.32 / $arm_build_id"
+          strings build/vitaflux | grep -F "VitaFlux 01.33 / $arm_build_id"
           (cd build && sha256sum VitaFlux.vpk > VitaFlux.vpk.sha256)
       - uses: actions/upload-artifact@v4
         if: failure()
@@ -95,7 +95,7 @@ jobs:
           if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         with:
-          name: VitaFlux-Native-Voice-01.32-${{ github.run_number }}
+          name: VitaFlux-Native-Voice-01.33-${{ github.run_number }}
           path: |
             build/VitaFlux.vpk
             build/VitaFlux.vpk.sha256

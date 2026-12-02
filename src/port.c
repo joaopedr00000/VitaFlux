@@ -26,6 +26,7 @@
 #include "livekit_probe.h"
 #include "native_voice.h"
 #include "native_video.h"
+#include "flux_expressions.h"
 #include "voice_roster.h"
 #include "call_switch.h"
 #include "model/settings.h"
@@ -66,6 +67,22 @@ static void vf_parse_attachment(json_t *a,message_attachment *m){
  if(m->kind&&vf_media_url(preview)&&strlen(preview)<sizeof m->preview)cp(m->preview,sizeof m->preview,preview);
  m->w=dimension(a,"width");m->h=dimension(a,"height");
 }
+static void parse_rich_embed(json_t *j,message *m){
+ json_t *embeds=json_object_get(j,"embeds"),*e;size_t i;
+ json_array_foreach(embeds,i,e){
+  const char *title=str(e,"title"),*desc=str(e,"description"),*author=str(json_object_get(e,"author"),"name");
+  json_t *fields=json_object_get(e,"fields");
+  if(!*title&&!*desc&&!*author&&!json_array_size(fields))continue;
+  m->has_embed=true;cp(m->embed_title,sizeof m->embed_title,title);cp(m->embed_desc,sizeof m->embed_desc,desc);cp(m->embed_author,sizeof m->embed_author,author);
+  m->embed_color=(unsigned)json_integer_value(json_object_get(e,"color"))&0xffffffu;
+  size_t k;json_t *field;json_array_foreach(fields,k,field){
+   if(m->embed_field_count>=8)break;
+   int n=m->embed_field_count++;
+   cp(m->embed_fields[n].name,sizeof m->embed_fields[n].name,str(field,"name"));cp(m->embed_fields[n].value,sizeof m->embed_fields[n].value,str(field,"value"));m->embed_fields[n].inline_=json_is_true(json_object_get(field,"inline"));
+  }
+  break;
+ }
+}
 static void parse_assets(json_t *j,message *m){
  json_t *arr=json_object_get(j,"attachments");size_t i;json_t *a;
  m->has_attachments=json_is_array(arr)&&json_array_size(arr)>0;
@@ -91,6 +108,8 @@ static void parse_assets(json_t *j,message *m){
    if(*url&&strlen(url)<sizeof m->image_url){m->has_image=true;cp(m->image_url,sizeof m->image_url,url);m->img_w=dimension(im,"width");m->img_h=dimension(im,"height");break;}
   }
  }
+ if(!m->has_image&&!m->has_video&&!m->has_audio){json_t *stickers=json_object_get(j,"stickers");json_t *st=json_array_get(stickers,0);const char *id=str(st,"id");if(vf_id(id)){char url[256];snprintf(url,sizeof url,"https://fluxerusercontent.com/stickers/%s.%s",id,json_is_true(json_object_get(st,"animated"))?"gif":"png");m->has_image=true;cp(m->image_url,sizeof m->image_url,url);m->img_w=160;m->img_h=160;}}
+ parse_rich_embed(j,m);
  console_dbgf("[media] mapped image=%d video=%d audio=%d file=%d",m->has_image,m->has_video,m->has_audio,m->has_file);
 }
 static void parse_message(json_t *j,message *m){
@@ -100,7 +119,7 @@ static void parse_message(json_t *j,message *m){
  cp(m->content,sizeof m->content,str(j,"content"));cp(m->timestamp,sizeof m->timestamp,str(j,"timestamp"));
  m->is_bot=json_is_true(json_object_get(a,"bot"));m->type=(int)json_integer_value(json_object_get(j,"type"));m->edited=*str(j,"edited_timestamp")!=0;parse_assets(j,m);
  if(m->type==3){json_t *v=json_object_get(j,"call");const char *end=str(v,"ended_timestamp");discord_call_participants(m,v);discord_call_summary(m,end,*end!=0);}
- json_t *snap=json_object_get(json_array_get(json_object_get(j,"message_snapshots"),0),"message");if(json_is_object(snap)){if(!m->content[0])snprintf(m->content,sizeof m->content,"[Forwarded] %s",str(snap,"content"));if(!m->has_image&&!m->has_video&&!m->has_audio&&!m->has_file)parse_assets(snap,m);}
+ json_t *snap=json_object_get(json_array_get(json_object_get(j,"message_snapshots"),0),"message");if(json_is_object(snap)){if(!m->content[0])snprintf(m->content,sizeof m->content,"[Forwarded] %s",str(snap,"content"));if(!m->has_image&&!m->has_video&&!m->has_audio&&!m->has_file){parse_assets(snap,m);m->attachment_count=0;m->has_attachments=false;}}
  json_t *rs=json_object_get(j,"reactions");size_t ri;json_t *rv;json_array_foreach(rs,ri,rv){if(m->reaction_count>=MAX_REACTIONS)break;json_t *e=json_object_get(rv,"emoji");reaction *rr=&m->reactions[m->reaction_count++];cp(rr->name,sizeof rr->name,str(e,"name"));cp(rr->emoji_id,sizeof rr->emoji_id,str(e,"id"));rr->animated=json_is_true(json_object_get(e,"animated"));rr->me=json_is_true(json_object_get(rv,"me"));rr->count=(int)json_integer_value(json_object_get(rv,"count"));}
  json_t *ref=json_object_get(j,"referenced_message");if(json_is_object(ref)){m->is_reply=true;cp(m->reply_author,sizeof m->reply_author,name(json_object_get(ref,"author")));cp(m->reply_content,sizeof m->reply_content,str(ref,"content"));cp(m->reply_to_id,sizeof m->reply_to_id,str(ref,"id"));}
 }
@@ -127,6 +146,38 @@ static int send(const char *cid,const char *text,const char *reply){
  if(j){message m;parse_message(j,&m);if(vf_id(m.id)){store_lock();if(!strcmp(cid,store_open_channel()))upsert_msg(&m);store_unlock();}json_decref(j);}return rc;
 }
 int discord_send_message(const char *cid,const char *content,const char *token,const char *ca){return send(cid,content,NULL);}
+int vf_expression_list(int stickers,const char *gid,const char *query,vf_expression *out,int max){
+ if(!out||max<=0||max>VF_EXPRESSION_MAX)return -1;
+ char path[900],encoded[770];int status=0;
+ if(stickers){if(!vf_id(gid))return -1;snprintf(path,sizeof path,"/v1/guilds/%s/stickers",gid);}
+ else if(query&&*query){if(!pct(query,encoded,sizeof encoded))return -1;snprintf(path,sizeof path,"/v1/gifs/search?q=%s&locale=pt-BR",encoded);}
+ else snprintf(path,sizeof path,"/v1/gifs/trending?locale=pt-BR");
+ json_t *j=call("GET",path,NULL,&status);if(!json_is_array(j)){if(j)json_decref(j);return -1;}
+ int n=0;size_t i;json_t *x;json_array_foreach(j,i,x){
+  if(n>=max)break;const char *id=str(x,"id"),*url=str(x,"url");
+  if(stickers?!vf_id(id):!vf_expression_share_url(url))continue;
+  vf_expression *e=&out[n];memset(e,0,sizeof *e);
+  if(strlen(id)>=sizeof e->id||strlen(url)>=sizeof e->url)continue;
+  cp(e->id,sizeof e->id,id);cp(e->url,sizeof e->url,url);
+  cp(e->title,sizeof e->title,str(x,stickers?"name":"title"));cp(e->provider,sizeof e->provider,str(x,"provider"));
+  if(!e->title[0])cp(e->title,sizeof e->title,stickers?"Sticker":"GIF");n++;
+ }
+ json_decref(j);return n;
+}
+int vf_expression_send(const char *cid,int stickers,const vf_expression *item,const char *query){
+ if(!vf_id(cid)||!item)return -1;
+ if(!stickers){
+  if(!vf_expression_share_url(item->url))return -1;
+  int rc=send(cid,item->url,NULL);
+  if(rc>=200&&rc<300&&item->id[0]){json_t *j=json_pack("{s:s,s:s,s:s}","id",item->id,"q",query?query:"","locale","pt-BR");if(j){request_status("POST","/v1/gifs/register-share",j);json_decref(j);}}
+  return rc;
+ }
+ if(!vf_id(item->id))return -1;
+ char path[128];snprintf(path,sizeof path,"/v1/channels/%s/messages",cid);
+ json_t *body=json_pack("{s:[s],s:{s:[]}}","sticker_ids",item->id,"allowed_mentions","parse");if(!body)return -1;
+ int rc;json_t *j=call("POST",path,body,&rc);json_decref(body);
+ if(j){message m;parse_message(j,&m);if(vf_id(m.id)){store_lock();if(!strcmp(cid,store_open_channel()))upsert_msg(&m);store_unlock();}json_decref(j);}return rc;
+}
 int discord_send_reply(const char *cid,const char *content,const char *reply,const char *token,const char *ca){return send(cid,content,reply);}
 int discord_edit_message(const char *cid,const char *mid,const char *content,const char *token,const char *ca){
  if(!vf_id(cid)||!vf_id(mid)||!content)return -1;char p[150];snprintf(p,sizeof p,"/v1/channels/%s/messages/%s",cid,mid);json_t *b=json_pack("{s:s,s:{s:[]}}","content",content,"allowed_mentions","parse");if(!b)return -1;int rc=request_status("PATCH",p,b);json_decref(b);return rc;
