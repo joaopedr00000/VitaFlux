@@ -1,5 +1,6 @@
 /* REST adapter for the original ThePurpleChat browser ABI. No Discord transport. */
 #include "fluxer.h"
+#include "settings_extra.h"
 #include "api/discord.h"
 #include "model/store.h"
 #include "ui/browser.h"
@@ -42,6 +43,7 @@ static void vf_voice_error(json_t *d);
 static vf_session session;
 static SceUID mux=-1;
 static int gw_ready;
+static int vf_silent_calls;
 static int upload_cancel;
 void vf_upload_reset(void){__atomic_store_n(&upload_cancel,0,__ATOMIC_RELEASE);}
 void vf_upload_cancel(void){__atomic_store_n(&upload_cancel,1,__ATOMIC_RELEASE);}
@@ -371,7 +373,6 @@ static int profile_field(const char *key,const char *value){if(!value)return -1;
  * Never send the entire settings object or overwrite unrelated flag bits. */
 static const char *vf_pref_keys[]={"profile_privacy","friend_source_flags","default_guilds_restricted","bot_default_guilds_restricted","incoming_call_flags","group_dm_add_permission_flags","developer_mode","sensitive_content_friend_dm_filter","sensitive_content_non_friend_dm_filter","sensitive_content_guild_filter"};
 #define VF_PREF_N 10
-static int vf_silent_calls;
 int vf_incoming_silent(void){return __atomic_load_n(&vf_silent_calls,__ATOMIC_ACQUIRE);}
 static int vf_pref_value(json_t *j,int i){json_t *v=json_object_get(j,vf_pref_keys[i]);if(i==2||i==3||i==6)return json_is_boolean(v)?json_is_true(v):-1;if(!json_is_integer(v))return -1;json_int_t n=json_integer_value(v);return n>=0&&n<=65535?(int)n:-1;}
 int vf_remote_settings(int field,int op,int value,int *out){
@@ -383,7 +384,7 @@ int vf_remote_settings(int field,int op,int value,int *out){
   if(op==1)next=current^value; /* toggle specific bit */
   else if(op==2)next=(current&32)|value; /* call source, preserve silent */
   else if(op==3)next=!current;
-  if((field==0&&next>2)||(field==1&&(next&~7))||(field==4&&(next&~63))||(field==5&&(next&~31))||next<0){json_decref(j);return -1;}
+  if((field==0&&next>2)||(field==1&&(next&~7))||(field==4&&(next&~63))||(field==5&&(next&~31))||(field>=7&&next>(field==9?1:2))||next<0){json_decref(j);return -1;}
   json_t *b=json_object();if(!b){json_decref(j);return -1;}
   json_t *v=(field==2||field==3||field==6)?json_boolean(next):json_integer(next);
   if(json_object_set_new(b,vf_pref_keys[field],v)<0){json_decref(b);json_decref(j);return -1;}
@@ -394,18 +395,22 @@ int vf_remote_settings(int field,int op,int value,int *out){
  if(out[4]>=0)__atomic_store_n(&vf_silent_calls,(out[4]&32)!=0,__ATOMIC_RELEASE);
  json_decref(j);return 200;
 }
-int vf_profile_details(char *pron,size_t pn,char *tz,size_t tn,char *mail,size_t mn,char *tag,size_t dn,int *mfa){
+int vf_profile_details(char *pron,size_t pn,char *tz,size_t tn,char *mail,size_t mn,char *tag,size_t dn,int *mfa,int *premium,int *tzflags){
  int rc;json_t *j=call("GET","/v1/users/@me",NULL,&rc);if(!json_is_object(j)||rc!=200){if(j)json_decref(j);return rc==200?-1:rc;}
  cp(pron,pn,str(j,"pronouns"));cp(tz,tn,str(j,"timezone"));cp(tag,dn,str(j,"discriminator"));const char *email=str(j,"email"),*at=strrchr(email,'@');if(at)snprintf(mail,mn,"********%s",at);else if(mn)mail[0]=0;
- json_t *v=json_object_get(j,"mfa_enabled");*mfa=json_is_boolean(v)?json_is_true(v):-1;json_decref(j);return 200;
+ json_t *v=json_object_get(j,"mfa_enabled");*mfa=json_is_boolean(v)?json_is_true(v):-1;v=json_object_get(j,"premium_type");*premium=json_is_integer(v)?(int)json_integer_value(v):-1;v=json_object_get(j,"timezone_privacy_flags");*tzflags=json_is_integer(v)?(int)json_integer_value(v):-1;json_decref(j);return 200;
 }
 int vf_profile_text(int kind,const char *value){
  if(kind==0)return profile_field("pronouns",value);
- if(kind==1){/* Do not disclose a new timezone by default. */
-  json_t *b=json_pack("{s:s,s:i}","timezone",value,"timezone_privacy_flags",0);
+ if(kind==1){/* Preserve established visibility; a new timezone is private. */
+  int rc;json_t *u=call("GET","/v1/users/@me",NULL,&rc);if(!json_is_object(u)||rc!=200){if(u)json_decref(u);return -1;}
+  int existing=*str(u,"timezone")!=0;json_decref(u);
+  json_t *b=existing?json_pack("{s:s}","timezone",value):json_pack("{s:s,s:i}","timezone",value,"timezone_privacy_flags",0);
   return owned_body("PATCH","/v1/users/@me",b);
  }
  if(kind==2)return profile_field("avatar","");
+ if(kind==3){int n=atoi(value);if(n!=0&&n!=1&&n!=2&&n!=6)return -1;return owned_body("PATCH","/v1/users/@me",json_pack("{s:i}","timezone_privacy_flags",n));}
+ if(kind==4)return profile_field("timezone","");
  return -1;
 }
 int discord_set_bio(const char *bio,const char *token,const char *ca){return profile_field("bio",bio);}
@@ -467,6 +472,8 @@ static int presence_num(const char *s){return !strcmp(s,"online")?1:!strcmp(s,"i
 static void apply_presence(json_t *d){const char *id=str(json_object_get(d,"user"),"id");if(!vf_id(id))id=str(d,"user_id");if(!vf_id(id))return;store_set_presence(id,presence_num(str(d,"status")));store_set_activity(id,str(json_object_get(d,"custom_status"),"text"));}
 static void read_states(json_t *arr){size_t i;json_t *x;json_array_foreach(arr,i,x){const char *id=str(x,"id"),*mid=str(x,"last_message_id");channel *c=store_find_channel(id);if(!c||!vf_id(mid))continue;cp(c->last_read_id,sizeof c->last_read_id,mid);c->unread=idcmp(c->last_message_id,mid)>0;c->mentions=(int)json_integer_value(json_object_get(x,"mention_count"));if(c->unread)store_seed_dm_unread(c,1,false);}}
 static void gw_dispatch(const char *event,json_t *d){
+ if(!strcmp(event,"USER_SETTINGS_UPDATE")){json_t *flags=json_object_get(d,"incoming_call_flags");if(json_is_integer(flags))__atomic_store_n(&vf_silent_calls,(json_integer_value(flags)&32)!=0,__ATOMIC_RELEASE);}
+
  if(!json_is_object(d))return;store_lock();
  vf_voice_event(event,d);
  const char *cid=str(d,"channel_id"),*mid=str(d,"id");
@@ -931,4 +938,36 @@ int discord_download_attachments(const char *cid,const char *mid,const char *tok
 int discord_download_one(const char *cid,const char *mid,const char *aid,const char *token,const char *ca,discord_download_progress progress,int *failed){
     if(!vf_id(aid))return -1;
     return download_selected(cid,mid,aid,token,ca,progress,failed);
+}
+
+/* Account extras. URL path components are encoded and type allowlisted. */
+int vf_connection_fetch(vf_connection_row *rows,int cap){
+ if(!rows||cap<1||cap>32)return -1;
+ int rc;json_t *j=call("GET","/v1/users/@me/connections",NULL,&rc);
+ if(rc!=200||!json_is_array(j)){if(j)json_decref(j);return -1;}
+ int n=0;size_t i;json_t *v;json_array_foreach(j,i,v){
+  if(n>=cap)break;const char *type=str(v,"type"),*id=str(v,"id");
+  if((strcmp(type,"domain")&&strcmp(type,"bsky")&&strcmp(type,"oauth"))||!*id||strlen(id)>255)continue;
+  vf_connection_row *r=&rows[n++];memset(r,0,sizeof *r);cp(r->id,sizeof r->id,id);cp(r->type,sizeof r->type,type);cp(r->name,sizeof r->name,str(v,"name"));
+  r->verified=json_is_true(json_object_get(v,"verified"));r->visibility=(int)json_integer_value(json_object_get(v,"visibility_flags"));
+ }
+ json_decref(j);return n;
+}
+int vf_connection_change(const vf_connection_row *row,int op,int visibility){
+ if(!row||(strcmp(row->type,"domain")&&strcmp(row->type,"bsky")&&strcmp(row->type,"oauth")))return -1;
+ char encoded[770],path[850];if(!vf_query_encode(row->id,encoded,sizeof encoded))return -1;
+ snprintf(path,sizeof path,"/v1/users/@me/connections/%s/%s",row->type,encoded);
+ if(op==2)return request_status("DELETE",path,NULL);
+ if(op==1&&(visibility==0||visibility==1||visibility==2||visibility==6))return owned_body("PATCH",path,json_pack("{s:i}","visibility_flags",visibility));
+ return -1;
+}
+int vf_account_service_get(int service,int request,vf_account_service *out){
+ if(!out)return -1;memset(out,0,sizeof *out);int rc;json_t *j=NULL;
+ if(service==0){j=call("GET","/v1/users/@me/gifts",NULL,&rc);if(rc==200&&json_is_array(j)){out->available=1;out->total=(int)json_array_size(j);size_t i;json_t *v;json_array_foreach(j,i,v)if(!json_is_string(json_object_get(v,"redeemed_at")))out->unredeemed++;}}
+ else if(service==1){
+  if(request){j=call("POST","/v1/users/@me/harvest",NULL,&rc);if(j)json_decref(j);if(rc!=200)return rc;}
+  j=call("GET","/v1/users/@me/harvest/latest",NULL,&rc);
+  if(rc==200){out->available=1;cp(out->status,sizeof out->status,json_is_object(j)?str(j,"status"):"none");if(!out->status[0])cp(out->status,sizeof out->status,"unknown");}
+ }else return -1;
+ if(j)json_decref(j);return rc;
 }

@@ -8,8 +8,8 @@ def one(old,new):
     s=s.replace(old,new,1)
 one("static char     s_me_bio[256];", """static char     s_me_bio[1281];
 static char vf_pronouns[161],vf_timezone[129],vf_masked_mail[192],vf_discriminator[8];
-static int vf_mfa=-1,vf_details_ok;
-extern int vf_profile_details(char *,size_t,char *,size_t,char *,size_t,char *,size_t,int *);
+static int vf_mfa=-1,vf_premium=-1,vf_tzflags=-1,vf_details_ok;
+extern int vf_profile_details(char *,size_t,char *,size_t,char *,size_t,char *,size_t,int *,int *,int *);
 extern int vf_profile_text(int,const char *);
 static unsigned vf_codepoints(const char *s){unsigned n=0;for(;*s;s++)if(((unsigned char)*s&0xc0)!=0x80)n++;return n;}""")
 a=s.index('static int me_prof_worker(')
@@ -17,7 +17,7 @@ b=s.index('static void open_settings(',a)
 worker=s[a:b]
 if 'char bio[256]' not in worker: raise SystemExit('profile worker missing bio: '+worker[:500])
 s=s[:a]+worker.replace('char bio[256]','char bio[1281]',1)+s[b:]
-one('    s_me_loading = false;\n    return sceKernelExitDeleteThread(0);', '''    vf_details_ok=vf_profile_details(vf_pronouns,sizeof vf_pronouns,vf_timezone,sizeof vf_timezone,vf_masked_mail,sizeof vf_masked_mail,vf_discriminator,sizeof vf_discriminator,&vf_mfa)==200;
+one('    s_me_loading = false;\n    return sceKernelExitDeleteThread(0);', '''    vf_details_ok=vf_profile_details(vf_pronouns,sizeof vf_pronouns,vf_timezone,sizeof vf_timezone,vf_masked_mail,sizeof vf_masked_mail,vf_discriminator,sizeof vf_discriminator,&vf_mfa,&vf_premium,&vf_tzflags)==200;
     s_me_loading = false;
     return sceKernelExitDeleteThread(0);''')
 one('char buf[256];\n    if (ime_get_text(TR("Bio","Biografia"), s_me_bio, buf, sizeof(buf))) {','''char buf[1281];
@@ -25,7 +25,7 @@ one('char buf[256];\n    if (ime_get_text(TR("Bio","Biografia"), s_me_bio, buf, 
         if(vf_codepoints(buf)>320){set_toast(TR("Bio exceeds 320 characters","Biografia excede 320 caracteres"));return;}''')
 one('        console_dbgf("[ui] set bio -> %d", code);','''        set_toast(code>=200&&code<300?TR("Bio saved","Biografia salva"):TR("Could not save bio","Não foi possível salvar a biografia"));
         console_dbgf("[ui] set bio -> %d", code);''')
-one('static const int s_settings_pages[]={0,2,3,4,5,6,8,9,10,7};','static const int s_settings_pages[]={11,0,16,12,8,3,15,13,14,2,4,6,5,9,10,7};')
+one('static const int s_settings_pages[]={0,2,3,4,5,6,8,9,10,7};','static const int s_settings_pages[]={11,0,16,12,17,18,19,8,3,15,13,14,2,4,6,5,9,10,7};')
 one('static setting_hit s_setting_hits[24];','static setting_hit s_setting_hits[96];')
 one('if(s_setting_n>=24)return;','if(s_setting_n>=96)return;')
 one('static int settings_nav_index(void){for(int i=0;i<SETTINGS_PAGE_COUNT;i++)if(s_settings_pages[i]==s_settings_page)return i;return 0;}','''static int vf_nav_scroll,vf_nav_max,vf_content_max,vf_nav_count;

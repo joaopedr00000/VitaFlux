@@ -1,7 +1,8 @@
 /* Native settings workspace: original Fluxer-inspired hierarchy, two scroll
  * regions, controller focus and actual local/remote settings. */
-enum { VF_PAGE_PROFILE=11,VF_PAGE_PRIVACY=12,VF_PAGE_NOTIF=13,VF_PAGE_CHAT=14,VF_PAGE_THEMES=15,VF_PAGE_BLOCKED=16 };
-enum { VF_ACT_PRONOUN=2000,VF_ACT_TIMEZONE,VF_ACT_REMOVE_AVATAR,VF_ACT_REMOVE_BANNER,VF_ACT_BLOCKED,VF_ACT_REFRESH,VF_ACT_REMOTE_RELOAD,VF_ACT_PROFILE_ALL,VF_ACT_PROFILE_SMALL,VF_ACT_PROFILE_FRIENDS,VF_ACT_FRIEND_ALL,VF_ACT_FRIEND_MUTUAL,VF_ACT_FRIEND_GUILD,VF_ACT_DM_MEMBER,VF_ACT_DM_BOT,VF_ACT_CALL_SOURCE,VF_ACT_CALL_SILENT,VF_ACT_GROUP_SOURCE,VF_ACT_VOICE_FOCUSED,VF_ACT_VOICE_DIRECT,VF_ACT_VOICE_CUSTOM,VF_ACT_SEARCH,VF_ACT_REFRESH_BLOCKED,VF_ACT_BLOCK_BASE=2200,VF_ACT_COLOR_BASE=2300,VF_ACT_THEME_DARK=2320,VF_ACT_THEME_LIGHT };
+enum { VF_PAGE_PROFILE=11,VF_PAGE_PRIVACY=12,VF_PAGE_NOTIF=13,VF_PAGE_CHAT=14,VF_PAGE_THEMES=15,VF_PAGE_BLOCKED=16,VF_PAGE_CONNECTIONS=17,VF_PAGE_PREMIUM=18,VF_PAGE_GIFTS=19 };
+enum { VF_ACT_PRONOUN=2000,VF_ACT_TIMEZONE,VF_ACT_REMOVE_AVATAR,VF_ACT_REMOVE_BANNER,VF_ACT_BLOCKED,VF_ACT_REFRESH,VF_ACT_REMOTE_RELOAD,VF_ACT_PROFILE_ALL,VF_ACT_PROFILE_SMALL,VF_ACT_PROFILE_FRIENDS,VF_ACT_FRIEND_ALL,VF_ACT_FRIEND_MUTUAL,VF_ACT_FRIEND_GUILD,VF_ACT_DM_MEMBER,VF_ACT_DM_BOT,VF_ACT_CALL_SOURCE,VF_ACT_CALL_SILENT,VF_ACT_GROUP_SOURCE,VF_ACT_VOICE_FOCUSED,VF_ACT_VOICE_DIRECT,VF_ACT_VOICE_CUSTOM,VF_ACT_SEARCH,VF_ACT_REFRESH_BLOCKED,VF_ACT_BLOCK_BASE=2200,VF_ACT_COLOR_BASE=2300,VF_ACT_THEME_DARK=2320,VF_ACT_THEME_LIGHT,VF_ACT_TZ_VISIBILITY,VF_ACT_TZ_CLEAR,VF_ACT_SENSITIVE_FRIEND,VF_ACT_SENSITIVE_OTHER,VF_ACT_SENSITIVE_GUILD,VF_ACT_EXTRA_REFRESH,VF_ACT_EXPORT,VF_ACT_EXPORT_REFRESH,VF_ACT_CONN_VIS=2400,VF_ACT_CONN_REMOVE=2440 };
+#include "settings_extra.h"
 extern int vf_remote_settings(int,int,int,int *);
 static int vf_remote_values[10],vf_remote_result[10],vf_remote_valid,vf_remote_busy,vf_remote_done,vf_remote_rc;
 static int vf_remote_field,vf_remote_op,vf_remote_value;
@@ -58,17 +59,45 @@ static void vf_refresh_profile(void){
     s_me_loading=true;SceUID t=sceKernelCreateThread("vf_profile",me_prof_worker,0x60,0x100000,0,SCE_KERNEL_CPU_MASK_USER_1,NULL);
     if(t<0||sceKernelStartThread(t,0,NULL)<0){if(t>=0)sceKernelDeleteThread(t);s_me_loading=false;}
 }
+static vf_connection_row vf_connections[32],vf_connections_result[32],vf_conn_action;
+static vf_account_service vf_gifts,vf_export,vf_service_result;
+static int vf_conn_count=-1,vf_conn_result,vf_extra_busy,vf_extra_done,vf_extra_rc,vf_extra_op,vf_extra_visibility,vf_conn_armed=-1,vf_export_armed;
+static int vf_extra_worker(SceSize sz,void *arg){
+    (void)sz;(void)arg;vf_extra_rc=200;
+    if(vf_extra_op<=2){
+        if(vf_extra_op){vf_extra_rc=vf_connection_change(&vf_conn_action,vf_extra_op,vf_extra_visibility);}
+        vf_conn_result=vf_connection_fetch(vf_connections_result,32);
+    }else vf_extra_rc=vf_account_service_get(vf_extra_op==3?0:1,vf_extra_op==5,&vf_service_result);
+    __atomic_store_n(&vf_extra_done,1,__ATOMIC_RELEASE);return sceKernelExitDeleteThread(0);
+}
+static void vf_extra_start(int op,const vf_connection_row *row,int value){
+    if(vf_extra_busy)return;
+    vf_extra_busy=1;vf_extra_op=op;vf_extra_visibility=value;if(row)vf_conn_action=*row;vf_conn_armed=-1;vf_export_armed=0;
+    __atomic_store_n(&vf_extra_done,0,__ATOMIC_RELEASE);
+    SceUID t=sceKernelCreateThread("vf_account_extra",vf_extra_worker,0x65,0x40000,0,SCE_KERNEL_CPU_MASK_USER_1,NULL);
+    if(t<0||sceKernelStartThread(t,0,NULL)<0){if(t>=0)sceKernelDeleteThread(t);vf_extra_busy=0;set_toast(TR("Request failed","Falha na solicitação"));}
+}
+static void vf_extra_poll(void){
+    if(!vf_extra_busy||!__atomic_load_n(&vf_extra_done,__ATOMIC_ACQUIRE))return;
+    vf_extra_busy=0;
+    if(vf_extra_op<=2){vf_conn_count=vf_conn_result;if(vf_conn_count>=0)memcpy(vf_connections,vf_connections_result,(size_t)vf_conn_count*sizeof *vf_connections);}
+    else if(vf_extra_op==3)vf_gifts=vf_service_result;else vf_export=vf_service_result;
+    if(vf_extra_rc<200||vf_extra_rc>=300)set_toast(TR("Request rejected or unavailable","Solicitação recusada ou indisponível"));
+    else if(vf_extra_op==1||vf_extra_op==2||vf_extra_op==5)set_toast(TR("Server accepted","Servidor confirmou"));
+}
 static void vf_page_changed(int page){
-    vf_remote_poll();vf_block_poll();vf_block_armed=-1;
+    vf_remote_poll();vf_block_poll();vf_extra_poll();vf_block_armed=-1;vf_conn_armed=-1;vf_export_armed=0;
     if(page==VF_PAGE_PRIVACY){vf_remote_valid=0;vf_remote_start(-1,0,0);}
     if(page==VF_PAGE_BLOCKED)vf_block_start(0,NULL);
+    if(page==VF_PAGE_CONNECTIONS)vf_extra_start(0,NULL,0);
+    if(page==VF_PAGE_GIFTS)vf_extra_start(3,NULL,0);
 }
 static const char *vf_page_name(int p){
     switch(p){
-    case 0:return TR("Account","Conta");case 1:return TR("App lock","Senha local");case 2:return TR("Voice & video","Voz e vídeo");case 3:return TR("Appearance","Aparência");case 4:return TR("Accessibility","Acessibilidade");case 5:return TR("Advanced","Avançado");case 6:return TR("Language & time","Idioma e horário");case 7:return TR("Log out","Sair");case 8:return TR("Device security","Segurança local");case 9:return TR("Diagnostics","Diagnóstico");case 10:return TR("About & updates","Sobre e atualizações");case VF_PAGE_PROFILE:return TR("Profile","Perfil");case VF_PAGE_PRIVACY:return TR("Privacy","Privacidade");case VF_PAGE_NOTIF:return TR("Notifications","Notificações");case VF_PAGE_CHAT:return TR("Chat","Chat");case VF_PAGE_THEMES:return TR("Themes","Temas");case VF_PAGE_BLOCKED:return TR("Blocked users","Usuários bloqueados");default:return "";}
+    case 0:return TR("Account","Conta");case 1:return TR("App lock","Senha local");case 2:return TR("Voice & video","Voz e vídeo");case 3:return TR("Appearance","Aparência");case 4:return TR("Accessibility","Acessibilidade");case 5:return TR("Advanced","Avançado");case 6:return TR("Language & time","Idioma e horário");case 7:return TR("Log out","Sair");case 8:return TR("Device security","Segurança local");case 9:return TR("Diagnostics","Diagnóstico");case 10:return TR("About & updates","Sobre e atualizações");case VF_PAGE_PROFILE:return TR("Profile","Perfil");case VF_PAGE_PRIVACY:return TR("Privacy","Privacidade");case VF_PAGE_NOTIF:return TR("Notifications","Notificações");case VF_PAGE_CHAT:return TR("Chat","Chat");case VF_PAGE_THEMES:return TR("Themes","Temas");case VF_PAGE_BLOCKED:return TR("Blocked users","Usuários bloqueados");case VF_PAGE_CONNECTIONS:return TR("Connections","Conexões");case VF_PAGE_PREMIUM:return "Fluxer Plutonium";case VF_PAGE_GIFTS:return TR("Gifts","Presentes");default:return "";}
 }
-static int vf_nav_group(int p){if(p==0||p==VF_PAGE_BLOCKED||p==VF_PAGE_PRIVACY||p==8)return 1;if(p==3||p==VF_PAGE_THEMES||p==VF_PAGE_NOTIF||p==VF_PAGE_CHAT||p==2||p==4||p==6)return 2;return 3;}
-static const char *vf_group_name(int g){return g==1?TR("Your account","Sua conta"):g==2?TR("App settings","Configurações do app"):TR("Advanced & support","Avançado e suporte");}
+static int vf_nav_group(int p){if(p==0||p==VF_PAGE_BLOCKED||p==VF_PAGE_PRIVACY||p==VF_PAGE_CONNECTIONS||p==8)return 1;if(p==VF_PAGE_PREMIUM||p==VF_PAGE_GIFTS)return 4;if(p==3||p==VF_PAGE_THEMES||p==VF_PAGE_NOTIF||p==VF_PAGE_CHAT||p==2||p==4||p==6)return 2;return 3;}
+static const char *vf_group_name(int g){return g==1?TR("Your account","Sua conta"):g==4?TR("Billing","Cobrança"):g==2?TR("App settings","Configurações do app"):TR("Advanced & support","Avançado e suporte");}
 static const char *vf_page_keywords(int p){switch(p){case VF_PAGE_PROFILE:return "avatar banner pronouns pronomes bio biografia cor hex status";case 0:return "email login password senha segurança sessão";case VF_PAGE_PRIVACY:return "amigos friends mensagens dm chamadas calls grupos";case 2:return "camera câmera mic audio áudio volume eco ptt";case 3:case 4:return "font fonte zoom escala";case VF_PAGE_THEMES:return "dark light claro escuro cor";case 9:return "logs cpu ram";default:return "";}}
 static int vf_nav_match(int p){return !vf_settings_query[0]||istrstr(vf_page_name(p),vf_settings_query)||istrstr(vf_page_keywords(p),vf_settings_query);}
 static int vf_clamp(int v,int max){return v<0?0:v>max?max:v;}
@@ -95,7 +124,7 @@ static void vf_settings_search(void){
     }
 }
 static void vf_settings_input(unsigned pressed,unsigned held,int ly){
-    (void)held;vf_remote_poll();vf_block_poll();
+    (void)held;vf_remote_poll();vf_block_poll();vf_extra_poll();
     if(pressed&SCE_CTRL_CIRCLE){if(s_settings_page==1)settings_select_page(0);else s_settings_open=false;return;}
     if(pressed&SCE_CTRL_TRIANGLE){vf_settings_search();return;}
     if(pressed&SCE_CTRL_RIGHT){s_settings_content_focus=true;vf_focus_reveal();}
@@ -201,6 +230,24 @@ static const char *vf_permission_text(int n){
 }
 static const int vf_palette[]={0x4339d9,0x5865f2,0x3498db,0x2ecc71,0xf1c40f,0xe67e22,0xe74c3c,0xe84393,0x9b59b6,0x202225,0xffffff,0x000000};
 static int vf_new_action(int id){
+    if(id>=VF_ACT_CONN_VIS&&id<VF_ACT_CONN_VIS+32){
+        int i=id-VF_ACT_CONN_VIS;if(!vf_extra_busy&&i<vf_conn_count){int current=vf_connections[i].visibility;int next=current==0?2:current==2?6:current==6?1:0;vf_extra_start(1,&vf_connections[i],next);}return 1;
+    }
+    if(id>=VF_ACT_CONN_REMOVE&&id<VF_ACT_CONN_REMOVE+32){
+        int i=id-VF_ACT_CONN_REMOVE;if(!vf_extra_busy&&i<vf_conn_count){if(vf_conn_armed==i)vf_extra_start(2,&vf_connections[i],0);else{vf_conn_armed=i;set_toast(TR("Press again to disconnect","Pressione novamente para desconectar"));}}return 1;
+    }
+    if(id==VF_ACT_EXTRA_REFRESH){if(s_settings_page==VF_PAGE_CONNECTIONS)vf_extra_start(0,NULL,0);else if(s_settings_page==VF_PAGE_GIFTS)vf_extra_start(3,NULL,0);return 1;}
+    if(id==VF_ACT_EXPORT_REFRESH){vf_extra_start(4,NULL,0);return 1;}
+    if(id==VF_ACT_EXPORT){if(vf_export_armed)vf_extra_start(5,NULL,0);else{vf_export_armed=1;set_toast(TR("Press again to request your data archive","Pressione novamente para solicitar seus dados"));}return 1;}
+    if(id==VF_ACT_TZ_VISIBILITY||id==VF_ACT_TZ_CLEAR){
+        if(s_me_loading||!vf_details_ok||!vf_timezone[0])return 1;
+        if(id==VF_ACT_TZ_CLEAR){if(vf_profile_text(4,"")==200){vf_timezone[0]=0;vf_tzflags=0;set_toast(TR("Timezone cleared","Fuso removido"));}else set_toast(TR("Server rejected change","Servidor recusou a alteração"));return 1;}
+        int next=vf_tzflags==0?2:vf_tzflags==2?6:vf_tzflags==6?1:0;char buf[12];snprintf(buf,sizeof buf,"%d",next);
+        if(vf_profile_text(3,buf)==200){vf_tzflags=next;set_toast(TR("Visibility saved","Visibilidade salva"));}else set_toast(TR("Server rejected change","Servidor recusou a alteração"));return 1;
+    }
+    if(id>=VF_ACT_SENSITIVE_FRIEND&&id<=VF_ACT_SENSITIVE_GUILD){
+        int field=7+id-VF_ACT_SENSITIVE_FRIEND,v=vf_ready_value(field);if(v>=0)vf_remote_start(field,0,(v+1)%(field==9?2:3));return 1;
+    }
     if(id>=VF_ACT_COLOR_BASE&&id<VF_ACT_COLOR_BASE+12){if(!s_me_loading)vf_accent_preview=vf_palette[id-VF_ACT_COLOR_BASE];return 1;}
     if(id==VF_ACT_THEME_DARK||id==VF_ACT_THEME_LIGHT){g_settings.theme=id==VF_ACT_THEME_LIGHT;theme_set(g_settings.theme);settings_save();return 1;}
     if(id>=VF_ACT_BLOCK_BASE&&id<VF_ACT_BLOCK_BASE+64){int i=id-VF_ACT_BLOCK_BASE;if(!vf_block_busy&&i<vf_block_count){if(vf_block_armed==i)vf_block_start(1,vf_blocked[i].id);else{vf_block_armed=i;set_toast(TR("Press again to unblock","Pressione novamente para desbloquear"));}}return 1;}
@@ -214,7 +261,7 @@ static int vf_new_action(int id){
         if(ime_get_text(id==VF_ACT_PRONOUN?TR("Pronouns","Pronomes"):TR("IANA timezone (e.g. America/Sao_Paulo)","Fuso IANA (ex. America/Sao_Paulo)"),initial,v,sizeof v)){
             if((id==VF_ACT_PRONOUN&&vf_codepoints(v)>40)||(id==VF_ACT_TIMEZONE&&(!v[0]||strlen(v)>128))){set_toast(TR("Invalid length","Tamanho inválido"));return 1;}
             int rc=vf_profile_text(id==VF_ACT_PRONOUN?0:1,v);
-            if(rc==200){if(id==VF_ACT_PRONOUN)snprintf(vf_pronouns,sizeof vf_pronouns,"%s",v);else snprintf(vf_timezone,sizeof vf_timezone,"%.128s",v);set_toast(TR("Profile saved","Perfil salvo"));}
+            if(rc==200){if(id==VF_ACT_PRONOUN)snprintf(vf_pronouns,sizeof vf_pronouns,"%s",v);else {if(!vf_timezone[0])vf_tzflags=0;snprintf(vf_timezone,sizeof vf_timezone,"%.128s",v);}set_toast(TR("Profile saved","Perfil salvo"));}
             else set_toast(TR("Server rejected change","Servidor recusou a alteração"));
         }return 1;
     }
@@ -242,7 +289,7 @@ static int vf_new_action(int id){
 }
 static int vf_draw_workspace(int cx,int cw,const char *name,const char *username,const char *uid,const char *avatar){
     int page=s_settings_page;if(page==1||page==7||page==8||page==9||page==10)return 0;
-    vf_remote_poll();vf_block_poll();
+    vf_remote_poll();vf_block_poll();vf_extra_poll();
     s_set_scroll=vf_clamp(s_set_scroll,vf_content_max);int y=76-s_set_scroll,w=cw-10,x=cx;
     vita2d_enable_clipping();vita2d_set_clip_rectangle(cx-4,66,SCREEN_W-8,536);
     if(page==VF_PAGE_PROFILE){
@@ -261,8 +308,9 @@ static int vf_draw_workspace(int cx,int cw,const char *name,const char *username
         ui_text_bold_clip(x,y,FS_SMALL,COL_TEXT_BRIGHT,TR("Display name","Nome de exibição"),left);y+=26;vf_btn(SA_NAME,x,&y,left,name,COL_ELEVATED);
         ui_text_bold_clip(x,y,FS_SMALL,COL_TEXT_BRIGHT,TR("Pronouns","Pronomes"),left);y+=26;vf_btn(VF_ACT_PRONOUN,x,&y,left,vf_pronouns[0]?vf_pronouns:TR("Edit pronouns","Editar pronomes"),COL_ELEVATED);
         if(y<top+264)y=top+264;
-        vf_section(x,&y,w,TR("Profile local time","Hora local do perfil"),TR("New timezone is hidden until you change visibility in the official client.","O novo fuso fica oculto até você mudar a visibilidade no cliente oficial."));
+        vf_section(x,&y,w,TR("Profile local time","Hora local do perfil"),TR("Choose an IANA timezone and who may see the offset. New timezones start hidden.","Defina o fuso IANA e quem pode ver a diferença horária. Novos fusos começam ocultos."));
         vf_btn(VF_ACT_TIMEZONE,x,&y,w,vf_timezone[0]?vf_timezone:TR("Edit timezone","Editar fuso horário"),COL_ELEVATED);
+        if(vf_timezone[0]){vf_btn(VF_ACT_TZ_VISIBILITY,x,&y,w,vf_tzflags==0?TR("Time: hidden","Hora: oculta"):vf_tzflags==2?TR("Time: friends","Hora: amigos"):vf_tzflags==6?TR("Time: friends and communities","Hora: amigos e comunidades"):vf_tzflags==1?TR("Time: everyone","Hora: todos"):TR("Time: custom visibility","Hora: visibilidade personalizada"),COL_ELEVATED);vf_btn(VF_ACT_TZ_CLEAR,x,&y,w,TR("Clear timezone","Remover fuso"),COL_ELEVATED);}
         vf_section(x,&y,w,TR("Avatar and banner","Avatar e banner"),TR("Banners require Plutonium. Server checks entitlements.","Banners exigem Plutonium. O servidor verifica a assinatura."));
         int half=(w-10)/2;setting_button(SA_AVATAR,x,y,half,44,TR("Change avatar","Alterar avatar"),COL_BLURPLE,COL_WHITE);setting_button(VF_ACT_REMOVE_AVATAR,x+half+10,y,w-half-10,44,TR("Remove avatar","Remover avatar"),COL_ELEVATED,COL_TEXT_BRIGHT);y+=52;
         setting_button(VF_SA_BANNER,x,y,half,44,TR("Change banner","Alterar banner"),COL_ELEVATED,COL_TEXT_BRIGHT);setting_button(VF_ACT_REMOVE_BANNER,x+half+10,y,w-half-10,44,TR("Remove banner","Remover banner"),COL_ELEVATED,COL_TEXT_BRIGHT);y+=60;
@@ -297,6 +345,27 @@ static int vf_draw_workspace(int cx,int cw,const char *name,const char *username
         vf_section(x,&y,w,TR("Danger zone","Zona de perigo"),TR("Account deletion and deactivation require the official secure flow. Local logout is available below.","Excluir ou desativar a conta exige o fluxo seguro oficial. Sair localmente está disponível abaixo."));
         vf_btn(SA_LOGOUT,x,&y,w,TR("Log out","Sair da conta"),COL_RED);
         vf_btn(VF_ACT_REFRESH,x,&y,w,TR("Refresh account","Atualizar conta"),COL_ELEVATED);
+    }else if(page==VF_PAGE_CONNECTIONS){
+        vf_section(x,&y,w,TR("Linked accounts","Contas vinculadas"),TR("Manage existing connections and profile visibility. New OAuth/domain verification uses the official client.","Gerencie conexões existentes e visibilidade. Novos vínculos OAuth e verificação de domínio usam o cliente oficial."));
+        vf_btn(VF_ACT_EXTRA_REFRESH,x,&y,w,vf_extra_busy?TR("Loading...","Carregando..."):TR("Refresh connections","Atualizar conexões"),COL_ELEVATED);
+        if(vf_conn_count<0)vf_line(x,&y,w,TR("Connections unavailable","Conexões indisponíveis"));else if(!vf_conn_count)vf_line(x,&y,w,TR("No linked accounts","Nenhuma conta vinculada"));
+        else for(int i=0;i<vf_conn_count;i++){
+            vf_connection_row *r=&vf_connections[i];ui_text_bold_clip(x,y,FS_SMALL,COL_TEXT_BRIGHT,r->name,w);y+=27;
+            vf_line(x,&y,w,r->verified?TR("Verified connection","Conexão verificada"):TR("Unverified connection","Conexão não verificada"));
+            int hw=(w-10)/2;const char *vis=r->visibility==0?TR("Hidden","Oculta"):r->visibility==2?TR("Friends","Amigos"):r->visibility==6?TR("Friends & communities","Amigos e comunidades"):r->visibility==1?TR("Everyone","Todos"):TR("Custom visibility","Visibilidade personalizada");
+            setting_button(VF_ACT_CONN_VIS+i,x,y,hw,44,vis,COL_ELEVATED,COL_TEXT_BRIGHT);setting_button(VF_ACT_CONN_REMOVE+i,x+hw+10,y,w-hw-10,44,vf_conn_armed==i?TR("Confirm disconnect","Confirmar remoção"):TR("Disconnect","Desconectar"),COL_ELEVATED,COL_TEXT_BRIGHT);y+=64;
+        }
+    }else if(page==VF_PAGE_PREMIUM){
+        vf_section(x,&y,w,"Fluxer Plutonium",TR("Subscription status from your Fluxer account.","Estado da assinatura da sua conta Fluxer."));
+        vf_line(x,&y,w,vf_premium<0?TR("Subscription status unavailable","Estado da assinatura indisponível"):vf_premium==0?TR("No active subscription","Sem assinatura ativa"):vf_premium==1?TR("Premium subscription active","Assinatura premium ativa"):TR("Premium account active","Conta premium ativa"));
+        vf_btn(VF_ACT_REFRESH,x,&y,w,TR("Refresh account","Atualizar conta"),COL_ELEVATED);
+        vf_line(x,&y,w,TR("Purchases and billing are handled in the official client. No payment is collected by VitaFlux.","Compras e cobrança são feitas no cliente oficial. O VitaFlux não recebe pagamentos."));
+    }else if(page==VF_PAGE_GIFTS){
+        vf_section(x,&y,w,TR("Gift inventory","Inventário de presentes"),TR("Gift codes are not displayed or stored on the Vita.","Códigos de presente não são exibidos nem armazenados no Vita."));
+        vf_btn(VF_ACT_EXTRA_REFRESH,x,&y,w,vf_extra_busy?TR("Loading...","Carregando..."):TR("Refresh gift inventory","Atualizar inventário"),COL_ELEVATED);
+        if(vf_gifts.available){char counts[96];snprintf(counts,sizeof counts,TR("Total: %d | Unredeemed: %d","Total: %d | Não resgatados: %d"),vf_gifts.total,vf_gifts.unredeemed);vf_line(x,&y,w,counts);}
+        else vf_line(x,&y,w,TR("Inventory unavailable on this instance","Inventário indisponível nesta instância"));
+        vf_line(x,&y,w,TR("Use Fluxer to buy, share or redeem gifts.","Use o Fluxer para comprar, compartilhar ou resgatar presentes."));
     }else if(page==VF_PAGE_BLOCKED){
         vf_btn(VF_ACT_REFRESH_BLOCKED,x,&y,w,TR("Refresh list","Atualizar lista"),COL_ELEVATED);
         if(vf_block_busy)vf_line(x,&y,w,TR("Loading blocked users...","Carregando usuários bloqueados..."));
@@ -328,7 +397,15 @@ static int vf_draw_workspace(int cx,int cw,const char *name,const char *username
         vf_tog(VF_ACT_CALL_SILENT,x,&y,w,TR("Receive calls silently","Receber chamadas silenciosamente"),vf_bit(calls,32));
         vf_line(x,&y,w,TR("Who can add you to a group without asking?","Quem pode adicionar você a um grupo sem pedir?"));
         if(groups>=0)vf_btn(VF_ACT_GROUP_SOURCE,x,&y,w,vf_permission_text(groups),COL_ELEVATED);else vf_line(x,&y,w,TR("Unavailable","Indisponível"));
-        vf_section(x,&y,w,TR("Additional privacy","Privacidade adicional"),TR("Sensitive media, activity sharing and data export/deletion must be managed in the official client. VitaFlux does not claim local sensitive-media filtering.","Conteúdo sensível, atividade e exportação/exclusão de dados devem ser gerenciados no cliente oficial. O VitaFlux não afirma filtrar mídia sensível localmente."));
+        vf_section(x,&y,w,TR("Sensitive content","Conteúdo sensível"),TR("These account settings sync to Fluxer. This Vita build does not apply the sensitive-media classifier or blur locally.","Estas preferências são sincronizadas com o Fluxer. Esta versão do Vita não aplica o classificador nem o desfoque local de mídia sensível."));
+        const char *filters[]={TR("Show","Mostrar"),TR("Blur","Desfocar"),TR("Block","Bloquear")};
+        const char *labels[]={TR("Friend DMs","DMs de amigos"),TR("Other DMs","DMs de outras pessoas"),TR("Community messages","Mensagens de comunidades")};
+        for(int i=0;i<3;i++){int v=vf_ready_value(7+i);char text[128];snprintf(text,sizeof text,"%s: %s",labels[i],v>=0&&v<3?filters[v]:TR("Unavailable","Indisponível"));if(v>=0)vf_btn(VF_ACT_SENSITIVE_FRIEND+i,x,&y,w,text,COL_ELEVATED);else vf_line(x,&y,w,text);}
+        vf_section(x,&y,w,TR("Data export","Exportação de dados"),TR("Request a server archive and check its status. Download it using the official client; the Vita does not store archive URLs.","Solicite um arquivo de dados ao servidor e consulte seu estado. Baixe pelo cliente oficial; o Vita não armazena URLs do arquivo."));
+        if(vf_export.available)vf_line(x,&y,w,vf_export.status);
+        vf_btn(VF_ACT_EXPORT_REFRESH,x,&y,w,TR("Check export status","Consultar estado da exportação"),COL_ELEVATED);
+        vf_btn(VF_ACT_EXPORT,x,&y,w,vf_export_armed?TR("Confirm export request","Confirmar solicitação"):TR("Request data export","Solicitar exportação de dados"),COL_BLURPLE);
+        vf_section(x,&y,w,TR("Additional privacy","Privacidade adicional"),TR("Activity sharing and data deletion require the official client.","Compartilhamento de atividade e exclusão de dados exigem o cliente oficial."));
     }else if(page==2){
         vf_section(x,&y,w,TR("Audio • input and output","Áudio • entrada e saída"),NULL);
         vf_btn(SA_MIC_SOURCE,x,&y,w,g_settings.mic_source==2?TR("Microphone: wired headset","Microfone: fone com fio"):g_settings.mic_source==1?TR("Microphone: built-in","Microfone: interno do Vita"):TR("Microphone: automatic","Microfone: automático"),COL_ELEVATED);
