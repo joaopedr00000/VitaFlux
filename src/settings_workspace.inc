@@ -162,7 +162,55 @@ static void vf_nav_choose(int id,int tap){
     if(tap&&id==s_settings_page&&(id==0||id==VF_PAGE_PRIVACY)){if(id==0)vf_account_expanded=!vf_account_expanded;else vf_privacy_expanded=!vf_privacy_expanded;vf_nav_selected=id;return;}
     settings_select_page(id);
 }
+#include "timezone_choices.h"
+static int vf_tz_open,vf_tz_sel,vf_tz_scroll;
+#define VF_TZ_VISIBLE 9
+static void vf_tz_reveal(void){
+ if(vf_tz_sel<vf_tz_scroll)vf_tz_scroll=vf_tz_sel;
+ if(vf_tz_sel>=vf_tz_scroll+VF_TZ_VISIBLE)vf_tz_scroll=vf_tz_sel-VF_TZ_VISIBLE+1;
+}
+static void vf_tz_begin(void){
+ vf_tz_sel=vf_tz_index(vf_timezone);if(vf_tz_sel<0)vf_tz_sel=vf_tz_index("Etc/UTC");
+ vf_tz_scroll=vf_tz_sel;vf_tz_scroll=vf_clamp(vf_tz_scroll,VF_TZ_COUNT-VF_TZ_VISIBLE);vf_tz_open=1;
+}
+static void vf_tz_apply(void){
+ if(vf_tz_sel<0||vf_tz_sel>=VF_TZ_COUNT)return;
+ const char *id=vf_timezones[vf_tz_sel].iana;
+ if(vf_profile_text(1,id)==200){if(!vf_timezone[0])vf_tzflags=0;snprintf(vf_timezone,sizeof vf_timezone,"%s",id);vf_tz_open=0;set_toast(TR("Profile saved","Perfil salvo"));}
+ else set_toast(TR("Server rejected change","Servidor recusou a alteração"));
+}
+static void vf_tz_input(unsigned p){
+ if(p&SCE_CTRL_CIRCLE){vf_tz_open=0;return;}
+ if(p&SCE_CTRL_UP)vf_tz_sel=vf_clamp(vf_tz_sel-1,VF_TZ_COUNT-1);
+ if(p&SCE_CTRL_DOWN)vf_tz_sel=vf_clamp(vf_tz_sel+1,VF_TZ_COUNT-1);
+ if(p&SCE_CTRL_LTRIGGER)vf_tz_sel=vf_clamp(vf_tz_sel-VF_TZ_VISIBLE,VF_TZ_COUNT-1);
+ if(p&SCE_CTRL_RTRIGGER)vf_tz_sel=vf_clamp(vf_tz_sel+VF_TZ_VISIBLE,VF_TZ_COUNT-1);
+ vf_tz_reveal();if(p&SCE_CTRL_CROSS)vf_tz_apply();
+}
+static void vf_tz_touch(int x,int y,int dy,bool tap){
+ if(!tap){vf_tz_scroll=vf_clamp(vf_tz_scroll-dy/24,VF_TZ_COUNT-VF_TZ_VISIBLE);return;}
+ if(x<194||x>=766||y<22||y>=522){vf_tz_open=0;return;}
+ if(y<70&&x>=710){vf_tz_open=0;return;}
+ if(y>=92&&y<92+VF_TZ_VISIBLE*40){int i=vf_tz_scroll+(y-92)/40;if(i<VF_TZ_COUNT)vf_tz_sel=i;return;}
+ if(y>=466&&y<510){if(x>=480)vf_tz_apply();else vf_tz_open=0;}
+}
+static void vf_tz_draw(void){
+ if(!vf_tz_open)return;
+ ui_rect(0,0,SCREEN_W,SCREEN_H,RGBA8(0,0,0,180));ui_rounded_rect(194,22,572,500,12,COL_SIDEBAR);
+ ui_text_bold_clip(212,37,FS_HEADER,COL_TEXT_BRIGHT,TR("Edit timezone","Editar fuso horário"),490);pi_draw(PI_X,739,48,22,COL_TEXT_MUTED);
+ ui_text_clip(212,67,FS_TINY,COL_TEXT_MUTED,TR("UTC offsets • regional zones may observe DST","Fusos UTC • zonas regionais podem ter horário de verão"),535);
+ for(int k=0;k<VF_TZ_VISIBLE;k++){int i=vf_tz_scroll+k;if(i>=VF_TZ_COUNT)break;int y=92+k*40;char label[24];vf_tz_label(i,label,sizeof label);
+  ui_rounded_rect(208,y,542,36,6,i==vf_tz_sel?COL_SELECTED:COL_ELEVATED);
+  ui_text_bold_clip(220,y+7,FS_SMALL,COL_TEXT_BRIGHT,label,115);
+  ui_text_clip(345,y+8,FS_SMALL,COL_TEXT_MUTED,vf_timezones[i].iana,355);
+  if(!strcmp(vf_timezone,vf_timezones[i].iana))pi_draw(PI_CHECK,726,y+18,18,COL_GREEN);
+ }
+ ui_rounded_rect(208,466,252,44,8,COL_ELEVATED);ui_text_clip(228,478,FS_BODY,COL_TEXT_BRIGHT,TR("Cancel","Cancelar"),220);
+ ui_rounded_rect(480,466,270,44,8,COL_BLURPLE);ui_text_clip(500,478,FS_BODY,COL_WHITE,TR("Save timezone","Salvar fuso"),235);
+}
+
 static void vf_settings_input(unsigned pressed,unsigned held,int ly){
+    if(vf_tz_open){vf_tz_input(pressed);return;}
     (void)held;vf_remote_poll();vf_block_poll();vf_extra_poll();
     if(pressed&SCE_CTRL_CIRCLE){if(s_settings_page==1||s_settings_page==VF_PAGE_DEVICES||s_settings_page==VF_PAGE_AUTHORIZED||s_settings_page==VF_PAGE_BLOCKED)settings_select_page(0);else s_settings_open=false;return;}
     if(pressed&SCE_CTRL_TRIANGLE){vf_settings_search();return;}
@@ -187,6 +235,7 @@ static void vf_settings_input(unsigned pressed,unsigned held,int ly){
     }
 }
 static void vf_settings_touch(int x,int y,int dy,bool tap){
+    if(vf_tz_open){vf_tz_touch(x,y,dy,tap);return;}
     if(tap&&x>=900&&y<62){if(s_settings_page==1||s_settings_page==VF_PAGE_DEVICES||s_settings_page==VF_PAGE_AUTHORIZED||s_settings_page==VF_PAGE_BLOCKED)settings_select_page(0);else s_settings_open=false;return;}
     if(x<SETTINGS_NAV_W){
         if(!tap){if(y>=146)vf_nav_scroll=vf_clamp(vf_nav_scroll-dy,vf_nav_max);return;}
@@ -321,7 +370,8 @@ static int vf_new_action(int id){
     if(id==VF_ACT_REFRESH_BLOCKED){vf_block_start(0,NULL);return 1;}
     if(id==VF_ACT_REFRESH){vf_refresh_profile();return 1;}
     if(id==VF_ACT_SEARCH){vf_settings_search();return 1;}
-    if(id==VF_ACT_PRONOUN||id==VF_ACT_TIMEZONE){
+    if(id==VF_ACT_TIMEZONE){if(!s_me_loading&&vf_details_ok)vf_tz_begin();else set_toast(TR("Refresh profile first","Atualize o perfil primeiro"));return 1;}
+    if(id==VF_ACT_PRONOUN){
         if(s_me_loading||!vf_details_ok){set_toast(TR("Refresh profile first","Atualize o perfil primeiro"));return 1;}
         char v[161];const char *initial=id==VF_ACT_PRONOUN?vf_pronouns:vf_timezone;
         if(ime_get_text(id==VF_ACT_PRONOUN?TR("Pronouns","Pronomes"):TR("IANA timezone (e.g. America/Sao_Paulo)","Fuso IANA (ex. America/Sao_Paulo)"),initial,v,sizeof v)){
@@ -374,8 +424,9 @@ static int vf_draw_workspace(int cx,int cw,const char *name,const char *username
         ui_text_bold_clip(x,y,FS_SMALL,COL_TEXT_BRIGHT,TR("Display name","Nome de exibição"),left);y+=26;vf_btn(SA_NAME,x,&y,left,name,COL_ELEVATED);
         ui_text_bold_clip(x,y,FS_SMALL,COL_TEXT_BRIGHT,TR("Pronouns","Pronomes"),left);y+=26;vf_btn(VF_ACT_PRONOUN,x,&y,left,vf_pronouns[0]?vf_pronouns:TR("Edit pronouns","Editar pronomes"),COL_ELEVATED);
         if(y<top+264)y=top+264;
-        vf_section(x,&y,w,TR("Profile local time","Hora local do perfil"),TR("Choose an IANA timezone and who may see the offset. New timezones start hidden.","Defina o fuso IANA e quem pode ver a diferença horária. Novos fusos começam ocultos."));
-        vf_btn(VF_ACT_TIMEZONE,x,&y,w,vf_timezone[0]?vf_timezone:TR("Edit timezone","Editar fuso horário"),COL_ELEVATED);
+        vf_section(x,&y,w,TR("Profile local time","Hora local do perfil"),TR("Choose a UTC offset and who may see your local time.","Escolha um fuso UTC e quem pode ver sua hora local."));
+        if(vf_timezone[0]){char tzline[190],offset[24];int ti=vf_tz_index(vf_timezone);if(ti>=0){vf_tz_label(ti,offset,sizeof offset);snprintf(tzline,sizeof tzline,"%s • %s",offset,vf_timezone);}else snprintf(tzline,sizeof tzline,"%s",vf_timezone);vf_line(x,&y,w,tzline);}
+        vf_btn(VF_ACT_TIMEZONE,x,&y,w,TR("Edit timezone","Editar fuso horário"),COL_ELEVATED);
         if(vf_timezone[0]){vf_btn(VF_ACT_TZ_VISIBILITY,x,&y,w,vf_tzflags==0?TR("Time: hidden","Hora: oculta"):vf_tzflags==2?TR("Time: friends","Hora: amigos"):vf_tzflags==6?TR("Time: friends and communities","Hora: amigos e comunidades"):vf_tzflags==1?TR("Time: everyone","Hora: todos"):TR("Time: custom visibility","Hora: visibilidade personalizada"),COL_ELEVATED);vf_btn(VF_ACT_TZ_CLEAR,x,&y,w,TR("Clear timezone","Remover fuso"),COL_ELEVATED);}
         vf_section(x,&y,w,TR("Avatar and banner","Avatar e banner"),TR("Banners require Plutonium. Server checks entitlements.","Banners exigem Plutonium. O servidor verifica a assinatura."));
         int half=(w-10)/2;setting_button(SA_AVATAR,x,y,half,44,TR("Change avatar","Alterar avatar"),COL_BLURPLE,COL_WHITE);setting_button(VF_ACT_REMOVE_AVATAR,x+half+10,y,w-half-10,44,TR("Remove avatar","Remover avatar"),COL_ELEVATED,COL_TEXT_BRIGHT);y+=52;

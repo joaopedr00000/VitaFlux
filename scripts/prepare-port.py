@@ -916,10 +916,64 @@ static void vf_join_channel(const char *gid,const char *cid){
     if(th<0||sceKernelStartThread(th,0,NULL)<0){
         if(th>=0)sceKernelDeleteThread(th);__atomic_store_n(&vf_join_busy,0,__ATOMIC_RELEASE);
         set_toast(TR("Could not start permission check","Não foi possível verificar permissões"));
-    }else set_toast(TR("Checking voice permissions...","Verificando permissões de voz..."));
+    }
 }
 static void open_channel(const channel *c)
 {''')
 gp_replace('else if (voice_join(s_cur_guild_id, c->id, s_token, s_cacert) < 0)\n            set_toast(TR("Voice join failed. See log.txt.","Falha ao entrar na chamada. Veja log.txt."));\n        else {s_call_panel=false;s_call_controls=false;s_call_hang_armed=0;}',
            'else {s_call_panel=false;s_call_controls=false;s_call_hang_armed=0;vf_join_channel(s_cur_guild_id,c->id);}')
+p.write_text(s)
+
+# Contextual server menu and multiselect folder creation (local account preferences).
+p=Path("upstream/src/ui/browser.c")
+s=p.read_text()
+a=s.index('void browser_input(unsigned pressed, unsigned held, int ly)')
+s=s[:a]+Path('src/server_menu.inc').read_text()+"\n"+s[a:]
+gp_replace('void browser_input(unsigned pressed, unsigned held, int ly)\n{','void browser_input(unsigned pressed, unsigned held, int ly)\n{\n    if(vf_server_menu){vf_server_input(pressed);return;}')
+gp_replace('void browser_touch(int x, int y, int dy, bool tap)\n{','void browser_touch(int x, int y, int dy, bool tap)\n{\n    if(vf_server_menu){vf_server_touch(x,y,dy,tap);return;}\n    if(!tap||x>=RAIL_W||y<74||y>=SCREEN_H-112)vf_last_server_tap[0]=0;')
+gp_replace('if (s_guild != gi) { s_guild = gi; s_chan_sel = 0;','if(vf_server_double(gi))return;\n                        if (s_guild != gi) { s_guild = gi; s_chan_sel = 0;')
+gp_replace('if(s_settings_open){\n        draw_settings();draw_accounts();draw_confirm();draw_toast();return;','if(s_settings_open){\n        draw_settings();draw_accounts();draw_confirm();vf_tz_draw();draw_toast();return;')
+gp_replace('    draw_serverinfo();\n    draw_rolepick();','    draw_serverinfo();\n    vf_server_draw();\n    draw_rolepick();')
+# Private quick-navigation start must not expand; only explicit active call controls do.
+a=s.index('static void pad_options_activate(int row){')
+b=s.index('static void call_control_activate',a)
+part=s[a:b]
+part=part.replace('else{s_call_panel=true;s_call_controls=false;s_call_hang_armed=0;s_want_bottom=true;}','else{s_call_panel=false;s_call_controls=false;s_call_hang_armed=0;s_want_bottom=true;}')
+part=part.replace('else {s_call_panel=true;s_call_controls=false;s_call_hang_armed=0;s_want_bottom=true;}','else {s_call_panel=false;s_call_controls=false;s_call_hang_armed=0;s_want_bottom=true;}')
+s=s[:a]+part+s[b:]
+# Reset transient context on account initialization.
+gp_replace('void browser_init(const char *token, const char *cacert_path)\n{','void browser_init(const char *token, const char *cacert_path)\n{\n    clipboard_clear_local();')
+p.write_text(s)
+# Paste the app's own clipboard without relying on an undocumented Vita getter ABI.
+p=Path("upstream/src/util/clipboard.h")
+s=p.read_text()
+gp_replace('int clipboard_set_utf8(const char *utf8);','int clipboard_set_utf8(const char *utf8);\nconst char *clipboard_local_utf8(void);\nvoid clipboard_clear_local(void);')
+p.write_text(s)
+p=Path("upstream/src/util/clipboard.c")
+s=p.read_text()
+gp_replace('#include "util/clipboard.h"','#include "util/clipboard.h"\n#include <string.h>\nstatic char vf_clip[8001];\nconst char *clipboard_local_utf8(void){return vf_clip;}\nvoid clipboard_clear_local(void){volatile char *p=vf_clip;for(unsigned i=0;i<sizeof vf_clip;i++)p[i]=0;}')
+gp_replace('    if (!utf8) return -1;','    if (!utf8) return -1;\n    size_t n=strlen(utf8);if(n>=sizeof vf_clip){n=sizeof vf_clip-1;while(n&&((unsigned char)utf8[n]&0xc0)==0x80)n--;}\n    memmove(vf_clip,utf8,n);vf_clip[n]=0;')
+p.write_text(s)
+p=Path("upstream/src/ui/inlinekbd.c")
+s=p.read_text()
+gp_replace('#include "ui/inlinekbd.h"','#include "ui/inlinekbd.h"\n#include "util/clipboard.h"\n#include "paste_units.h"')
+gp_replace('static void apply_format(int fmt){',r'''static void apply_paste(void){
+    if(!s_format||s_secret||!s_inline_live||s_dialog||s_close_result)return;
+    const char *clip=clipboard_local_utf8();if(!clip||!*clip)return;
+    SceWChar16 pasted[IME_MAXLEN+1],merged[IME_MAXLEN+1];
+    utf8_to_utf16((const uint8_t *)clip,pasted);
+    int n=0,at=0;while(n<s_limit&&s_text16[n])n++;
+    while(at<n&&u16_prefix_bytes(s_text16,at)<s_caret_byte)at++;
+    int pos=0,newn=vf_paste_units(merged,s_limit,s_text16,n,at,pasted,&pos);
+    if(newn<=n)return;
+    if(sceImeSetText(merged,newn)<0)return;
+    memcpy(s_text16,merged,(newn+1)*sizeof *merged);utf16_to_utf8(s_text16,(uint8_t *)s_text8);
+    SceImeCaret caret={0};caret.index=pos;sceImeSetCaret(&caret);s_caret_byte=u16_prefix_bytes(s_text16,pos);
+}
+static void apply_format(int fmt){
+    if(fmt==6){apply_paste();return;}''')
+gp_replace('(s_format_sel+1)%6','(s_format_sel+1)%7')
+gp_replace('x>=40+6*92','x>=40+7*92')
+gp_replace('for(int i=0;i<6;i++){int x=40+i*92;ui_rounded_rect(x,s_format_y,86,25,5,i==s_format_sel?COL_BLURPLE:COL_ELEVATED);ui_text_clip(x+9,s_format_y+4,FS_SMALL,COL_TEXT_BRIGHT,format_label[i],68);}','for(int i=0;i<7;i++){int x=40+i*92;ui_rounded_rect(x,s_format_y,86,25,5,i==s_format_sel?COL_BLURPLE:COL_ELEVATED);ui_text_clip(x+9,s_format_y+4,FS_SMALL,COL_TEXT_BRIGHT,i==6?TR("Paste","Colar"):format_label[i],68);}')
+gp_replace('ui_text_clip(600,s_format_y+5,FS_TINY,COL_TEXT_MUTED,TR("L+START: select | R+START: apply","L+START: escolher | R+START: aplicar"),290);','ui_text_clip(690,s_format_y+5,FS_TINY,COL_TEXT_MUTED,TR("L+START / R+START","L+START / R+START"),218);')
 p.write_text(s)
