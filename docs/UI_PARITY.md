@@ -92,3 +92,9 @@ Do not schedule these features in subsequent builds unless the project owner exp
 
 ## 01.40 — contextual R and server member list
 R, notification shortcut and member header open the contextual guild panel in a guild, or the original friends/personal inbox in DMs. The new guild view consumes Fluxer Gateway Lazy Request (op 14) GUILD_MEMBER_LIST_UPDATE SYNC windows 0–99 and 100–199: server group IDs/counts/order, member presence and bot identity; resolves role names/colors and owner from guild REST endpoints. No invented staff/BOT group. Bounded list, explicit refresh. Mention tab uses the recent mentions endpoint with role/everyone mentions enabled, filters to accessible channels in the selected guild, and opens the specific message using existing around-message navigation. Up to four pages / 64 entries; no claim of exhaustive history. Existing call modal controls unchanged. Experimental build; hardware/API integration tests pending.
+
+## 01.41 — VP8 reception lab
+Negotiate H.264 and VP8 receive payload types, parse RFC 7741 RTP payload descriptor and assemble bounded frames. VP8 keyframes are checked before allocating decoder state; source limit 640x360 or 360x640, libvpx one decode thread, single selected stream, no change to H.264 camera publication. Show actual received codec and FPS. Software decode is experimental; real sender must supply a compatible layer, no server transcode assumption. VP9/AV1 not implemented. Native compile and hardware tests pending.
+
+## Owner scope update (2026-12-02)
+Discard proposed complete Markdown bio editor, animated banners, username change and per-community profiles. Keep the existing global profile features. Prioritize VP8 360p, future DAVE/MLS voice migration preparation, self-hosted instance isolation and official-client-inspired visual parity.

@@ -20,6 +20,12 @@ if command -v apt-get >/dev/null; then
 elif command -v apk >/dev/null; then
   apk add --no-cache build-base autoconf automake curl pkgconf libzip-dev zlib-dev yaml-dev
 fi
+if [ ! -f "$VITASDK/arm-vita-eabi/lib/libvpx.a" ]; then
+  if command -v vdpm >/dev/null; then vdpm install libvpx
+  elif command -v pacman >/dev/null; then pacman -S --noconfirm --needed libvpx
+  else echo "VitaSDK libvpx package required"; exit 1; fi
+fi
+test -f "$VITASDK/arm-vita-eabi/include/vpx/vpx_decoder.h"
 git init -q /tmp/vita-toolchain
 git -C /tmp/vita-toolchain fetch --depth 1 https://github.com/vitasdk/vita-toolchain.git fccf894c28651221d79de87b213f4cdc8f1e9104
 git -C /tmp/vita-toolchain checkout --detach FETCH_HEAD
