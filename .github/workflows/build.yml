@@ -37,6 +37,8 @@ jobs:
       - run: cc -std=c11 -Wall -Wextra -Werror -Isrc tests/test_video_selection.c -o /tmp/test-video-selection && /tmp/test-video-selection
       - run: cc -std=c11 -Wall -Wextra -Werror -Isrc tests/test_expressions.c -o /tmp/test-expressions && /tmp/test-expressions
       - run: cc -std=c11 -Wall -Wextra -Isrc -c src/media/mp4.c -o /tmp/vf-mp4.o
+      - run: cc -std=c11 -Wall -Wextra -Isrc tests/test_profile_0136.c -o /tmp/test-profile && /tmp/test-profile
+      - run: cc -std=c11 -Wall -Wextra -Isrc tests/test_p2p_signal_0136.c -ljansson -o /tmp/test-p2p-signal && /tmp/test-p2p-signal
   vita-build:
     needs: host-tests
     runs-on: ubuntu-24.04

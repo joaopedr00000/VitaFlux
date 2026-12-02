@@ -786,13 +786,13 @@ s=s[:a]+'''static void edit_bio(void)
       ui_rounded_rect(32,85,400,45,7,COL_ELEVATED);ui_text(46,94,FS_BODY,COL_TEXT_BRIGHT,hex);ui_rounded_rect(380,85,52,45,6,vf_rgb_abgr(rgb));
       for(int i=0;i<8;i++){int x=32+i*50;ui_rounded_rect(x,138,44,44,7,palette[i]==rgb?COL_WHITE:COL_ELEVATED);ui_rounded_rect(x+3,141,38,38,5,vf_rgb_abgr(palette[i]));}
       ui_text_bold(32,195,FS_BODY,COL_TEXT_BRIGHT,TR("About me","Sobre mim"));ui_rounded_rect(32,225,400,196,8,COL_ELEVATED);
-      char clipped[256];snprintf(clipped,sizeof clipped,"%s",draft);ui_text_wrapped(44,239,FS_SMALL,COL_TEXT_MUTED,clipped,376,24);
+      char clipped[VF_BIO_CAP];snprintf(clipped,sizeof clipped,"%s",draft);size_t k=strlen(clipped);while(k&&ui_richtext_height(FS_SMALL,clipped,376,24)>144){do{k--;}while(k&&((unsigned char)clipped[k]&0xc0)==0x80);clipped[k]=0;}ui_richtext_draw(44,239,FS_SMALL,COL_TEXT_MUTED,clipped,376,24);
       char count[32];snprintf(count,sizeof count,"%d / %d",vf_bio_count(draft),VF_BIO_MAX);ui_text(325,392,FS_TINY,COL_TEXT_MUTED,count);
       ui_text_clip(32,431,FS_TINY,COL_TEXT_MUTED,TR("Square: HEX | Triangle: bio","Quadrado: HEX | Triângulo: biografia"),400);
       ui_text_bold(500,56,FS_BODY,COL_TEXT_BRIGHT,TR("Profile preview","Prévia do perfil"));
       ui_rounded_rect(500,85,428,335,10,COL_ELEVATED);ui_rounded_rect(500,85,428,105,10,vf_rgb_abgr(rgb));
       vita2d_draw_fill_circle(558,190,44,COL_ELEVATED);vf_loading_avatar(558,190,39,uid,avatar,name);
-      ui_text_bold_clip(520,242,FS_TITLE,COL_TEXT_BRIGHT,name,388);ui_text_wrapped(520,281,FS_SMALL,COL_TEXT_MUTED,clipped,388,24);
+      ui_text_bold_clip(520,242,FS_TITLE,COL_TEXT_BRIGHT,name,388);ui_richtext_draw(520,281,FS_SMALL,COL_TEXT_MUTED,clipped,388,24);
       ui_rounded_rect(24,476,432,54,8,COL_ELEVATED);ui_text_bold(42,493,FS_BODY,COL_TEXT_BRIGHT,TR("O: Cancel","O: Cancelar"));
       ui_rounded_rect(480,476,448,54,8,COL_BLURPLE);ui_text_bold(500,493,FS_BODY,COL_WHITE,TR("X: Save profile","X: Salvar perfil"));
       vita2d_end_drawing();vita2d_swap_buffers();sceDisplayWaitVblankStart();
@@ -802,4 +802,29 @@ s=s[:a]+'''static void edit_bio(void)
 # Forward declaration as implementation resides later in the drawing helpers.
 s=s.replace('static void edit_bio(void)\n{','void vf_loading_avatar(int,int,int,const char*,const char*,const char*);\nstatic void edit_bio(void)\n{',1)
 s=s.replace('TR("Edit bio","Editar biografia")','TR("Customize profile","Personalizar perfil")')
+p.write_text(s)
+
+# Active-call notice only when the gateway roster actually contains a participant.
+p=root/'ui/browser.c'
+s=p.read_text()
+s=s.replace('static msg_hit s_mhit[MAX_MESSAGES];','static msg_hit s_mhit[MAX_MESSAGES];\nstatic int vf_join_hit[4];static char vf_join_cid[24];')
+s=s.replace('s_nmhit = 0; s_nphit = 0;','vf_join_hit[2]=0;vf_join_cid[0]=0;s_nmhit = 0; s_nphit = 0;',1)
+old='if(msgs[i].type==3){char date[40]="";'
+assert old in s
+s=s.replace(old,'''if(msgs[i].type==3){char date[40]="";''',1)
+old='ui_text_clip(txt_x+tw-dw,y+5,FS_TINY,COL_TEXT_MUTED,date,dw);line[0]=0;'
+assert old in s
+s=s.replace(old,'''ui_text_clip(txt_x+tw-dw,y+5,FS_TINY,COL_TEXT_MUTED,date,dw);
+                    if(!msgs[i].call_ended&&!voice_active()&&s_have_open&&(s_open_ch.type==CH_DM||s_open_ch.type==CH_GROUP_DM)&&!strcmp(msgs[i].channel_id,s_open_ch.id)){
+                        voice_peer peers[1];if(voice_peers(s_open_ch.id,peers,1)>0){
+                          int bw=116,bx=txt_x+tw-bw,by=y-1;ui_rounded_rect(bx,by,bw,26,6,COL_BLURPLE);ui_text_bold_clip(bx+6,by+4,FS_TINY,COL_WHITE,TR("Join call","Entrar na call"),bw-12);
+                          vf_join_hit[0]=bx;vf_join_hit[1]=by;vf_join_hit[2]=bw;vf_join_hit[3]=26;snprintf(vf_join_cid,sizeof vf_join_cid,"%s",s_open_ch.id);
+                        }
+                    }line[0]=0;''',1)
+old='// Tapping the avatar opens the author'
+a=s.index(old)
+s=s[:a]+'''if(vf_join_hit[2]&&x>=vf_join_hit[0]&&x<vf_join_hit[0]+vf_join_hit[2]&&y>=vf_join_hit[1]&&y<vf_join_hit[1]+vf_join_hit[3]&&s_have_open&&!strcmp(vf_join_cid,s_open_ch.id)&&!voice_active()){
+                voice_peer peers[1];if(voice_peers(vf_join_cid,peers,1)>0&&voice_accept(vf_join_cid,s_token,s_cacert)==0){s_call_panel=true;s_call_controls=false;s_call_hang_armed=0;}else set_toast(TR("Call unavailable","Chamada indisponível"));return;
+            }
+            '''+s[a:]
 p.write_text(s)

@@ -61,3 +61,5 @@ Circular alpha-masked avatars; consistent static WebP URLs and normalized hash, 
 
 ## 01.36 work in progress (experimental-0136, no automatic build)
 User-supplied LiveArea background/launch, same bubble, loading panel bound to authenticated account, local RTC year and no artificial splash wait. Profile editor with palette, HEX, draft preview, Unicode counter and official PATCH /users/@me; no banner or subscription changes. Bio remains raw Markdown in payload; preview currently plain wrapped text, full rich preview pending. P2P transport and active-call join pending. This branch is not a verified release.
+
+01.36 second revision: profile preview now uses bounded rich-text rendering; active call notices have a touch join action when a live roster exists. Added profile and mesh signaling host test fixtures. P2P is still parser/protocol groundwork only, not a working mode. No CI triggered on this branch.
