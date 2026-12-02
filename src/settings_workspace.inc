@@ -1,7 +1,7 @@
 /* Native settings workspace: original Fluxer-inspired hierarchy, two scroll
  * regions, controller focus and actual local/remote settings. */
 enum { VF_PAGE_PROFILE=11,VF_PAGE_PRIVACY=12,VF_PAGE_NOTIF=13,VF_PAGE_CHAT=14,VF_PAGE_THEMES=15,VF_PAGE_BLOCKED=16 };
-enum { VF_ACT_PRONOUN=2000,VF_ACT_TIMEZONE,VF_ACT_REMOVE_AVATAR,VF_ACT_REMOVE_BANNER,VF_ACT_BLOCKED,VF_ACT_REFRESH,VF_ACT_REMOTE_RELOAD,VF_ACT_PROFILE_ALL,VF_ACT_PROFILE_SMALL,VF_ACT_PROFILE_FRIENDS,VF_ACT_FRIEND_ALL,VF_ACT_FRIEND_MUTUAL,VF_ACT_FRIEND_GUILD,VF_ACT_DM_MEMBER,VF_ACT_DM_BOT,VF_ACT_CALL_SOURCE,VF_ACT_CALL_SILENT,VF_ACT_GROUP_SOURCE,VF_ACT_VOICE_FOCUSED,VF_ACT_VOICE_DIRECT,VF_ACT_VOICE_CUSTOM,VF_ACT_SEARCH,VF_ACT_REFRESH_BLOCKED,VF_ACT_BLOCK_BASE=2200 };
+enum { VF_ACT_PRONOUN=2000,VF_ACT_TIMEZONE,VF_ACT_REMOVE_AVATAR,VF_ACT_REMOVE_BANNER,VF_ACT_BLOCKED,VF_ACT_REFRESH,VF_ACT_REMOTE_RELOAD,VF_ACT_PROFILE_ALL,VF_ACT_PROFILE_SMALL,VF_ACT_PROFILE_FRIENDS,VF_ACT_FRIEND_ALL,VF_ACT_FRIEND_MUTUAL,VF_ACT_FRIEND_GUILD,VF_ACT_DM_MEMBER,VF_ACT_DM_BOT,VF_ACT_CALL_SOURCE,VF_ACT_CALL_SILENT,VF_ACT_GROUP_SOURCE,VF_ACT_VOICE_FOCUSED,VF_ACT_VOICE_DIRECT,VF_ACT_VOICE_CUSTOM,VF_ACT_SEARCH,VF_ACT_REFRESH_BLOCKED,VF_ACT_BLOCK_BASE=2200,VF_ACT_COLOR_BASE=2300,VF_ACT_THEME_DARK=2320,VF_ACT_THEME_LIGHT };
 extern int vf_remote_settings(int,int,int,int *);
 static int vf_remote_values[10],vf_remote_result[10],vf_remote_valid,vf_remote_busy,vf_remote_done,vf_remote_rc;
 static int vf_remote_field,vf_remote_op,vf_remote_value;
@@ -83,10 +83,11 @@ static void vf_focus_reveal(void){
     setting_hit h=s_setting_hits[s_settings_focus];
     if(h.y<70)vf_scroll(h.y-74);else if(h.y+h.h>536)vf_scroll(h.y+h.h-532);
 }
+static int vf_refocus_after_scroll;
 static void vf_focus_visible(void){
     if(!s_settings_content_focus)return;
     for(int i=0;i<s_setting_n;i++){setting_hit h=s_setting_hits[i];if(h.y>=66&&h.y+h.h<=536){s_settings_focus=i;return;}}
-    s_settings_content_focus=false;
+    s_settings_focus=0;
 }
 static void vf_settings_search(void){
     char q[96];if(ime_get_text(TR("Search settings","Pesquisar configurações"),vf_settings_query,q,sizeof q)){
@@ -106,9 +107,9 @@ static void vf_settings_input(unsigned pressed,unsigned held,int ly){
         if(pressed&(SCE_CTRL_LTRIGGER|SCE_CTRL_RTRIGGER)){
             setting_hit h={0};if(s_settings_focus<s_setting_n)h=s_setting_hits[s_settings_focus];
             if(h.id==SA_MIC_GAIN||h.id==SA_OUT_GAIN){int gain=h.id==SA_MIC_GAIN?g_settings.mic_gain:g_settings.output_gain;gain+=(pressed&SCE_CTRL_RTRIGGER)?5:-5;gain=vf_clamp(gain,200);settings_action(h.id,h.x+(gain*(h.w-1)+100)/200,1);}
-            else{vf_scroll((pressed&SCE_CTRL_RTRIGGER)?360:-360);s_settings_content_focus=false;}
+            else{vf_scroll((pressed&SCE_CTRL_RTRIGGER)?360:-360);vf_refocus_after_scroll=1;}
         }
-        if(ly>34||ly< -34){vf_scroll(ly/9);s_settings_content_focus=false;}
+        if(ly>34||ly< -34){vf_scroll(ly/9);vf_refocus_after_scroll=1;}
     }else{
         int i=settings_nav_index();
         if((pressed&SCE_CTRL_UP)&&i>0){vf_nav_reveal(i-1);settings_select_page(vf_nav_pages[i-1]);}
@@ -128,8 +129,9 @@ static void vf_settings_touch(int x,int y,int dy,bool tap){
     }
     if(y<66||y>=536)return;
     if(!tap&&vf_content_max>0){
-        /* Sliders accept a tap; a drag scrolls the page, never flips switches. */
-        vf_scroll(-dy);s_settings_content_focus=false;return;
+        /* Horizontal slider drag versus vertical page drag; switches only react to taps. */
+        if(dy>=-5&&dy<=5)for(int i=0;i<s_setting_n;i++){setting_hit h=s_setting_hits[i];if((h.id==SA_MIC_GAIN||h.id==SA_OUT_GAIN)&&x>=h.x&&x<h.x+h.w&&y>=h.y&&y<h.y+h.h){settings_action(h.id,x,1);return;}}
+        vf_scroll(-dy);s_settings_content_focus=true;vf_refocus_after_scroll=1;return;
     }
     for(int i=0;i<s_setting_n;i++){setting_hit h=s_setting_hits[i];
         if(x>=h.x&&x<h.x+h.w&&y>=h.y&&y<h.y+h.h&&(tap||h.id==SA_MIC_GAIN||h.id==SA_OUT_GAIN)){
@@ -166,10 +168,12 @@ static void vf_switch(int id,int x,int y,int w,const char *label,int on){
     if(on>=0)setting_register(id,x,y,w,48);
     ui_rounded_rect(x,y,w,48,8,COL_ELEVATED);
     ui_text_bold_clip(x+12,y+13,FS_SMALL,on<0?COL_TEXT_MUTED:COL_TEXT_BRIGHT,label,w-89);
-    unsigned bg=on>0?COL_BLURPLE:COL_SIDEBAR;
+    unsigned bg=on>0?COL_BLURPLE:RGBA8(111,113,127,255);
     ui_rounded_rect(x+w-64,y+11,50,26,13,bg);
-    vita2d_draw_fill_circle(x+w-(on>0?27:51),y+24,10,COL_WHITE);
-    ui_text_bold_clip(x+w-(on>0?32:56),y+17,12,bg,on>0?"+":on==0?"x":"-",16);
+    int k=x+w-(on>0?27:51);vita2d_draw_fill_circle(k,y+24,10,COL_WHITE);
+    if(on>0){vita2d_draw_line(k-5,y+24,k-1,y+28,bg);vita2d_draw_line(k-1,y+28,k+5,y+20,bg);}
+    else if(on==0){vita2d_draw_line(k-4,y+20,k+4,y+28,bg);vita2d_draw_line(k+4,y+20,k-4,y+28,bg);}
+    else ui_rect(k-4,y+23,8,2,bg);
 }
 static void vf_section(int x,int *y,int w,const char *title,const char *desc){
     ui_rect(x,*y,w,1,COL_DIVIDER);*y+=15;
@@ -195,7 +199,10 @@ static const char *vf_permission_text(int n){
     if(n&8)return TR("Friends only","Somente amigos");if(n&16)return TR("Nobody","Ninguém");if(n&4)return TR("Everyone","Todos");
     if((n&3)==3)return TR("Friends and shared communities","Amigos e comunidades");if(n&1)return TR("Friends of friends","Amigos de amigos");if(n&2)return TR("Community members","Membros da comunidade");return TR("Default","Padrão");
 }
+static const int vf_palette[]={0x4339d9,0x5865f2,0x3498db,0x2ecc71,0xf1c40f,0xe67e22,0xe74c3c,0xe84393,0x9b59b6,0x202225,0xffffff,0x000000};
 static int vf_new_action(int id){
+    if(id>=VF_ACT_COLOR_BASE&&id<VF_ACT_COLOR_BASE+12){if(!s_me_loading)vf_accent_preview=vf_palette[id-VF_ACT_COLOR_BASE];return 1;}
+    if(id==VF_ACT_THEME_DARK||id==VF_ACT_THEME_LIGHT){g_settings.theme=id==VF_ACT_THEME_LIGHT;theme_set(g_settings.theme);settings_save();return 1;}
     if(id>=VF_ACT_BLOCK_BASE&&id<VF_ACT_BLOCK_BASE+64){int i=id-VF_ACT_BLOCK_BASE;if(!vf_block_busy&&i<vf_block_count){if(vf_block_armed==i)vf_block_start(1,vf_blocked[i].id);else{vf_block_armed=i;set_toast(TR("Press again to unblock","Pressione novamente para desbloquear"));}}return 1;}
     if(id==VF_ACT_BLOCKED){settings_select_page(VF_PAGE_BLOCKED);return 1;}
     if(id==VF_ACT_REFRESH_BLOCKED){vf_block_start(0,NULL);return 1;}
@@ -262,7 +269,8 @@ static int vf_draw_workspace(int cx,int cw,const char *name,const char *username
         vf_section(x,&y,w,TR("Accent color","Cor de destaque"),TR("Preview updates before saving.","A prévia muda antes de salvar."));
         char hex[16];snprintf(hex,sizeof hex,"#%06X",(unsigned)(vf_accent_preview<0?s_me_accent:(unsigned)vf_accent_preview)&0xffffffu);
         int ww=(w-18)/3;setting_button(VF_SA_ACCENT_HEX,x,y,ww,44,hex,COL_ELEVATED,COL_TEXT_BRIGHT);setting_button(VF_SA_ACCENT_PALETTE,x+ww+9,y,ww,44,TR("Palette","Paleta"),COL_ELEVATED,COL_TEXT_BRIGHT);setting_button(VF_SA_ACCENT_SAVE,x+2*(ww+9),y,w-2*(ww+9),44,TR("Save color","Salvar cor"),vf_accent_preview>=0?COL_BLURPLE:COL_ELEVATED,COL_TEXT_BRIGHT);y+=54;
-        ui_rounded_rect(x,y,w,12,6,accent);y+=26;
+        int cell=(w-50)/6;for(int i=0;i<12;i++){int bx=x+(i%6)*(cell+10),by=y+(i/6)*49;unsigned rgb=(unsigned)vf_palette[i],color=RGBA8((rgb>>16)&255,(rgb>>8)&255,rgb&255,255);setting_register(VF_ACT_COLOR_BASE+i,bx,by,cell,40);ui_rounded_rect(bx,by,cell,40,8,COL_ELEVATED);ui_rounded_rect(bx+4,by+4,cell-8,32,6,color);if((int)rgb==(vf_accent_preview<0?(int)s_me_accent:vf_accent_preview))ui_text_bold_clip(bx+8,by+9,FS_TINY,COL_WHITE,"*",cell-16);}y+=104;
+        ui_rounded_rect(x,y,w,78,10,accent);ui_rounded_rect(x+3,y+3,w-6,72,8,COL_ELEVATED);ui_rect(x+3,y+3,8,72,accent);draw_avatar(x+45,y+39,27,avatar,name,COL_BLURPLE);ui_text_bold_clip(x+84,y+23,FS_SMALL,COL_TEXT_BRIGHT,name,w-100);y+=92;
         vf_section(x,&y,w,TR("About me","Sobre mim"),NULL);
         const char *bio=s_me_loading?TR("Loading profile...","Carregando perfil..."):s_me_bio[0]?s_me_bio:TR("No bio yet","Sem biografia");
         int bh=ui_richtext_height(FS_SMALL,bio,w-28,FS_SMALL+5)+44;if(bh<95)bh=95;
@@ -348,7 +356,8 @@ static int vf_draw_workspace(int cx,int cw,const char *name,const char *username
         vf_section(x,&y,w,TR("Video","Vídeo"),TR("Use the existing camera and video controls in an active call. Camera quality and screen sharing presets are not available in this menu.","Use os controles de câmera e vídeo durante a chamada. Qualidade da câmera e presets de compartilhamento não estão disponíveis neste menu."));
     }else if(page==VF_PAGE_THEMES){
         vf_section(x,&y,w,TR("Theme","Tema"),TR("Local to this PS Vita.","Local neste PS Vita."));
-        vf_radio(SA_PREF,x,&y,w,TR("Dark / Light (toggle)","Escuro / Claro (alternar)"),!g_settings.theme,1);
+        vf_radio(VF_ACT_THEME_DARK,x,&y,w,TR("Dark","Escuro"),!g_settings.theme,1);
+        vf_radio(VF_ACT_THEME_LIGHT,x,&y,w,TR("Light","Claro"),g_settings.theme,1);
         vf_line(x,&y,w,g_settings.theme?TR("Current: light","Atual: claro"):TR("Current: dark","Atual: escuro"));
         vf_btn(SA_PREF+1,x,&y,w,TR("Change interface accent","Alterar cor da interface"),COL_ELEVATED);
         ui_rounded_rect(x,y,w,44,9,COL_BLURPLE);y+=56;
@@ -372,6 +381,7 @@ static int vf_draw_workspace(int cx,int cw,const char *name,const char *username
         vf_tog(SA_PREF+9,x,&y,w,TR("Performance monitor","Monitor de desempenho"),g_settings.perf_overlay);
     }
     vita2d_disable_clipping();
+    if(vf_refocus_after_scroll){vf_refocus_after_scroll=0;vf_focus_visible();}
     int content=y+s_set_scroll+12;vf_content_max=content>536?content-536:0;
     s_set_scroll=vf_clamp(s_set_scroll,vf_content_max);
     if(vf_content_max){int h=470*470/(470+vf_content_max);if(h<26)h=26;ui_rounded_rect(SCREEN_W-7,66+(470-h)*s_set_scroll/vf_content_max,4,h,2,COL_TEXT_MUTED);}
