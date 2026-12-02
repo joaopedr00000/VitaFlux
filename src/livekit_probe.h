@@ -3,13 +3,19 @@
 #include <stdint.h>
 #include <string.h>
 #include <stdio.h>
+#include "instance_build.h"
 /* Official Fluxer instance only. Media grants never carry the account token. */
 static inline int vf_lk_url(const char *endpoint,const char *jwt,char *out,size_t cap){
  if(!endpoint||!jwt||!out||strncmp(endpoint,"wss://",6)||strlen(endpoint)>400||strlen(jwt)>3000||strlen(jwt)<20)return 0;
  const char *h=endpoint+6,*end=strchr(h,'/');if(!end)end=h+strlen(h);
  size_t n=(size_t)(end-h);if(!n||n>=128)return 0;
+ int ok=0;
+#ifdef VF_SELFHOST_ORIGIN
+ ok=n==strlen(VF_SELFHOST_HOST)&&!memcmp(h,VF_SELFHOST_HOST,n);
+#else
  const char *domains[]={"fluxer.app","fluxer.com","fluxer.media"};
- int ok=0;for(unsigned i=0;i<3;i++){size_t d=strlen(domains[i]);if(n>=d&&!memcmp(end-d,domains[i],d)&&(n==d||end[-(int)d-1]=='.'))ok=1;}
+ for(unsigned i=0;i<3;i++){size_t d=strlen(domains[i]);if(n>=d&&!memcmp(end-d,domains[i],d)&&(n==d||end[-(int)d-1]=='.'))ok=1;}
+#endif
  if(!ok)return 0;
  for(const char *p=h;p<end;p++)if(!((*p>='a'&&*p<='z')||(*p>='0'&&*p<='9')||*p=='-'||*p=='.'))return 0;
  for(const char *p=end;*p;p++)if(!((*p>='a'&&*p<='z')||(*p>='A'&&*p<='Z')||(*p>='0'&&*p<='9')||*p=='-'||*p=='_'||*p=='/'))return 0;

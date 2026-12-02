@@ -8,6 +8,9 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 include("$ENV{VITASDK}/share/vita.cmake" REQUIRED)
 set(CMAKE_C_STANDARD 11)
 set(VF_APP_VERSION "01.41")
+set(VF_TITLEID "VFLX00001")
+set(VF_PACKAGE_NAME "VitaFlux")
+include(cmake/instance-build.cmake OPTIONAL)
 set(VF_BUILD_ID "$ENV{VF_BUILD_ID}")
 if(NOT VF_BUILD_ID MATCHES "^[0-9a-f]+$")
  execute_process(COMMAND git -c safe.directory=${CMAKE_SOURCE_DIR} rev-parse --short=12 HEAD WORKING_DIRECTORY ${CMAKE_SOURCE_DIR} OUTPUT_VARIABLE VF_BUILD_ID OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
@@ -27,13 +30,13 @@ if(NOT EXISTS "${CMAKE_SOURCE_DIR}/assets/icons/phosphor.bin" OR NOT EXISTS "${B
   message(FATAL_ERROR "Run scripts/prepare-icons.py after fetching Phosphor Core 2.1.1")
 endif()
 target_include_directories(vitaflux PRIVATE ${CMAKE_CURRENT_BINARY_DIR} ${BASE}/third_party src ${CMAKE_SOURCE_DIR}/deps/minih264 ${BASE}/src "$ENV{VITASDK}/arm-vita-eabi/include/freetype2")
-target_compile_definitions(vitaflux PRIVATE APP_TITLEID="VFLX00001" VOICE_JOIN_ENABLE=1 VD_HAVE_AEC=1 VF_APP_VERSION="${VF_APP_VERSION}" VF_BUILD_ID="${VF_BUILD_ID}")
+target_compile_definitions(vitaflux PRIVATE APP_TITLEID="${VF_TITLEID}" VOICE_JOIN_ENABLE=1 VD_HAVE_AEC=1 VF_APP_VERSION="${VF_APP_VERSION}" VF_BUILD_ID="${VF_BUILD_ID}")
 target_compile_options(vitaflux PRIVATE -O2 -Wall -fno-pic -fno-pie)
 target_link_options(vitaflux PRIVATE "-Wl,--defsym=__sce_headroom=0x4000" "-Wl,--wrap=pthread_create" "-Wl,-u,pthread_cancel" "-Wl,-u,pthread_once")
 set_target_properties(vitaflux PROPERTIES LINKER_LANGUAGE CXX)
 target_link_libraries(vitaflux PRIVATE -Wl,--start-group jansson datachannel-static usrsctp juice-static srtp2 mbedtls mbedx509 mbedcrypto vita2d freetype png jpeg webpdemux webp opus vpx z bz2 SceNet_stub SceNetCtl_stub SceLibKernel_stub SceKernelThreadMgr_stub SceKernelModulemgr_stub SceSysmodule_stub SceProcessmgr_stub SceIofilemgr_stub SceRtc_stub SceCommonDialog_stub SceIme_stub SceDisplay_stub SceGxm_stub SceCtrl_stub ScePgf_stub ScePvf_stub SceAppMgr_stub SceAppUtil_stub SceSysmem_stub SceTouch_stub SceClipboard_stub SceKernelDmacMgr_stub SceVideodec_stub SceCodecEngine_stub SceAudiodec_stub SceAudio_stub SceAudioIn_stub SceCamera_stub ScePower_stub m -Wl,--whole-archive pthread -Wl,--no-whole-archive -Wl,--end-group)
 vita_create_self(eboot.bin vitaflux)
-vita_create_vpk(VitaFlux.vpk VFLX00001 eboot.bin VERSION "${VF_APP_VERSION}" NAME "VitaFlux"
+vita_create_vpk(VitaFlux.vpk ${VF_TITLEID} eboot.bin VERSION "${VF_APP_VERSION}" NAME "${VF_PACKAGE_NAME}"
  FILE sce_sys/icon0.png sce_sys/icon0.png
  FILE sce_sys/pic0.png sce_sys/pic0.png
  FILE sce_sys/livearea/contents/bg.png sce_sys/livearea/contents/bg.png

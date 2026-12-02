@@ -98,3 +98,12 @@ Negotiate H.264 and VP8 receive payload types, parse RFC 7741 RTP payload descri
 
 ## Owner scope update (2026-12-02)
 Discard proposed complete Markdown bio editor, animated banners, username change and per-community profiles. Keep the existing global profile features. Prioritize VP8 360p, future DAVE/MLS voice migration preparation, self-hosted instance isolation and official-client-inspired visual parity.
+
+### DAVE/MLS preparation
+The admission policy now separates legacy LiveKit permission from unsupported mandatory E2EE, P2P and unknown transport. Current grant e2ee_key is checked including non-string unexpected forms. No new wire fields are invented. Future adapter must implement QUIC, authenticated MLS membership, DAVE frame protection, key epochs, replay protection and fail-closed admission before opening microphone/camera. Never silently fall back when a call requires DAVE. This does not implement or advertise actual end-to-end encryption.
+
+### First isolated self-hosted package mode
+Manual CI workflow_dispatch input instance_origin accepts a canonical lowercase DNS HTTPS origin. A disposable source tree is namespaced by SHA-256 of the origin, with separate title ID, vault/cache/settings/download paths and no official updater. Discovery accepts only same-origin HTTPS public API (/ or /api), WSS Gateway, /media media proxy, root webapp; TLS hostname and certificate verification unchanged, credential-bearing redirects denied. QR opens the chosen server. Voice grant accepts same-origin WSS only. This is a restrictive initial single-origin reverse-proxy build, not yet a runtime instance picker or general support for separate domains, arbitrary ports, private CAs or federation. No instance tested yet; requires a real instance with handoff support. Do not install official VPK over instance VPK. Origin changes require a fresh build.
+
+### Visual parity
+Refine contextual member/mention tab bar with theme-consistent selected underline, semantic icons, muted inactive labels and compact bot badge. Keep official role names and colors unchanged. More screens, animation and pixel comparison on hardware remain ongoing.

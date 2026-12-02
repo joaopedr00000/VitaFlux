@@ -1,6 +1,7 @@
 #include <mbedtls/platform_util.h>
 /* Adapted from ThePurpleChat/Cordless (MIT), see LICENSE. */
 #include "media_policy.h"
+#include "instance_build.h"
 #include "media/download_policy.h"
 #include "tls/https_get.h"
 #include "console.h"
@@ -293,7 +294,11 @@ static int do_request_ex(const char *method, const char *url, const char *cacert
         if (strpbrk(headers[i], "\r\n")) return -1;
         if (!strncasecmp(headers[i], "Authorization:", 14) ||
             !strncasecmp(headers[i], "Cookie:", 7)) {
+#ifdef VF_SELFHOST_ORIGIN
+            if (strcmp(port,"443") || strcmp(host,VF_SELFHOST_HOST)) { console_logf("[https] instance credential host rejected"); return -1; }
+#else
             if (strcmp(port, "443") || (strcasecmp(host, "fluxer.com") && strcasecmp(host, "api.fluxer.app"))) { console_logf("[https] credential host rejected"); return -1; }
+#endif
             if (follow) return -1; /* never follow a credential-bearing redirect */
         }
     }

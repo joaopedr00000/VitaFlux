@@ -1,4 +1,5 @@
 #include "fluxer.h"
+#include "instance_build.h"
 #include "net_common.h"
 #include "console.h"
 #include "tls/ca_bundle.h"
@@ -36,8 +37,13 @@ json_t *vf_request(vf_session *s,const char *method,const char *path,json_t *bod
  return request(s,method,url,body,auth);
 }
 int vf_discover(vf_session *s){
+#ifdef VF_SELFHOST_ORIGIN
+ console_logf("[discovery] configured isolated instance");
+ json_t *j=request(s,"GET",VF_SELFHOST_ORIGIN "/.well-known/fluxer",NULL,0);
+#else
  console_logf("[discovery] api.fluxer.app");
  json_t *j=request(s,"GET","https://api.fluxer.app/.well-known/fluxer",NULL,0);
+#endif
  int ok=j&&vf_discovery(s,j);if(j)json_decref(j);
  if(!ok&&s->http==200){s->http=-12;console_logf("[discovery] invalid document or endpoint");}
  if(ok)console_logf("[discovery] validated endpoints");return ok;

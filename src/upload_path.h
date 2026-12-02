@@ -14,7 +14,7 @@ static inline int vf_upload_path(const char *path,char *out,size_t cap){
  else return 0;
  while(*rel=='/')rel++;
  if(!*rel)return 0;
- if(kind==1&&strncmp(rel,"picture/",8)&&strncmp(rel,"video/",6)&&strncmp(rel,"data/VitaFlux/media/",20))return 0;
+ if(kind==1&&strncmp(rel,"picture/",8)&&strncmp(rel,"video/",6)&&strncmp(rel,"data/VitaFlux/media/",sizeof("data/VitaFlux/media/")-1))return 0;
  for(const char *p=rel;*p;){
   const char *e=p;while(*e&&*e!='/'){unsigned char c=*e;if(c<32||c==127||c=='\\'||c==':')return 0;e++;}
   size_t n=(size_t)(e-p);if(!n||(n==1&&p[0]=='.')||(n==2&&p[0]=='.'&&p[1]=='.'))return 0;

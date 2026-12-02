@@ -4,6 +4,12 @@ on:
     branches: [main, native-voice, next-0141]
   pull_request:
   workflow_dispatch:
+    inputs:
+      instance_origin:
+        description: "Optional isolated self-host origin (HTTPS reverse proxy; blank = official)"
+        required: false
+        type: string
+        default: ""
 permissions:
   contents: read
 concurrency:
@@ -34,6 +40,8 @@ jobs:
       - run: cc -std=c11 -Wall -Wextra -Werror -Isrc tests/test_voice_opus.c -lopus -o /tmp/test-voice-opus && /tmp/test-voice-opus
       - run: cc -std=c11 -Wall -Wextra -Werror -Isrc tests/test_video_rtp.c -o /tmp/test-video-rtp && /tmp/test-video-rtp
       - run: cc -std=c11 -Wall -Wextra -Werror -Isrc tests/test_video_vp8.c -o /tmp/test-video-vp8 && /tmp/test-video-vp8
+      - run: cc -std=c11 -Wall -Wextra -Werror -Isrc tests/test_voice_security.c -o /tmp/test-voice-security && /tmp/test-voice-security
+      - run: python3 tests/test_instance_build.py
       - run: cc -std=c11 -Wall -Wextra -Werror -Isrc tests/test_video_360.c -o /tmp/test-video-360 && /tmp/test-video-360
       - run: cc -std=c11 -Wall -Wextra -Werror -Isrc tests/test_video_selection.c -o /tmp/test-video-selection && /tmp/test-video-selection
       - run: cc -std=c11 -Wall -Wextra -Werror -Isrc tests/test_expressions.c -o /tmp/test-expressions && /tmp/test-expressions
@@ -72,6 +80,11 @@ jobs:
           python3 upstream/scripts/prepare_sounds.py
       - name: Fetch pinned RTC dependencies
         run: bash scripts/fetch-rtc.sh && python3 scripts/prepare-rtc.py
+      - name: Prepare isolated instance (optional)
+        if: github.event_name == 'workflow_dispatch' && inputs.instance_origin != ''
+        env:
+          VF_INSTANCE_ORIGIN: ${{ inputs.instance_origin }}
+        run: python3 scripts/prepare-instance.py
       - name: Compile
         env:
           VF_UPDATE_PUBKEY_HEX: ${{ vars.VF_UPDATE_PUBKEY_HEX }}

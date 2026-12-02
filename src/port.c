@@ -1,6 +1,7 @@
 /* REST adapter for the original ThePurpleChat browser ABI. No Discord transport. */
 #include "fluxer.h"
 #include "guild_panel.h"
+#include "voice_security.h"
 #include "settings_extra.h"
 #include "settings_rules.h"
 #include "api/discord.h"
@@ -855,7 +856,11 @@ static void vf_voice_event(const char *event,json_t *d){
   const char *conn=str(d,"connection_id"),*endpoint=str(d,"endpoint"),*token=str(d,"token");
   if(*conn&&strlen(conn)<sizeof vl_conn)cp(vl_conn,sizeof vl_conn,conn);
   console_logf("[voice] grant p2p=%d encrypted=%d",json_is_true(json_object_get(d,"p2p")),*str(d,"e2ee_key")!=0);
-  if(!*vl_conn||json_is_true(json_object_get(d,"p2p"))||*str(d,"e2ee_key")||vl_probe_busy){vl_error=*str(d,"e2ee_key")?4:json_is_true(json_object_get(d,"p2p"))?3:5;vl_state=VL_FAILED;vl_deadline=gw_now()+5000;}
+  /* Current wire schema: only the explicit LiveKit grant may enter this backend.
+     Future QUIC/DAVE grants must go to a separate adapter and never be downgraded. */
+  int has_key=json_object_get(d,"e2ee_key")&&!json_is_null(json_object_get(d,"e2ee_key"))&&(!json_is_string(json_object_get(d,"e2ee_key"))||*str(d,"e2ee_key"));
+  int admit=vf_voice_admit(VF_VOICE_LIVEKIT,json_is_true(json_object_get(d,"p2p")),has_key);
+  if(!*vl_conn||admit||vl_probe_busy){vl_error=admit?admit:5;vl_state=VL_FAILED;vl_deadline=gw_now()+5000;}
   else{
    vl_probe_job *j=calloc(1,sizeof *j);
    if(j&&vf_lk_url(endpoint,token,j->url,sizeof j->url)){

@@ -1,4 +1,5 @@
 #include "fluxer.h"
+#include "instance_build.h"
 #include <string.h>
 #include <stdio.h>
 #include <ctype.h>
@@ -8,8 +9,13 @@ int vf_secure_endpoint(const char *u,const char *scheme){
  const char *p=u+strlen(scheme),*end=p;while(*end&&*end!='/')end++;
  if(p==end||*p=='.'||end[-1]=='.')return 0;
  /* Official instance only for first build; discovery is authoritative within its domain. */
- size_t n=end-p;const char *domains[]={"fluxer.com","fluxer.app"};int allowed=0;
+ size_t n=end-p;int allowed=0;
+#ifdef VF_SELFHOST_ORIGIN
+ allowed=n==strlen(VF_SELFHOST_HOST)&&!memcmp(p,VF_SELFHOST_HOST,n);
+#else
+ const char *domains[]={"fluxer.com","fluxer.app"};
  for(size_t i=0;i<2;i++){size_t d=strlen(domains[i]);if(n>=d&&!memcmp(end-d,domains[i],d)&&(n==d||end[-(int)d-1]=='.'))allowed=1;}
+#endif
  if(!allowed)return 0;
  for(const char *q=p;q<end;q++){unsigned char c=*q;if(!isalnum(c)&&c!='-'&&c!='.')return 0;}
  for(const char *q=end;*q;q++){unsigned char c=*q;if(c<=32||c>=127||c=='?'||c=='#'||c=='%'||c=='@'||c=='\\')return 0;}
@@ -21,6 +27,11 @@ int vf_token(const char *s){return s&&!strncmp(s,"flx_",4)&&strlen(s)>8&&atom(s,
 int vf_discovery(vf_session *s,json_t *root){
  json_t *e=json_object_get(root,"endpoints");const char *a=json_string_value(json_object_get(e,"api_public")),*g=json_string_value(json_object_get(e,"gateway"));
  if(!vf_secure_endpoint(a,"https://")||!vf_secure_endpoint(g,"wss://"))return 0;
+#ifdef VF_SELFHOST_ORIGIN
+ const char *m=json_string_value(json_object_get(e,"media")),*w=json_string_value(json_object_get(e,"webapp"));
+ if(!m||!w||(strcmp(m,VF_SELFHOST_ORIGIN "/media")&&strcmp(m,VF_SELFHOST_ORIGIN "/media/"))||(strcmp(w,VF_SELFHOST_ORIGIN)&&strcmp(w,VF_SELFHOST_ORIGIN "/")))return 0;
+ if(strcmp(a,VF_SELFHOST_ORIGIN)&&strcmp(a,VF_SELFHOST_ORIGIN "/")&&strcmp(a,VF_SELFHOST_ORIGIN "/api")&&strcmp(a,VF_SELFHOST_ORIGIN "/api/"))return 0;
+#endif
  snprintf(s->api,sizeof s->api,"%s",a);snprintf(s->gateway,sizeof s->gateway,"%s",g);return 1;
 }
 int vf_handoff(vf_session *s,json_t *root){

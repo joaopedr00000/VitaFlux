@@ -31,6 +31,12 @@ const char *vf_log_display(void);
 #include "native_voice.h"
 #include "media/sounds.h"
 #include "qrcodegen.h"
+#include "instance_build.h"
+#ifdef VF_SELFHOST_ORIGIN
+#define VF_LOGIN_URL VF_SELFHOST_ORIGIN "/login?handoff=1&code=%s"
+#else
+#define VF_LOGIN_URL "https://fluxer.com/login?handoff=1&code=%s"
+#endif
 #include "update/updater.h"
 #include <psp2/appmgr.h>
 #include <psp2/kernel/sysmem.h>
@@ -138,7 +144,7 @@ static void draw_brand_splash(void){
 static void draw_handoff_qr(void){
  static char cached[32];static uint8_t qr[qrcodegen_BUFFER_LEN_FOR_VERSION(8)],temp[qrcodegen_BUFFER_LEN_FOR_VERSION(8)];static int good;
  if(strcmp(cached,s.code)){snprintf(cached,sizeof cached,"%s",s.code);char url[160];size_t n=strspn(s.code,"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-");
-  good=0;if(n&&n==strlen(s.code)){snprintf(url,sizeof url,"https://fluxer.com/login?handoff=1&code=%s",s.code);good=qrcodegen_encodeText(url,temp,qr,qrcodegen_Ecc_MEDIUM,1,8,qrcodegen_Mask_AUTO,true);}}
+  good=0;if(n&&n==strlen(s.code)){snprintf(url,sizeof url,VF_LOGIN_URL,s.code);good=qrcodegen_encodeText(url,temp,qr,qrcodegen_Ecc_MEDIUM,1,8,qrcodegen_Mask_AUTO,true);}}
  if(good){int n=qrcodegen_getSize(qr),scale=150/(n+8),side=(n+8)*scale,x=730-side/2,y=263-side/2;ui_rect(x,y,side,side,RGBA8(255,255,255,255));
   for(int j=0;j<n;j++)for(int i=0;i<n;i++)if(qrcodegen_getModule(qr,i,j))ui_rect(x+(i+4)*scale,y+(j+4)*scale,scale,scale,RGBA8(0,0,0,255));
   ui_text_clip(655,349,FS_TINY,COL_TEXT_MUTED,TR("Scan to approve","Escaneie para aprovar"),150);

@@ -26,6 +26,7 @@
 #include <psp2/kernel/processmgr.h>
 #include <psp2/kernel/threadmgr.h>
 
+#include "instance_build.h"
 #define ROOT "ux0:data/VitaFlux/updates"
 #define TX ROOT "/transaction"
 #define JOURNAL TX "/pending"
@@ -368,6 +369,9 @@ done:
  console_logf("[update] state=%d candidate=%s",result,best);publish(result);return sceKernelExitDeleteThread(0);
 }
 void update_start(const char *ca){
+#ifdef VF_SELFHOST_ORIGIN
+ (void)ca;publish(UP_UNTRUSTED);return; /* never install the official instance binary over an isolated build */
+#endif
  int previous=__atomic_load_n(&state,__ATOMIC_ACQUIRE);if(previous==UP_CHECKING||previous==UP_DOWNLOADING||previous==UP_VERIFYING||previous==UP_READY)return;
  __atomic_store_n(&cancelled,0,__ATOMIC_RELEASE);__atomic_store_n(&progress,0,__ATOMIC_RELEASE);
  if(blocked||!version_ok(VF_APP_VERSION)){publish(UP_FAILED);return;}

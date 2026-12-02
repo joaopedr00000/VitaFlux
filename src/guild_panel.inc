@@ -71,11 +71,11 @@ static void vgp_draw(void){
  if(g)for(int i=0;i<g->channel_count;i++)if(!g->channels[i].hidden&&g->channels[i].mentions>0)unread+=g->channels[i].mentions;store_unlock();
  if(!valid){s_inbox_mode=0;return;}
  if(!vgp_tab){vgp_n=vf_guild_panel_snapshot(vgp_uid,vgp_gid,vgp_cid,vgp_rows,&vgp_total,&vgp_online);if(vgp_n>0&&!vgp_selectable(vgp_sel)){for(int i=0;i<vgp_n;i++)if(vgp_selectable(i)){vgp_sel=i;break;}}}
- ui_rect(0,0,960,544,COL_CHAT);ui_text_bold_clip(22,15,FS_TITLE,COL_TEXT_BRIGHT,vgp_name,860);pi_draw(PI_X,932,28,24,COL_TEXT_MUTED);
+ ui_rect(0,0,960,544,COL_CHAT);ui_rect(0,0,960,54,COL_SIDEBAR);pi_draw(PI_USERS,31,27,24,COL_TEXT_MUTED);ui_text_bold_clip(52,15,FS_TITLE,COL_TEXT_BRIGHT,vgp_name,810);pi_draw(PI_X,932,28,24,COL_TEXT_MUTED);
  char label[96];snprintf(label,sizeof label,"%s%s",TR("Members","Membros"),"");
- ui_rounded_rect(18,60,456,42,8,vgp_tab?COL_ELEVATED:COL_BLURPLE);ui_text_bold_clip(30,71,FS_BODY,COL_TEXT_BRIGHT,label,430);
+ ui_rounded_rect(18,60,456,42,8,vgp_tab?COL_CHAT:COL_ELEVATED);pi_draw(PI_USERS,39,81,22,vgp_tab?COL_TEXT_MUTED:COL_BLURPLE);ui_text_bold_clip(60,71,FS_BODY,vgp_tab?COL_TEXT_MUTED:COL_TEXT_BRIGHT,label,395);if(!vgp_tab)ui_rect(18,102,456,3,COL_BLURPLE);
  snprintf(label,sizeof label,"%s%s%d%s",TR("Mentions","Menções"),unread?" (":"",unread,unread?")":"");if(!unread)snprintf(label,sizeof label,"%s",TR("Mentions","Menções"));
- ui_rounded_rect(486,60,456,42,8,vgp_tab?COL_BLURPLE:COL_ELEVATED);ui_text_bold_clip(498,71,FS_BODY,COL_TEXT_BRIGHT,label,430);
+ ui_rounded_rect(486,60,456,42,8,vgp_tab?COL_ELEVATED:COL_CHAT);pi_draw(PI_CHAT_CIRCLE,507,81,22,vgp_tab?COL_BLURPLE:COL_TEXT_MUTED);ui_text_bold_clip(528,71,FS_BODY,vgp_tab?COL_TEXT_BRIGHT:COL_TEXT_MUTED,label,395);if(vgp_tab)ui_rect(486,102,456,3,COL_BLURPLE);
  vgp_clamp();vita2d_enable_clipping();vita2d_set_clip_rectangle(18,110,942,518);
  int y=110-vgp_scroll;
  if(!vgp_tab&&vgp_n<0){const char *msg=!vgp_cid[0]?TR("No readable channel selected","Nenhum canal disponível"):now_ms()-vgp_started>8000?TR("Member list unavailable. Square: retry.","Lista indisponível. Quadrado: tentar novamente."):TR("Loading member list...","Carregando membros...");ui_text_clip(28,137,FS_BODY,COL_TEXT_MUTED,msg,900);}
@@ -85,14 +85,14 @@ static void vgp_draw(void){
   int h=vgp_h(i);if(y+h>110&&y<518){
    if(vgp_tab){vf_guild_mention *m=&vgp_mentions[i];ui_rounded_rect(20,y+2,916,h-4,8,i==vgp_sel?COL_SELECTED:COL_ELEVATED);
     char title[220];snprintf(title,sizeof title,"%s  •  #%s",m->author,m->channel);ui_text_bold_clip(34,y+8,FS_SMALL,COL_TEXT_BRIGHT,title,890);ui_text_clip(34,y+34,FS_SMALL,COL_TEXT_MUTED,m->text[0]?m->text:TR("Open message","Abrir mensagem"),890);
-   }else{vf_guild_row *r=&vgp_rows[i];if(r->kind==1){const char *name=!strcmp(r->id,"online")?TR("Online","Online"):!strcmp(r->id,"offline")?TR("Offline","Offline"):r->label[0]?r->label:TR("Role unavailable","Cargo indisponível");char title[440];snprintf(title,sizeof title,"%s — %d",name,r->count);ui_text_bold_clip(27,y+4,FS_SMALL,COL_TEXT_MUTED,title,905);}
+   }else{vf_guild_row *r=&vgp_rows[i];if(r->kind==1){const char *name=!strcmp(r->id,"online")?TR("Online","Online"):!strcmp(r->id,"offline")?TR("Offline","Offline"):r->label[0]?r->label:TR("Role unavailable","Cargo indisponível");char title[440];snprintf(title,sizeof title,"%s — %d",name,r->count);ui_text_bold_clip(27,y+5,FS_SMALL,COL_TEXT_MUTED,title,905);}
     else if(r->kind==2){unsigned bg=i==vgp_sel?COL_SELECTED:COL_CHAT;ui_rounded_rect(20,y+2,916,h-4,8,bg);char url[160]="";if(r->avatar[0])snprintf(url,sizeof url,"https://fluxerusercontent.com/avatars/%s/%s.png?size=128",r->id,r->avatar);else snprintf(url,sizeof url,"vf-default:%s",r->id);
      draw_avatar(47,y+25,20,url,r->label,COL_BLURPLE);if(r->status>=0)draw_status_dot(61,y+39,r->status,bg);
      unsigned color=r->rgb?vf_role_color(r->rgb):COL_TEXT_BRIGHT;if(r->status==0){unsigned rr=color&255u,gg=(color>>8)&255u,bb=(color>>16)&255u;color=RGBA8((rr+50)/2,(gg+50)/2,(bb+50)/2,255);}
      int reserved=(r->bot?64:0)+(r->owner?40:0),limit=830-reserved;ui_text_bold_clip(78,y+6,FS_BODY,color,r->label,limit);
      int tw=ui_text_bold_w(FS_BODY,r->label);if(tw>limit)tw=limit;int bx=84+tw;
      if(r->owner){/* Compact vector crown, independent of font support. */unsigned gold=RGBA8(235,199,90,255);ui_rect(bx,y+18,18,4,gold);vita2d_draw_line(bx,y+9,bx+4,y+18,gold);vita2d_draw_line(bx+4,y+18,bx+9,y+8,gold);vita2d_draw_line(bx+9,y+8,bx+14,y+18,gold);vita2d_draw_line(bx+14,y+18,bx+18,y+9,gold);bx+=28;}
-     if(r->bot){ui_rounded_rect(bx,y+6,42,20,5,COL_BLURPLE);ui_text_bold_clip(bx+5,y+7,FS_TINY,COL_WHITE,"BOT",34);}
+     if(r->bot){ui_rounded_rect(bx,y+8,42,18,4,COL_BLURPLE);ui_text_bold_clip(bx+5,y+8,FS_TINY,COL_WHITE,"BOT",34);}
      if(r->activity[0]&&r->status>0)ui_text_clip(78,y+29,FS_TINY,COL_TEXT_MUTED,r->activity,840);
     }}
   }y+=h;
