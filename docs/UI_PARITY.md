@@ -73,3 +73,19 @@ Native two-pane, clipped scrolling settings with search and focus. Separate glob
 01.38 adds expanded Account/Privacy anchor navigation, front/rear camera selection, persistent local front-camera mirror preference and the existing local-only camera lab. It preserves the legacy settings file layout and tests bitmask/scroll rules on host.
 
 Additional settings integration: list and hide/show owned badges; view active devices (no session hashes or IP in UI state); list and explicitly revoke OAuth application permissions; update voice activity sharing through dedicated API with server cooldown. Device termination and credential/lifecycle changes remain official-client-only.
+
+
+## Development scope — owner decision, 2026-12-02
+
+The following features are intentionally **out of scope for future VitaFlux builds**, not unfinished requirements or release blockers. This decision supersedes earlier parity checklists and historical notes:
+
+- Changing the Fluxer account email or password.
+- Managing two-factor authentication (authenticators and recovery codes) and passkeys. Existing login and authentication compatibility must not be weakened.
+- Deactivating or deleting the Fluxer account.
+- Local sensitive-media classification and blurring. Preserve existing server-side preference synchronization and access restrictions.
+- Purchasing Plutonium or gifts, payment processing and gift redemption. Preserve existing read-only subscription and gift inventory information.
+- Publishing the PS Vita screen through screen sharing (capture and encoding). Preserve receiving remote screen shares, existing camera/video functionality and media playback.
+- Arbitrary application zoom. Preserve existing font sizes, density and accessibility controls.
+- Streamer/privacy mode for screen sharing.
+
+Do not schedule these features in subsequent builds unless the project owner explicitly revises this decision. Keep already implemented functionality, account safety and local security intact. Prioritize stability, performance, usability and tests of supported functions. This documentation-only decision does not change the executable, version or existing releases.
