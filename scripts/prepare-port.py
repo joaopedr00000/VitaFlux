@@ -804,3 +804,9 @@ profile_replace('setting_button(SA_BIO,cx+12,300,half-24,40,TR("Edit bio","Edita
         ui_text_clip(cx+12,270,FS_TINY,COL_TEXT_MUTED,bio_count_text,half-24);
         setting_button(SA_BIO,cx+12,300,half-24,40,TR("Edit bio","Editar biografia"),COL_SIDEBAR,COL_TEXT_BRIGHT);''')
 p.write_text(s)
+
+# Public loading avatar wrapper; reuse the circular icon cache and safe fallback.
+p=root/'ui/browser.c'
+s=p.read_text()
+s+='\nvoid vf_loading_avatar(int cx,int cy,int r,const char *url,const char *name){draw_avatar(cx,cy,r,url,name,COL_BLURPLE);}\n'
+p.write_text(s)
