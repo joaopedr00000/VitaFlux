@@ -635,3 +635,46 @@ s=s.replace(old,'''if(msgs[i].type==3){char date[40]="";SceDateTime dt;if(settin
                     snprintf(line, sizeof(line), "%s joined the server", msgs[i].author);''')
 # Preserve existing emoji-aware mixed-font drawing and avoid 64px CDN paths.
 p.write_text(s)
+
+# Fix mixed glyph measurement and UTF-8/emoji truncation for all clipped labels.
+p=root/'ui/ui.c'
+s=p.read_text()
+a=s.index('static void clip_to_width(');b=s.index('static unsigned ui_strhash',a)
+s=s[:a]+'''static void clip_to_width(vita2d_font *f,int size,const char *s,int max_w,char *out,size_t cap)
+{
+    if(!cap)return;out[0]=0;if(!f||!s||max_w<=0)return;
+    if(strlen(s)<cap&&draw_mixed(f,0,0,size,0,s,0)<=max_w){snprintf(out,cap,"%s",s);return;}
+    if(cap<4||draw_mixed(f,0,0,size,0,"...",0)>max_w)return;
+    const char *p=s;size_t best=0;
+    while(*p){
+        const char *next=p;unsigned cp=utf8_next(&next);
+        if(is_emoji_start(cp,utf8_peek(next))){unsigned cps[16];int n;bool zwj;emoji_cluster(&next,cp,cps,16,&n,&zwj);}
+        size_t len=next-s;if(len+4>cap||len+4>256)break;
+        char tmp[256];memcpy(tmp,s,len);memcpy(tmp+len,"...",4);
+        if(draw_mixed(f,0,0,size,0,tmp,0)>max_w)break;
+        best=len;p=next;
+    }
+    memcpy(out,s,best);memcpy(out+best,"...",4);
+}
+
+'''+s[b:]
+p.write_text(s)
+p=root/'ui/browser.c'
+s=p.read_text()
+old='#define MSG_IS_SYSTEM(m) ((m).type == 7 ||'
+assert old in s
+s=s.replace(old,'#define MSG_IS_SYSTEM(m) ((m).type == 3 || (m).type == 7 ||',1)
+# Give DM/group call panel an explicit privacy lock; no implied end-to-end encryption.
+old='ui_text_bold_clip(24,18,FS_TITLE,COL_TEXT_BRIGHT,name,660);'
+assert old in s
+s=s.replace(old,'''store_lock();channel *callch=store_find_channel(voice_channel_id());int private_call=callch&&(callch->type==CH_DM||callch->type==CH_GROUP_DM);store_unlock();
+    if(private_call)pi_draw(PI_LOCK_KEY,34,32,22,COL_TEXT_BRIGHT);
+    ui_text_bold_clip(private_call?52:24,18,FS_TITLE,COL_TEXT_BRIGHT,name,private_call?632:660);''',1)
+# The drawer includes server folders as before, but no extra options in the add-community dialog.
+s=s.replace('vf_draw_home_brand(hy,home_sel?COL_BLURPLE:COL_ELEVATED);','pi_draw(PI_CHAT_TEARDROP_TEXT,RAIL_W/2,hy,30,COL_WHITE);')
+# Correct animated avatar hashes when drawing a still preview. Only mutate local URL buffer.
+old='vita2d_texture *t = (url && url[0] && strncmp(url,"vf-default:",11)) ? icon_shaped(url, 0) : NULL;'
+assert old in s
+s=s.replace(old,'''char static_url[768];if(url&&strlen(url)<sizeof static_url&&strstr(url,"/a_")&&strstr(url,".png")){snprintf(static_url,sizeof static_url,"%s",url);char *anim=strstr(static_url,"/a_");memmove(anim+1,anim+3,strlen(anim+3)+1);url=static_url;}
+    vita2d_texture *t = (url && url[0] && strncmp(url,"vf-default:",11)) ? icon_shaped(url, 0) : NULL;''',1)
+p.write_text(s)
