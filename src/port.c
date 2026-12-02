@@ -146,11 +146,19 @@ static int send(const char *cid,const char *text,const char *reply){
  if(j){message m;parse_message(j,&m);if(vf_id(m.id)){store_lock();if(!strcmp(cid,store_open_channel()))upsert_msg(&m);store_unlock();}json_decref(j);}return rc;
 }
 int discord_send_message(const char *cid,const char *content,const char *token,const char *ca){return send(cid,content,NULL);}
+static int vf_query_encode(const char *s,char *out,size_t cap){
+ static const char hex[]="0123456789ABCDEF";
+ if(!s||strlen(s)>255||cap<strlen(s)*3+1)return 0;
+ size_t n=0;for(;*s;s++){unsigned char c=*s;
+ if((c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||c=='-'||c=='_'||c=='.'||c=='~')out[n++]=c;
+ else{out[n++]='%';out[n++]=hex[c>>4];out[n++]=hex[c&15];}}
+ out[n]=0;return 1;
+}
 int vf_expression_list(int stickers,const char *gid,const char *query,vf_expression *out,int max){
  if(!out||max<=0||max>VF_EXPRESSION_MAX)return -1;
  char path[900],encoded[770];int status=0;
  if(stickers){if(!vf_id(gid))return -1;snprintf(path,sizeof path,"/v1/guilds/%s/stickers",gid);}
- else if(query&&*query){if(!pct(query,encoded,sizeof encoded))return -1;snprintf(path,sizeof path,"/v1/gifs/search?q=%s&locale=pt-BR",encoded);}
+ else if(query&&*query){if(!vf_query_encode(query,encoded,sizeof encoded))return -1;snprintf(path,sizeof path,"/v1/gifs/search?q=%s&locale=pt-BR",encoded);}
  else snprintf(path,sizeof path,"/v1/gifs/trending?locale=pt-BR");
  json_t *j=call("GET",path,NULL,&status);if(!json_is_array(j)){if(j)json_decref(j);return -1;}
  int n=0;size_t i;json_t *x;json_array_foreach(j,i,x){
