@@ -109,3 +109,6 @@ Manual CI workflow_dispatch input instance_origin accepts a canonical lowercase 
 Refine contextual member/mention tab bar with theme-consistent selected underline, semantic icons, muted inactive labels and compact bot badge. Keep official role names and colors unchanged. More screens, animation and pixel comparison on hardware remain ongoing.
 
 VP8 host tests also encode a real 640×360 keyframe, fragment/reassemble it and decode with libvpx, and cover missing whole frames. These tests establish format compatibility on the host only. Bundled libvpx license and patent grant.
+
+### 01.41 — contextual R drawer correction
+The server member/mention drawer is no longer full-screen. It uses the existing private-message notification panel's ND_X / ND_W (344 px) bounds, header/tab dimensions, background, and dismissal behavior. Normal server chat remains visible behind the drawer; touch outside, R or Circle closes it. Role colors, server group names, presence, bot/owner marks, mention count and direct message jumps remain intact. Native hardware visual verification pending.

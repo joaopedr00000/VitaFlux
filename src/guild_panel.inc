@@ -1,6 +1,10 @@
 /* Contextual R: server member list supplied by Gateway, actual mention history.
  * The existing inbox/friends panel remains exclusively in the DM area. */
 #include "guild_panel.h"
+/* Reuse the DM notification drawer dimensions instead of a fullscreen modal. */
+#define VGP_TOP ND_TOP
+#define VGP_BOTTOM (SCREEN_H-48)
+#define VGP_HEIGHT (VGP_BOTTOM-VGP_TOP)
 static char vgp_uid[24],vgp_gid[24],vgp_cid[24],vgp_name[96];
 static vf_guild_row vgp_rows[VF_GUILD_ROWS];
 static vf_guild_mention vgp_mentions[VF_MENTION_ROWS],vgp_result[VF_MENTION_ROWS];
@@ -36,11 +40,11 @@ static void vgp_context_open(void){
  if(cid[0])vf_guild_panel_request(gid,cid);
 }
 static int vgp_count(void){return vgp_tab?(vgp_mn>0?vgp_mn:0):(vgp_n>0?vgp_n:0);}
-static int vgp_h(int i){return vgp_tab?68:vgp_rows[i].kind==1?30:52;}
+static int vgp_h(int i){return vgp_tab?66:vgp_rows[i].kind==1?28:48;}
 static int vgp_selectable(int i){return i>=0&&i<vgp_count()&&(vgp_tab||vgp_rows[i].kind==2);}
-static int vgp_max(void){int h=0;for(int i=0;i<vgp_count();i++)h+=vgp_h(i);return h>408?h-408:0;}
+static int vgp_max(void){int h=0;for(int i=0;i<vgp_count();i++)h+=vgp_h(i);return h>VGP_HEIGHT?h-VGP_HEIGHT:0;}
 static void vgp_clamp(void){int m=vgp_max();if(vgp_scroll<0)vgp_scroll=0;if(vgp_scroll>m)vgp_scroll=m;if(vgp_sel>=vgp_count())vgp_sel=vgp_count()?vgp_count()-1:0;}
-static void vgp_follow(void){int y=0;for(int i=0;i<vgp_sel;i++)y+=vgp_h(i);if(y<vgp_scroll)vgp_scroll=y;else if(y+vgp_h(vgp_sel)>vgp_scroll+408)vgp_scroll=y+vgp_h(vgp_sel)-408;vgp_clamp();}
+static void vgp_follow(void){int y=0;for(int i=0;i<vgp_sel;i++)y+=vgp_h(i);if(y<vgp_scroll)vgp_scroll=y;else if(y+vgp_h(vgp_sel)>vgp_scroll+VGP_HEIGHT)vgp_scroll=y+vgp_h(vgp_sel)-VGP_HEIGHT;vgp_clamp();}
 static void vgp_refresh(void){
  if(vgp_tab)vgp_load_mentions();else{vgp_started=now_ms();vgp_n=-1;if(vgp_cid[0])vf_guild_panel_request(vgp_gid,vgp_cid);}
 }
@@ -61,46 +65,65 @@ static void vgp_input(unsigned p,int ly){
  if(ly>35||ly< -35){vgp_scroll+=ly/10;vgp_clamp();}
 }
 static void vgp_touch(int x,int y,int dy,bool tap){
- if(tap&&y<54&&x>=900){s_inbox_mode=0;return;}
- if(tap&&y>=58&&y<104){vgp_change_tab(x>=480);return;}
- if(!tap&&y>=110){vgp_scroll-=dy;vgp_clamp();return;}
- if(tap&&y>=110&&y<518){int row_y=110-vgp_scroll;for(int i=0;i<vgp_count();i++){int h=vgp_h(i);if(y>=row_y&&y<row_y+h){vgp_sel=i;vgp_pick(i);return;}row_y+=h;}}
+ /* Identical dismissal behavior to the personal notification panel. */
+ if(x<ND_X){if(tap)s_inbox_mode=0;return;}
+ if(tap&&y<48&&x>SCREEN_W-48){s_inbox_mode=0;return;}
+ if(tap&&y>=50&&y<88){vgp_change_tab(x>=ND_X+ND_W/2);return;}
+ if(!tap&&y>=VGP_TOP&&y<VGP_BOTTOM){vgp_scroll-=dy;vgp_clamp();return;}
+ if(tap&&y>=VGP_TOP&&y<VGP_BOTTOM){int row_y=VGP_TOP-vgp_scroll;for(int i=0;i<vgp_count();i++){int h=vgp_h(i);if(y>=row_y&&y<row_y+h){if(vgp_selectable(i)){vgp_sel=i;vgp_pick(i);}return;}row_y+=h;}}
 }
 static void vgp_draw(void){
  vgp_poll();store_lock();int valid=!strcmp(vgp_uid,store_me_id())&&store_find_guild(vgp_gid)!=NULL;int unread=0;guild *g=valid?store_find_guild(vgp_gid):NULL;
  if(g)for(int i=0;i<g->channel_count;i++)if(!g->channels[i].hidden&&g->channels[i].mentions>0)unread+=g->channels[i].mentions;store_unlock();
  if(!valid){s_inbox_mode=0;return;}
  if(!vgp_tab){vgp_n=vf_guild_panel_snapshot(vgp_uid,vgp_gid,vgp_cid,vgp_rows,&vgp_total,&vgp_online);if(vgp_n>0&&!vgp_selectable(vgp_sel)){for(int i=0;i<vgp_n;i++)if(vgp_selectable(i)){vgp_sel=i;break;}}}
- ui_rect(0,0,960,544,COL_CHAT);ui_rect(0,0,960,54,COL_SIDEBAR);pi_draw(PI_USERS,31,27,24,COL_TEXT_MUTED);ui_text_bold_clip(52,15,FS_TITLE,COL_TEXT_BRIGHT,vgp_name,810);pi_draw(PI_X,932,28,24,COL_TEXT_MUTED);
- char label[96];snprintf(label,sizeof label,"%s%s",TR("Members","Membros"),"");
- ui_rounded_rect(18,60,456,42,8,vgp_tab?COL_CHAT:COL_ELEVATED);pi_draw(PI_USERS,39,81,22,vgp_tab?COL_TEXT_MUTED:COL_BLURPLE);ui_text_bold_clip(60,71,FS_BODY,vgp_tab?COL_TEXT_MUTED:COL_TEXT_BRIGHT,label,395);if(!vgp_tab)ui_rect(18,102,456,3,COL_BLURPLE);
- snprintf(label,sizeof label,"%s%s%d%s",TR("Mentions","Menções"),unread?" (":"",unread,unread?")":"");if(!unread)snprintf(label,sizeof label,"%s",TR("Mentions","Menções"));
- ui_rounded_rect(486,60,456,42,8,vgp_tab?COL_ELEVATED:COL_CHAT);pi_draw(PI_CHAT_CIRCLE,507,81,22,vgp_tab?COL_BLURPLE:COL_TEXT_MUTED);ui_text_bold_clip(528,71,FS_BODY,vgp_tab?COL_TEXT_BRIGHT:COL_TEXT_MUTED,label,395);if(vgp_tab)ui_rect(486,102,456,3,COL_BLURPLE);
- vgp_clamp();vita2d_enable_clipping();vita2d_set_clip_rectangle(18,110,942,518);
- int y=110-vgp_scroll;
- if(!vgp_tab&&vgp_n<0){const char *msg=!vgp_cid[0]?TR("No readable channel selected","Nenhum canal disponível"):now_ms()-vgp_started>8000?TR("Member list unavailable. Square: retry.","Lista indisponível. Quadrado: tentar novamente."):TR("Loading member list...","Carregando membros...");ui_text_clip(28,137,FS_BODY,COL_TEXT_MUTED,msg,900);}
- else if(vgp_tab&&vgp_mn<0)ui_text_clip(28,137,FS_BODY,COL_TEXT_MUTED,vgp_busy?TR("Loading mentions...","Carregando menções..."):TR("Mentions unavailable. Square: retry.","Menções indisponíveis. Quadrado: tentar novamente."),900);
- else if(!vgp_count())ui_text_clip(28,137,FS_BODY,COL_TEXT_MUTED,vgp_tab?TR("No recent mentions in this server","Sem menções recentes neste servidor"):TR("No members in this list","Nenhum membro nesta lista"),900);
+ int x=ND_X,w=ND_W,tabw=(ND_W-30)/2;
+ ui_rect(x-2,0,2,SCREEN_H,COL_DIVIDER);ui_rect(x,0,w,SCREEN_H,COL_SIDEBAR);
+ vgp_clamp();vita2d_enable_clipping();vita2d_set_clip_rectangle(x,VGP_TOP,SCREEN_W-6,VGP_BOTTOM);
+ int y=VGP_TOP-vgp_scroll;
+ const char *empty=NULL;
+ if(!vgp_tab&&vgp_n<0)empty=!vgp_cid[0]?TR("No readable channel","Nenhum canal disponível"):now_ms()-vgp_started>8000?TR("Unavailable. Square: retry.","Indisponível. Quadrado: tentar."):TR("Loading members...","Carregando membros...");
+ else if(vgp_tab&&vgp_mn<0)empty=vgp_busy?TR("Loading mentions...","Carregando menções..."):TR("Unavailable. Square: retry.","Indisponível. Quadrado: tentar.");
+ else if(!vgp_count())empty=vgp_tab?TR("No recent mentions","Sem menções recentes"):TR("No members in this list","Nenhum membro nesta lista");
+ if(empty)ui_text_clip(x+12,VGP_TOP+18,FS_SMALL,COL_TEXT_MUTED,empty,w-24);
  for(int i=0;i<vgp_count();i++){
-  int h=vgp_h(i);if(y+h>110&&y<518){
-   if(vgp_tab){vf_guild_mention *m=&vgp_mentions[i];ui_rounded_rect(20,y+2,916,h-4,8,i==vgp_sel?COL_SELECTED:COL_ELEVATED);
-    char title[220];snprintf(title,sizeof title,"%s  •  #%s",m->author,m->channel);ui_text_bold_clip(34,y+8,FS_SMALL,COL_TEXT_BRIGHT,title,890);ui_text_clip(34,y+34,FS_SMALL,COL_TEXT_MUTED,m->text[0]?m->text:TR("Open message","Abrir mensagem"),890);
-   }else{vf_guild_row *r=&vgp_rows[i];if(r->kind==1){const char *name=!strcmp(r->id,"online")?TR("Online","Online"):!strcmp(r->id,"offline")?TR("Offline","Offline"):r->label[0]?r->label:TR("Role unavailable","Cargo indisponível");char title[440];snprintf(title,sizeof title,"%s — %d",name,r->count);ui_text_bold_clip(27,y+5,FS_SMALL,COL_TEXT_MUTED,title,905);}
-    else if(r->kind==2){unsigned bg=i==vgp_sel?COL_SELECTED:COL_CHAT;ui_rounded_rect(20,y+2,916,h-4,8,bg);char url[160]="";if(r->avatar[0])snprintf(url,sizeof url,"https://fluxerusercontent.com/avatars/%s/%s.png?size=128",r->id,r->avatar);else snprintf(url,sizeof url,"vf-default:%s",r->id);
-     draw_avatar(47,y+25,20,url,r->label,COL_BLURPLE);if(r->status>=0)draw_status_dot(61,y+39,r->status,bg);
+  int h=vgp_h(i);if(y+h>VGP_TOP&&y<VGP_BOTTOM){
+   if(vgp_tab){vf_guild_mention *m=&vgp_mentions[i];ui_rounded_rect(x+8,y+2,w-20,h-4,7,i==vgp_sel?COL_SELECTED:COL_ELEVATED);
+    char channel_name[112];snprintf(channel_name,sizeof channel_name,"#%s",m->channel);
+    ui_text_bold_clip(x+16,y+5,FS_SMALL,COL_TEXT_BRIGHT,m->author,w-38);
+    ui_text_clip(x+16,y+24,FS_TINY,COL_TEXT_MUTED,channel_name,w-38);
+    ui_text_clip(x+16,y+42,FS_TINY,COL_TEXT_BRIGHT,m->text[0]?m->text:TR("Open message","Abrir mensagem"),w-38);
+   }else{vf_guild_row *r=&vgp_rows[i];if(r->kind==1){const char *name=!strcmp(r->id,"online")?TR("Online","Online"):!strcmp(r->id,"offline")?TR("Offline","Offline"):r->label[0]?r->label:TR("Role unavailable","Cargo indisponível");char title[440];snprintf(title,sizeof title,"%s — %d",name,r->count);ui_text_bold_clip(x+12,y+5,FS_TINY,COL_TEXT_MUTED,title,w-30);}
+    else if(r->kind==2){unsigned bg=i==vgp_sel?COL_SELECTED:COL_SIDEBAR;ui_rounded_rect(x+8,y+2,w-20,h-4,7,bg);char url[160]="";if(r->avatar[0])snprintf(url,sizeof url,"https://fluxerusercontent.com/avatars/%s/%s.png?size=128",r->id,r->avatar);else snprintf(url,sizeof url,"vf-default:%s",r->id);
+     draw_avatar(x+30,y+23,16,url,r->label,COL_BLURPLE);
+     /* Avatar helpers can alter clip state; restore the drawer's list clip. */
+     vita2d_enable_clipping();vita2d_set_clip_rectangle(x,VGP_TOP,SCREEN_W-6,VGP_BOTTOM);
+     if(r->status>=0)draw_status_dot(x+42,y+35,r->status,bg);
      unsigned color=r->rgb?vf_role_color(r->rgb):COL_TEXT_BRIGHT;if(r->status==0){unsigned rr=color&255u,gg=(color>>8)&255u,bb=(color>>16)&255u;color=RGBA8((rr+50)/2,(gg+50)/2,(bb+50)/2,255);}
-     int reserved=(r->bot?64:0)+(r->owner?40:0),limit=830-reserved;ui_text_bold_clip(78,y+6,FS_BODY,color,r->label,limit);
-     int tw=ui_text_bold_w(FS_BODY,r->label);if(tw>limit)tw=limit;int bx=84+tw;
-     if(r->owner){/* Compact vector crown, independent of font support. */unsigned gold=RGBA8(235,199,90,255);ui_rect(bx,y+18,18,4,gold);vita2d_draw_line(bx,y+9,bx+4,y+18,gold);vita2d_draw_line(bx+4,y+18,bx+9,y+8,gold);vita2d_draw_line(bx+9,y+8,bx+14,y+18,gold);vita2d_draw_line(bx+14,y+18,bx+18,y+9,gold);bx+=28;}
-     if(r->bot){ui_rounded_rect(bx,y+8,42,18,4,COL_BLURPLE);ui_text_bold_clip(bx+5,y+8,FS_TINY,COL_WHITE,"BOT",34);}
-     if(r->activity[0]&&r->status>0)ui_text_clip(78,y+29,FS_TINY,COL_TEXT_MUTED,r->activity,840);
+     int reserved=(r->bot?46:0)+(r->owner?25:0),limit=w-70-reserved;int nx=x+53;int ny=y+(r->activity[0]&&r->status>0?4:14);
+     ui_text_bold_clip(nx,ny,FS_SMALL,color,r->label,limit);
+     int tw=ui_text_bold_w(FS_SMALL,r->label);if(tw>limit)tw=limit;int bx=nx+tw+6;
+     if(r->owner){unsigned gold=RGBA8(235,199,90,255);int cy=ny+3;ui_rect(bx,cy+10,15,3,gold);vita2d_draw_line(bx,cy,bx+3,cy+10,gold);vita2d_draw_line(bx+3,cy+10,bx+7,cy-1,gold);vita2d_draw_line(bx+7,cy-1,bx+12,cy+10,gold);vita2d_draw_line(bx+12,cy+10,bx+15,cy,gold);bx+=22;}
+     if(r->bot){ui_rounded_rect(bx,ny+1,36,17,4,COL_BLURPLE);ui_text_bold_clip(bx+4,ny+1,FS_TINY,COL_WHITE,"BOT",30);}
+     if(r->activity[0]&&r->status>0)ui_text_clip(nx,y+26,FS_TINY,COL_TEXT_MUTED,r->activity,w-72);
     }}
   }y+=h;
  }
  vita2d_disable_clipping();
- int max=vgp_max();if(max){int sh=408*408/(408+max);if(sh<22)sh=22;ui_rounded_rect(948,110+(408-sh)*vgp_scroll/max,4,sh,2,COL_TEXT_MUTED);}
- char footer[220];if(vgp_tab&&vgp_partial)snprintf(footer,sizeof footer,"%s",TR("Recent history limited • Square: refresh • R/O: close","Histórico recente limitado • Quadrado: atualizar • R/O: fechar"));
- else if(!vgp_tab&&vgp_n>=0)snprintf(footer,sizeof footer,"%s: %d | %s: %d | %s",TR("Server members","Membros no servidor"),vgp_total,TR("Online","Online"),vgp_online,TR("First 200 rows • Square: refresh • R/O: close","Primeiras 200 linhas • Quadrado: atualizar • R/O: fechar"));
- else snprintf(footer,sizeof footer,"%s",TR("Left/Right: tabs • Square: refresh • R/O: close","Esquerda/Direita: abas • Quadrado: atualizar • R/O: fechar"));
- ui_text_clip(20,524,FS_TINY,COL_TEXT_MUTED,footer,930);
+ /* Header and footer are painted last to mask partially scrolled rows. */
+ ui_rect(x,0,w,VGP_TOP,COL_SIDEBAR);
+ ui_text_bold_clip(x+12,12,FS_HEADER,COL_TEXT_BRIGHT,vgp_name,w-58);pi_draw(PI_X,SCREEN_W-24,25,22,COL_TEXT_MUTED);
+ char label[96];
+ ui_rounded_rect(x+10,50,tabw,36,7,vgp_tab?COL_ELEVATED:COL_BLURPLE);
+ ui_rounded_rect(x+20+tabw,50,tabw,36,7,vgp_tab?COL_BLURPLE:COL_ELEVATED);
+ ui_text_clip(x+19,59,FS_SMALL,COL_WHITE,TR("Members","Membros"),tabw-18);
+ if(unread)snprintf(label,sizeof label,"%s (%d)",TR("Mentions","Menções"),unread);else snprintf(label,sizeof label,"%s",TR("Mentions","Menções"));
+ ui_text_clip(x+29+tabw,59,FS_SMALL,COL_WHITE,label,tabw-18);
+ int max=vgp_max();if(max){int sh=VGP_HEIGHT*VGP_HEIGHT/(VGP_HEIGHT+max);if(sh<22)sh=22;ui_rounded_rect(SCREEN_W-5,VGP_TOP+(VGP_HEIGHT-sh)*vgp_scroll/max,3,sh,2,COL_TEXT_MUTED);}
+ ui_rect(x,VGP_BOTTOM,w,SCREEN_H-VGP_BOTTOM,COL_SIDEBAR);ui_rect(x,VGP_BOTTOM,w,1,COL_DIVIDER);
+ char footer[160];if(vgp_tab&&vgp_partial)snprintf(footer,sizeof footer,"%s",TR("Recent history limited","Histórico recente limitado"));
+ else if(!vgp_tab&&vgp_n>=0)snprintf(footer,sizeof footer,"%s: %d | %s: %d",TR("Members","Membros"),vgp_total,TR("Online","Online"),vgp_online);
+ else snprintf(footer,sizeof footer,"%s",TR("Left/Right: tabs","Esquerda/Direita: abas"));
+ ui_text_clip(x+12,VGP_BOTTOM+5,FS_TINY,COL_TEXT_MUTED,footer,w-24);
+ ui_text_clip(x+12,SCREEN_H-21,FS_TINY,COL_TEXT_MUTED,TR("Square: refresh | R/O: close","Quadrado: atualizar | R/O: fechar"),w-24);
 }
