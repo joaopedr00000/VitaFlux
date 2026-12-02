@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <math.h>
 #include "fluxer.h"
 #include "port.h"
 #include "auth/tokenstore.h"
@@ -120,20 +121,14 @@ static void open_channel(void){const char *id=field(json_array_get(channels,ci),
 static void send_msg(const char *msg){if(!vf_id(channelid)||!*msg)return;char p[128];snprintf(p,sizeof p,"/v1/channels/%s/messages",channelid);json_t *b=json_pack("{s:s,s:{s:[]}}","content",msg,"allowed_mentions","parse");if(!b)return;json_t *j=vf_request(&s,"POST",p,b,1);json_decref(b);if(!j){err("Send failed; not retried");return;}json_decref(j);refresh();}
 static const char *ch_name(json_t *c){const char *name=field(c,"name");if(*name)return name;name=field(json_array_get(json_object_get(c,"recipients"),0),"username");return *name?name:"Direct message";}
 static void draw_brand_splash(void){
- vita2d_texture *logo=vita2d_load_PNG_file("app0:data/brand/home.png");
+ vita2d_texture *logo=vita2d_load_PNG_file("app0:sce_sys/pic0.png");
  unsigned long long start=clock_ms();
  do{
-  unsigned elapsed=(unsigned)(clock_ms()-start);
-  vita2d_start_drawing();vita2d_clear_screen();ui_rect(0,0,960,544,COL_CHAT);
-  if(logo)vita2d_draw_texture_scale(logo,416,102,1.0f,1.0f);
-  ui_text_bold(386,246,FS_TITLE,COL_TEXT_BRIGHT,"VitaFlux");
-  ui_text_bold(318,298,FS_HEADER,COL_BLURPLE,"CangaçoDev BR");
-  ui_text_clip(220,350,FS_BODY,COL_TEXT_MUTED,TR("Independent client for Fluxer","Cliente independente para Fluxer"),650);
-  ui_text_clip(220,389,FS_SMALL,COL_TEXT_MUTED,"Fluxer and logo: Fluxer Platform AB",650);
-  ui_rounded_rect(320,452,320,6,3,COL_ELEVATED);
-  ui_rounded_rect(320,452,elapsed<1500?(int)(320*elapsed/1500):320,6,3,COL_BLURPLE);
+  vita2d_start_drawing();vita2d_clear_screen();ui_rect(0,0,960,544,RGBA8(0,0,0,255));
+  if(logo)vita2d_draw_texture(logo,0,0);
+  else ui_text_bold(386,246,FS_TITLE,COL_TEXT_BRIGHT,"Fluxer");
   vita2d_end_drawing();vita2d_swap_buffers();sceKernelDelayThread(16000);
- }while(clock_ms()-start<1500);
+ }while(clock_ms()-start<900);
  vita2d_wait_rendering_done();if(logo)vita2d_free_texture(logo);
 }
 static void draw_handoff_qr(void){
@@ -145,6 +140,43 @@ static void draw_handoff_qr(void){
   ui_text_clip(655,349,FS_TINY,COL_TEXT_MUTED,TR("Scan to approve","Escaneie para aprovar"),150);
  }
 }
+/* Loading artwork is static; never pre-render account information. */
+extern void vf_loading_avatar(int cx,int cy,int r,const char *url,const char *name);
+static vita2d_texture *vf_loading_bg;
+static int vf_loading_tried;
+static void vf_loading_release(void){
+ if(vf_loading_bg){vita2d_wait_rendering_done();vita2d_free_texture(vf_loading_bg);vf_loading_bg=NULL;}
+ vf_loading_tried=0;
+}
+static void vf_loading_draw(void){
+ const unsigned navy=RGBA8(14,16,25,255),panel=RGBA8(29,28,32,255),accent=RGBA8(111,120,255,255);
+ const unsigned light=RGBA8(240,240,245,255),muted=RGBA8(159,160,175,255);
+ if(!vf_loading_tried){vf_loading_tried=1;vf_loading_bg=vita2d_load_PNG_file("app0:data/brand/loading.png");}
+ if(vf_loading_bg)vita2d_draw_texture(vf_loading_bg,0,0);
+ else{ui_rect(0,0,960,544,navy);ui_rect(20,72,920,414,panel);ui_text_bold(20,30,30,light,"Fluxer");}
+ char uid[24],nm[96],av[40],url[256]="";
+ store_lock();snprintf(uid,sizeof uid,"%s",store_me_id());snprintf(nm,sizeof nm,"%s",store_me_name());snprintf(av,sizeof av,"%s",store_me_avatar());store_unlock();
+ int valid=vf_id(uid);
+ if(valid&&av[0]){const char *hash=av;if(!strncmp(hash,"a_",2))hash+=2;snprintf(url,sizeof url,"https://fluxerusercontent.com/avatars/%s/%s.webp?size=128",uid,hash);}
+ vita2d_draw_fill_circle(480,212,60,accent);vita2d_draw_fill_circle(480,212,56,panel);
+ if(valid&&url[0])vf_loading_avatar(480,212,52,url,nm);
+ else{
+  vita2d_draw_fill_circle(480,212,52,RGBA8(70,68,163,255));
+  vita2d_draw_fill_circle(480,199,17,light);
+  for(int dy=10;dy<=48;dy++){float cap=sqrtf(52.0f*52.0f-dy*dy);float body=sqrtf(fmaxf(0.0f,40.0f*40.0f-(dy-50.0f)*(dy-50.0f)));int half=(int)fminf(cap,body);if(half>0)ui_rect(480-half,212+dy,2*half,1,light);}
+ }
+ const char *title=valid&&nm[0]?nm:TR("Loading account...","Carregando conta...");
+ int tw=ui_text_bold_w(26,title);if(tw>840)tw=840;
+ ui_text_bold_clip((960-tw)/2,292,26,light,title,840);
+ if(valid){int iw=ui_text_w(16,uid)+54;if(iw<160)iw=160;if(iw>500)iw=500;int x=(960-iw)/2;ui_rounded_rect(x,334,iw,30,15,RGBA8(44,43,53,255));ui_text_bold(x+14,341,13,accent,"ID");ui_text_clip(x+38,339,16,light,uid,iw-48);}
+ unsigned phase=(unsigned)((clock_ms()/65)%24);
+ for(unsigned i=0;i<24;i++){float a=(float)i*6.28318530718f/24.0f;unsigned trail=(phase+24-i)%24;unsigned c=trail<7?RGBA8(111-trail*7,120-trail*8,255-trail*15,255):RGBA8(48,49,67,255);vita2d_draw_fill_circle(905+13*cosf(a),45+13*sinf(a),1.9f,c);}
+ const char *brand="CangaçoDev";const char *presents=TR(" Presents: "," Apresenta: ");
+ int x=24;ui_text_bold(x,507,15,light,brand);x+=ui_text_bold_w(15,brand);ui_text(x,507,15,muted,presents);x+=ui_text_w(15,presents);ui_text_bold(x,507,15,accent,"VitaFlux");
+ const char *copyright=TR("© 2026 Fluxer. All rights reserved.","© 2026 Fluxer. Todos os direitos reservados.");
+ int cw=ui_text_w(14,copyright);if(cw>580)cw=580;ui_text_clip(936-cw,508,14,muted,copyright,cw);
+ ui_prime_glyphs();
+}
 static void draw(void){
  static unsigned frames=0;static int was_ready=0;
  if(stage==2){
@@ -153,20 +185,9 @@ static void draw(void){
   unsigned n=++frames;int trace=n<=4||(console_perf_logging()&&n%120==0);
   if(trace)console_logf("[gpu] frame=%u begin",n);
   vita2d_wait_rendering_done();
+  if(ready&&vf_loading_tried)vf_loading_release();
   vita2d_set_clear_color(COL_CHAT);vita2d_start_drawing();vita2d_clear_screen();
-  if(!ready){
-   char uid[24],nm[96],av[40],url[256];store_lock();
-   snprintf(uid,sizeof uid,"%s",store_me_id());snprintf(nm,sizeof nm,"%s",store_me_name());snprintf(av,sizeof av,"%s",store_me_avatar());store_unlock();
-   ui_rounded_rect(180,102,600,330,18,COL_ELEVATED);
-   vita2d_texture *tex=NULL;int valid=vf_id(uid);
-   if(valid&&av[0]){const char *hash=av;if(!strncmp(hash,"a_",2))hash+=2;snprintf(url,sizeof url,"https://fluxerusercontent.com/avatars/%s/%s.webp?size=128",uid,hash);tex=imagecache_get(url);}
-   if(tex){unsigned w=vita2d_texture_get_width(tex),h=vita2d_texture_get_height(tex);if(w&&h)vita2d_draw_texture_scale(tex,416,136,128.0f/w,128.0f/h);}
-   else ui_avatar_placeholder(480,200,58,nm[0]?nm:"F",COL_BLURPLE);
-   ui_text_bold_clip(204,280,FS_TITLE,COL_TEXT_BRIGHT,nm[0]?nm:"VitaFlux",552);
-   if(valid)ui_text_clip(204,323,FS_SMALL,COL_TEXT_MUTED,uid,552);
-   ui_text_clip(204,364,FS_BODY,COL_TEXT_MUTED,TR("Loading communities and channels...","Carregando comunidades e canais..."),552);
-   int progress=(int)((clock_ms()/10)%480);ui_rounded_rect(240,404,480,6,3,COL_CHAT);ui_rounded_rect(240+progress%432,404,48,6,3,COL_BLURPLE);ui_prime_glyphs();
-  }
+  if(!ready)vf_loading_draw();
   else if(browser_video_modal_active())browser_video_modal_draw();else browser_draw();
   if(g_settings.perf_overlay&&perf_overlay[0]){ui_rect(0,0,960,22,COL_ELEVATED);ui_text_clip(6,2,FS_TINY,COL_TEXT_BRIGHT,perf_overlay,948);}
   if(vf_log_health()<0){ui_rect(0,0,960,24,COL_RED);ui_text_clip(8,3,FS_TINY,COL_WHITE,"LOG WRITE FAILED - Settings > Diagnostics",944);}
