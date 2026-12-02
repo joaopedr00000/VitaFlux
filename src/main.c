@@ -249,7 +249,8 @@ int main(void){
  if(vf_loading_pending()){imagecache_pump();draw();sceKernelDelayThread(16000);continue;}
  if(remember_account&&tokenstore_unlocked()){char uid[24],nm[96],av[40];store_lock();snprintf(uid,sizeof uid,"%s",store_me_id());snprintf(nm,sizeof nm,"%s",store_me_name());snprintf(av,sizeof av,"%s",store_me_avatar());store_unlock();if(vf_id(uid)){remember_account=0;tokenstore_save_account(s.token,nm,uid,av);}}
  voice_audio_ptt_set(!inlinekbd_active()&&!browser_video_modal_active()&&voice_active()&&(p.buttons&SCE_CTRL_SELECT));
- sounds_ring(voice_incoming(NULL));sounds_ringback(voice_outgoing_waiting());
+ extern int vf_incoming_silent(void);
+ sounds_ring(voice_incoming(NULL)&&!vf_incoming_silent());sounds_ringback(voice_outgoing_waiting());
  browser_gpu_maintenance();imagecache_pump();
  SceTouchData t={0};int touch=sceTouchPeek(SCE_TOUCH_PORT_FRONT,&t,1)>0&&t.reportNum>0;
  if(browser_video_modal_active()){
