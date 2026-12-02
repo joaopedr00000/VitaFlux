@@ -40,6 +40,7 @@ vita_create_vpk(VitaFlux.vpk VFLX00001 eboot.bin VERSION "${VF_APP_VERSION}" NAM
  FILE sce_sys/livearea/contents/startup.png sce_sys/livearea/contents/startup.png
  FILE sce_sys/livearea/contents/template.xml sce_sys/livearea/contents/template.xml
  FILE sce_sys/icon0.png data/brand/home.png
+ FILE assets/generated/loading.png data/brand/loading.png
  FILE assets/avatars/rounded/0.png data/avatars/0.png
  FILE assets/avatars/rounded/1.png data/avatars/1.png
  FILE assets/avatars/rounded/2.png data/avatars/2.png
