@@ -3,6 +3,9 @@
 int main(void){
  unsigned w,h;
  assert(vf_video_fit(1920,1080,&w,&h)&&w==640&&h==360);
+ assert(vf_video_fit_at(1920,1080,480,&w,&h)&&w==854&&h==480);
+ assert(vf_video_fit_at(1280,720,240,&w,&h)&&w==426&&h==239);
+ assert(vf_video_fit_at(320,240,480,&w,&h)&&w==320&&h==240);
  assert(vf_video_fit(1280,720,&w,&h)&&w==640&&h==360);
  assert(vf_video_fit(640,480,&w,&h)&&w==480&&h==360);
  assert(vf_video_fit(360,640,&w,&h)&&w==202&&h==360);

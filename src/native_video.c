@@ -31,6 +31,10 @@
 static int watching,wanted,active,device,session,cam_stop,cam_track=-1;
 static unsigned epoch,rx_frames,rx_drops,tx_frames;
 static int modal_visible;
+static unsigned quality=360;
+static int stream_gain=100;
+unsigned vf_video_quality(void){return L(&quality);}
+int vf_video_stream_gain(void){return L(&stream_gain);}
 static vf_video_list roster;
 static SceUID mux=-1,cam_thread=-1;
 static int rx_track=-1,rx_pt=-1;
@@ -63,6 +67,9 @@ void vf_video_roster(const vf_video_item *items,unsigned n){
 void vf_video_selected(char sid[128]){
  sid[0]=0;if(lock_video()){if(L(&watching))memcpy(sid,roster.selected,128);unlock_video();}
 }
+void vf_video_stream_audio_user(char uid[24]){
+ uid[0]=0;if(lock_video()){int i=vf_video_find(&roster,roster.selected);if(L(&watching)&&i>=0&&roster.items[i].source==3)snprintf(uid,24,"%s",roster.items[i].uid);unlock_video();}
+}
 int vf_video_user_on(const char *uid){
  int found=0;if(lock_video()){found=vf_video_find_user(&roster,uid)>=0;unlock_video();}return found;
 }
@@ -92,7 +99,7 @@ void vf_video_track(const char *sid,int tr,int pt){
 }
 void vf_video_begin(void){
  if(mux<0)mux=sceKernelCreateMutex("vf_video",0,0,NULL);
- S(&wanted,0);S(&active,0);S(&device,!!g_settings.camera_device);S(&modal_visible,0);S(&rx_frames,0);S(&rx_drops,0);S(&tx_frames,0);
+ S(&quality,360);S(&stream_gain,100);S(&wanted,0);S(&active,0);S(&device,!!g_settings.camera_device);S(&modal_visible,0);S(&rx_frames,0);S(&rx_drops,0);S(&tx_frames,0);
  if(lock_video()){stop_rx_locked();drop_preview_locked();memset(&roster,0,sizeof roster);unlock_video();}S(&session,1);
 }
 void vf_video_packet(int tr,const char *p,int n,void *arg){
@@ -193,7 +200,7 @@ static int decode(decoder *d,unsigned char *au,size_t n){
  SceAvcdecPicture *pp=&pic;SceAvcdecArrayPicture arr={0};arr.numOfElm=1;arr.pPicture=&pp;
  int rc=sceAvcdecDecode(&d->ctrl,&a,&arr);if(rc<0||!arr.numOfOutput)return rc<0?rc:0;
  unsigned sw=d->source.w,sh=d->source.h,pitch=pic.frame.framePitch;
- unsigned w,h;if(!vf_video_fit(sw,sh,&w,&h)||pitch!=d->source.coded_w||d->source.left+sw>pitch||d->source.top+sh>d->source.coded_h)return -1;
+ unsigned w,h;if(!vf_video_fit_at(sw,sh,vf_video_quality(),&w,&h)||pitch!=d->source.coded_w||d->source.left+sw>pitch||d->source.top+sh>d->source.coded_h)return -1;
  unsigned long long now=sceKernelGetProcessTimeWide();
  /* Decode all reference frames; throttle presentation rather than dropping
     compressed P-frames merely to limit the display frame rate. */
@@ -209,7 +216,7 @@ static void video_modal(const char *initial_uid){
  if(!vf_native_voice_ready()||!L(&session))return;
  unsigned char *au=NULL,*local=NULL;vita2d_texture *self_tex=NULL;
  decoder d={.fb=-1,.ob=-1};unsigned gen=~0u,shown=0,errors=0,last_shown=0,fps=0,local_serial=~0u;uint64_t sample=sceKernelGetProcessTimeWide();int blocked=0,sel=0,offset=0;vf_sps_size source={0};
- vf_video_list list;char focus_sid[128]="",name[80]="",av[40]="";
+ vf_video_list list;char focus_sid[128]="",name[80]="",av[40]="";unsigned drop_sample=L(&rx_drops);unsigned long long quality_at=sceKernelGetProcessTimeWide();
  S(&modal_visible,1);select_video(NULL);snapshot_list(&list);
  int first=vf_video_find_user(&list,initial_uid);
  if(first>=0&&select_video(list.items[first].sid)){snprintf(focus_sid,sizeof focus_sid,"%s",list.items[first].sid);sel=first;}
@@ -228,6 +235,13 @@ static void video_modal(const char *initial_uid){
   if(press&SCE_CTRL_CIRCLE){
    if(!focused)break;
    select_video(NULL);focus_sid[0]=0;focused=0;decoder_close(&d);free(au);au=NULL;gen=~0u;blocked=0;memset(&source,0,sizeof source);
+  }
+  if(focused){
+   if(press&SCE_CTRL_LTRIGGER){S(&quality,360);quality_at=sceKernelGetProcessTimeWide();drop_sample=L(&rx_drops);}
+   if(press&SCE_CTRL_RTRIGGER){S(&quality,480);quality_at=sceKernelGetProcessTimeWide();drop_sample=L(&rx_drops);}
+   if(press&SCE_CTRL_UP){int v=L(&stream_gain);S(&stream_gain,v<190?v+10:200);}
+   if(press&SCE_CTRL_DOWN){int v=L(&stream_gain);S(&stream_gain,v>10?v-10:0);}
+   if(sceKernelGetProcessTimeWide()-quality_at>=5000000ull){unsigned drops=L(&rx_drops);if(drops-drop_sample>=12){unsigned q=L(&quality);S(&quality,q==480?360:240);}drop_sample=drops;quality_at=sceKernelGetProcessTimeWide();}
   }
   if(press&SCE_CTRL_SQUARE){S(&wanted,!L(&wanted));if(!L(&wanted)&&lock_video()){drop_preview_locked();unlock_video();}}
   if(press&SCE_CTRL_TRIANGLE){S(&device,!L(&device));if(lock_video()){drop_preview_locked();unlock_video();}}
@@ -273,12 +287,13 @@ static void video_modal(const char *initial_uid){
    }
   }
   vita2d_start_drawing();vita2d_clear_screen();ui_rect(0,0,960,544,COL_CHAT);
-  ui_text_bold(16,10,FS_TITLE,COL_TEXT_BRIGHT,focused?TR("Live video | 360p30","Vídeo ao vivo | 360p30"):TR("Cameras and streams","Câmeras e transmissões"));
+  char title[96];snprintf(title,sizeof title,"%s | %up30",TR("Live video","Vídeo ao vivo"),vf_video_quality());
+  ui_text_bold(16,10,FS_TITLE,COL_TEXT_BRIGHT,focused?title:TR("Cameras and streams","Câmeras e transmissões"));
   if(focused){
    if(d.tex){float scale=940.0f/d.w;if(390.0f/d.h<scale)scale=390.0f/d.h;vita2d_draw_texture_scale(d.tex,(960-d.w*scale)/2,45+(390-d.h*scale)/2,scale,scale);}
    else ui_text_clip(24,220,FS_BODY,COL_TEXT_MUTED,blocked?TR("Unsupported H.264 source","Fonte H.264 incompatível"):TR("Waiting for selected video","Aguardando vídeo selecionado"),910);
   }else if(list.count){
-   ui_text_clip(24,46,FS_SMALL,COL_TEXT_MUTED,TR("Select one camera. Other videos are not received.","Selecione uma câmera. Os outros vídeos não são recebidos."),912);
+   ui_text_clip(24,46,FS_SMALL,COL_TEXT_MUTED,TR("Select a screen share or camera. One video at a time.","Selecione uma transmissão ou câmera. Um vídeo por vez."),912);
    for(int i=offset;i<(int)list.count&&i<offset+6;i++){
     int y=76+(i-offset)*61;vf_video_item *it=&list.items[i];name[0]=av[0]=0;
     if(it->uid[0]){store_lock();store_user_identity(it->uid,name,av);store_unlock();}
@@ -287,7 +302,7 @@ static void video_modal(const char *initial_uid){
     ui_rounded_rect(36,y+10,58,35,7,COL_CHAT);ui_text_bold_clip(46,y+17,FS_TINY,COL_GREEN,it->source==3?"LIVE":"CAM",45);
     ui_text_bold_clip(112,y+8,FS_BODY,COL_TEXT_BRIGHT,name,620);
     ui_text_clip(112,y+30,FS_TINY,COL_TEXT_MUTED,it->source==3?TR("Screen share active","Transmissão ativa"):TR("Camera on","Câmera ligada"),620);
-    ui_text_clip(786,y+18,FS_SMALL,COL_TEXT_BRIGHT,TR("Watch >","Assistir >"),138);
+    ui_text_clip(786,y+18,FS_SMALL,COL_TEXT_BRIGHT,(it->source==3?TR("Watch stream >","Assistir live >"):TR("Watch >","Assistir >")),138);
    }
   }else if(self_tex){
    vita2d_draw_texture_scale(self_tex,240,68,3.0f,3.0f);
@@ -296,7 +311,7 @@ static void video_modal(const char *initial_uid){
    ui_text_clip(24,220,FS_BODY,COL_TEXT_MUTED,L(&wanted)?TR("Starting camera...","Iniciando câmera..."):TR("No remote cameras. Square: turn your camera on.","Nenhuma câmera remota. Quadrado: ligue sua câmera."),912);
   }
   uint64_t t=sceKernelGetProcessTimeWide();if(t-sample>=1000000){fps=(unsigned)((shown-last_shown)*1000000ull/(t-sample));last_shown=shown;sample=t;}
-  char info[192];snprintf(info,sizeof info,"360p30 | %ux%u > %dx%d %u fps | %u remote | CAM %s",source.w,source.h,d.w,d.h,fps,list.count,L(&active)?(L(&device)?"REAR":"FRONT"):L(&wanted)?"STARTING":"OFF");
+  char info[192];snprintf(info,sizeof info,"%up30 | %ux%u > %dx%d %u fps | L/R: 360/480 | Up/Down: %d%%",vf_video_quality(),source.w,source.h,d.w,d.h,fps,vf_video_stream_gain());
   ui_text_clip(16,454,FS_TINY,COL_TEXT_MUTED,info,930);
   const char *labels[]={L(&wanted)?TR("Square: Camera off","Quadrado: Desligar"):TR("Square: Camera on","Quadrado: Ligar"),TR("Triangle: Switch","Triângulo: Trocar"),focused?TR("Back to list","Voltar à lista"):TR("X: Watch","X: Assistir"),TR("O: Back","O: Voltar")};
   for(int i=0;i<4;i++){ui_rounded_rect(i*240+4,474,232,60,8,COL_ELEVATED);ui_text_clip(i*240+12,494,FS_SMALL,COL_TEXT_BRIGHT,labels[i],216);}

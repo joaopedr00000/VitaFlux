@@ -11,8 +11,13 @@ static inline int vf_video_find(const vf_video_list *l,const char *sid){
 }
 static inline int vf_video_find_user(const vf_video_list *l,const char *uid){
  if(!uid||!*uid)return -1;
- for(unsigned i=0;i<l->count;i++)if(l->items[i].source==1&&!strcmp(l->items[i].uid,uid))return (int)i;
+ for(unsigned i=0;i<l->count;i++)if(l->items[i].source==3&&!strcmp(l->items[i].uid,uid))return (int)i;
  for(unsigned i=0;i<l->count;i++)if(!strcmp(l->items[i].uid,uid))return (int)i;
+ return -1;
+}
+static inline int vf_video_find_source(const vf_video_list *l,const char *uid,int source){
+ if(!uid||!*uid)return -1;
+ for(unsigned i=0;i<l->count;i++)if(l->items[i].source==source&&!strcmp(l->items[i].uid,uid))return (int)i;
  return -1;
 }
 static inline void vf_video_list_update(vf_video_list *l,const vf_video_item *items,unsigned n){

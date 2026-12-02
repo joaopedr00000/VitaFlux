@@ -8,13 +8,17 @@
  * All displayed textures fit the 640x360 box without upscaling. */
 #define VF_SOURCE_W 1920u
 #define VF_SOURCE_H 1088u
-static inline int vf_video_fit(unsigned w,unsigned h,unsigned *ow,unsigned *oh){
+static inline unsigned vf_view_width(unsigned height){return height==480?854u:height==240?426u:VF_VIEW_W;}
+static inline int vf_video_fit_at(unsigned w,unsigned h,unsigned height,unsigned *ow,unsigned *oh){
  if(!w||!h||w>VF_SOURCE_W||h>VF_SOURCE_H)return 0;
  unsigned a=w,b=h;
- if(a>VF_VIEW_W){b=(unsigned)((uint64_t)b*VF_VIEW_W/a);a=VF_VIEW_W;}
- if(b>VF_VIEW_H){a=(unsigned)((uint64_t)a*VF_VIEW_H/b);b=VF_VIEW_H;}
+ unsigned width=vf_view_width(height);
+ if(height!=240&&height!=360&&height!=480)height=360;
+ if(a>width){b=(unsigned)((uint64_t)b*width/a);a=width;}
+ if(b>height){a=(unsigned)((uint64_t)a*height/b);b=height;}
  *ow=a?a:1;*oh=b?b:1;return 1;
 }
+static inline int vf_video_fit(unsigned w,unsigned h,unsigned *ow,unsigned *oh){return vf_video_fit_at(w,h,VF_VIEW_H,ow,oh);}
 /* Bounded SPS parser: remove emulation prevention bytes, parse chroma and
  * cropping, and reject unsupported interlaced, non-8-bit, oversized streams. */
 typedef struct {uint8_t data[2048];size_t n,bit;int bad;} vf_sps_bits;

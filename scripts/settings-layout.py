@@ -74,6 +74,7 @@ for old,new in [
  ('setting_button(SA_DIAG_VERBOSE,cx,145,cw,48,console_verbose()?TR("Advanced diagnostics: ON","Diagnóstico avançado: ligado"):TR("Advanced diagnostics: OFF","Diagnóstico avançado: desligado"),COL_ELEVATED,COL_TEXT_BRIGHT);','vf_switch(SA_DIAG_VERBOSE,cx,145,cw,TR("Advanced diagnostics","Diagnóstico avançado"),console_verbose());'),
  ('setting_button(SA_DIAG_PERF,cx,204,cw,48,console_perf_logging()?TR("Performance logging: ON","Registro de desempenho: ligado"):TR("Performance logging: OFF","Registro de desempenho: desligado"),COL_ELEVATED,COL_TEXT_BRIGHT);','vf_switch(SA_DIAG_PERF,cx,204,cw,TR("Performance logging","Registro de desempenho"),console_perf_logging());')]:
     one(old,new)
+one("else open_settings();", "else {open_settings();settings_select_page(11);s_settings_content_focus=true;}")
 p.write_text(s)
 print("Native settings workspace installed")
 

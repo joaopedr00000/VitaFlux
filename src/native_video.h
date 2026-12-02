@@ -4,6 +4,9 @@
 void vf_video_begin(void);
 void vf_video_end(void);
 int vf_video_watching(void);
+unsigned vf_video_quality(void);
+int vf_video_stream_gain(void);
+void vf_video_stream_audio_user(char uid[24]);
 void vf_video_roster(const vf_video_item *items,unsigned n);
 void vf_video_selected(char sid[128]);
 int vf_video_user_on(const char *uid);
