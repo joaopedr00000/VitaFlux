@@ -810,3 +810,6 @@ p=root/'ui/browser.c'
 s=p.read_text()
 s+='\nvoid vf_loading_avatar(int cx,int cy,int r,const char *url,const char *name){draw_avatar(cx,cy,r,url,name,COL_BLURPLE);}\n'
 p.write_text(s)
+
+# Build the native settings workspace last, against the final port.
+exec(compile(Path('scripts/settings-layout.py').read_text(),'scripts/settings-layout.py','exec'))
