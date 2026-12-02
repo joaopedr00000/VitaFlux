@@ -25,17 +25,17 @@ one('char buf[256];\n    if (ime_get_text(TR("Bio","Biografia"), s_me_bio, buf, 
         if(vf_codepoints(buf)>320){set_toast(TR("Bio exceeds 320 characters","Biografia excede 320 caracteres"));return;}''')
 one('        console_dbgf("[ui] set bio -> %d", code);','''        set_toast(code>=200&&code<300?TR("Bio saved","Biografia salva"):TR("Could not save bio","Não foi possível salvar a biografia"));
         console_dbgf("[ui] set bio -> %d", code);''')
-one('static const int s_settings_pages[]={0,2,3,4,5,6,8,9,10,7};','static const int s_settings_pages[]={11,0,16,12,17,18,19,8,3,15,13,14,2,4,6,5,9,10,7};')
+one('static const int s_settings_pages[]={0,2,3,4,5,6,8,9,10,7};','static const int s_settings_pages[]={11,0,12,17,8,18,19,3,15,13,14,2,4,6,5,9,10,7};')
 one('static setting_hit s_setting_hits[24];','static setting_hit s_setting_hits[96];')
 one('if(s_setting_n>=24)return;','if(s_setting_n>=96)return;')
-one('static int settings_nav_index(void){for(int i=0;i<SETTINGS_PAGE_COUNT;i++)if(s_settings_pages[i]==s_settings_page)return i;return 0;}','''static int vf_nav_scroll,vf_nav_max,vf_content_max,vf_nav_count;
-static int vf_nav_pages[24],vf_nav_y[24],vf_nav_h[24];
+one('static int settings_nav_index(void){for(int i=0;i<SETTINGS_PAGE_COUNT;i++)if(s_settings_pages[i]==s_settings_page)return i;return 0;}','''static int vf_nav_scroll,vf_nav_max,vf_content_max,vf_nav_count,vf_nav_selected,vf_pending_jump;
+static int vf_nav_pages[48],vf_nav_y[48],vf_nav_h[48];
 static char vf_settings_query[96];
 static void vf_page_changed(int page);
 static void vf_settings_input(unsigned pressed,unsigned held,int ly);
 static void vf_settings_touch(int x,int y,int dy,bool tap);
 static int vf_new_action(int id);
-static int settings_nav_index(void){for(int i=0;i<vf_nav_count;i++)if(vf_nav_pages[i]==s_settings_page)return i;return 0;}''')
+static int settings_nav_index(void){for(int i=0;i<vf_nav_count;i++)if(vf_nav_pages[i]==vf_nav_selected)return i;return 0;}''')
 one('s_settings_page=page;s_settings_focus=0;s_settings_content_focus=false;s_setting_n=0;','s_settings_page=page;s_settings_focus=0;s_settings_content_focus=false;s_setting_n=0;s_set_scroll=0;vf_content_max=0;vf_page_changed(page);')
 one('    s_set_scroll=0;\n    if(s_me_loading)return;', '    s_set_scroll=0;vf_nav_scroll=0;vf_settings_query[0]=0;vf_accent_preview=-1;\n    if(s_me_loading)return;')
 a=s.index('    if(s_settings_open&&!s_accounts_open){')
@@ -76,3 +76,22 @@ for old,new in [
     one(old,new)
 p.write_text(s)
 print("Native settings workspace installed")
+
+# Append local camera preferences and preserve every byte of existing settings.
+p=Path("upstream/src/model/settings.h");s=p.read_text()
+one('    int echo_cancel;', '    int echo_cancel;\n    int camera_mirror,camera_device;')
+p.write_text(s)
+p=Path("upstream/src/model/settings.c");s=p.read_text()
+one('    g_settings.mic_sensitivity=50;', '    g_settings.mic_sensitivity=50;\n    g_settings.camera_mirror=1;g_settings.camera_device=0;')
+one('r == (int)sizeof s ||', 'r == (int)sizeof s || r == (int)offsetof(app_settings,camera_mirror) ||')
+one('    theme_apply_all();','    g_settings.camera_mirror=!!g_settings.camera_mirror;g_settings.camera_device=!!g_settings.camera_device;\n    theme_apply_all();')
+p.write_text(s)
+p=Path("upstream/src/ui/camera.c");s=p.read_text()
+one('static void lab_convert(vita2d_texture *tex,const unsigned char *src){','static void lab_convert(vita2d_texture *tex,const unsigned char *src,int mirror){')
+one('        int c=(int)src[y*LAB_W+x]-16;','        int sx=mirror?LAB_W-1-x:x;\n        int c=(int)src[y*LAB_W+sx]-16;')
+one('src[LAB_Y+(y/2)*(LAB_W/2)+x/2]','src[LAB_Y+(y/2)*(LAB_W/2)+sx/2]')
+one('src[LAB_Y+LAB_U+(y/2)*(LAB_W/2)+x/2]','src[LAB_Y+LAB_U+(y/2)*(LAB_W/2)+sx/2]')
+one('int dev=SCE_CAMERA_DEVICE_FRONT,opened=0,started=0','int dev=g_settings.camera_device?SCE_CAMERA_DEVICE_BACK:SCE_CAMERA_DEVICE_FRONT,opened=0,started=0')
+one('lab_convert(tex,raw);','lab_convert(tex,raw,g_settings.camera_mirror&&dev==SCE_CAMERA_DEVICE_FRONT);')
+s=s.replace('TR("Circle: return to call","Círculo: voltar à chamada")','TR("Circle: return","Círculo: voltar")')
+p.write_text(s)

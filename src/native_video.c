@@ -92,7 +92,7 @@ void vf_video_track(const char *sid,int tr,int pt){
 }
 void vf_video_begin(void){
  if(mux<0)mux=sceKernelCreateMutex("vf_video",0,0,NULL);
- S(&wanted,0);S(&active,0);S(&device,0);S(&modal_visible,0);S(&rx_frames,0);S(&rx_drops,0);S(&tx_frames,0);
+ S(&wanted,0);S(&active,0);S(&device,!!g_settings.camera_device);S(&modal_visible,0);S(&rx_frames,0);S(&rx_drops,0);S(&tx_frames,0);
  if(lock_video()){stop_rx_locked();drop_preview_locked();memset(&roster,0,sizeof roster);unlock_video();}S(&session,1);
 }
 void vf_video_packet(int tr,const char *p,int n,void *arg){
@@ -265,7 +265,7 @@ static void video_modal(const char *initial_uid){
     if(self_tex){
      vita2d_wait_rendering_done();unsigned char *dst=vita2d_texture_get_datap(self_tex);unsigned stride=vita2d_texture_get_stride(self_tex);
      for(unsigned y=0;y<PH;y++)for(unsigned x=0;x<PW;x++){
-      unsigned sx=L(&device)?x:PW-1-x;int c=(int)local[y*PW+sx]-16,u=(int)local[PY+(y/2)*(PW/2)+sx/2]-128,v=(int)local[PY+PY/4+(y/2)*(PW/2)+sx/2]-128;if(c<0)c=0;
+      unsigned sx=(L(&device)||!g_settings.camera_mirror)?x:PW-1-x;int c=(int)local[y*PW+sx]-16,u=(int)local[PY+(y/2)*(PW/2)+sx/2]-128,v=(int)local[PY+PY/4+(y/2)*(PW/2)+sx/2]-128;if(c<0)c=0;
       int rgb[3]={(298*c+409*v+128)>>8,(298*c-100*u-208*v+128)>>8,(298*c+516*u+128)>>8};
       unsigned char *p=dst+y*stride+x*4;for(int k=0;k<3;k++)p[k]=(unsigned char)(rgb[k]<0?0:rgb[k]>255?255:rgb[k]);p[3]=255;
      }

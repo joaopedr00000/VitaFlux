@@ -1,6 +1,7 @@
 /* REST adapter for the original ThePurpleChat browser ABI. No Discord transport. */
 #include "fluxer.h"
 #include "settings_extra.h"
+#include "settings_rules.h"
 #include "api/discord.h"
 #include "model/store.h"
 #include "ui/browser.h"
@@ -380,11 +381,8 @@ int vf_remote_settings(int field,int op,int value,int *out){
  if(!json_is_object(j)||rc!=200){if(j)json_decref(j);return rc==200?-1:rc;}
  if(field>=0){
   if(field>=VF_PREF_N||vf_pref_value(j,field)<0){json_decref(j);return -1;}
-  int current=vf_pref_value(j,field),next=value;
-  if(op==1)next=current^value; /* toggle specific bit */
-  else if(op==2)next=(current&32)|value; /* call source, preserve silent */
-  else if(op==3)next=!current;
-  if((field==0&&next>2)||(field==1&&(next&~7))||(field==4&&(next&~63))||(field==5&&(next&~31))||(field>=7&&next>(field==9?1:2))||next<0){json_decref(j);return -1;}
+  int current=vf_pref_value(j,field),next=vf_settings_next_flags(field,op,value,current);
+  if(next<0){json_decref(j);return -1;}
   json_t *b=json_object();if(!b){json_decref(j);return -1;}
   json_t *v=(field==2||field==3||field==6)?json_boolean(next):json_integer(next);
   if(json_object_set_new(b,vf_pref_keys[field],v)<0){json_decref(b);json_decref(j);return -1;}
