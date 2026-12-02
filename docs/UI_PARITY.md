@@ -89,3 +89,6 @@ The following features are intentionally **out of scope for future VitaFlux buil
 - Streamer/privacy mode for screen sharing.
 
 Do not schedule these features in subsequent builds unless the project owner explicitly revises this decision. Keep already implemented functionality, account safety and local security intact. Prioritize stability, performance, usability and tests of supported functions. This documentation-only decision does not change the executable, version or existing releases.
+
+## 01.40 — contextual R and server member list
+R, notification shortcut and member header open the contextual guild panel in a guild, or the original friends/personal inbox in DMs. The new guild view consumes Fluxer Gateway Lazy Request (op 14) GUILD_MEMBER_LIST_UPDATE SYNC windows 0–99 and 100–199: server group IDs/counts/order, member presence and bot identity; resolves role names/colors and owner from guild REST endpoints. No invented staff/BOT group. Bounded list, explicit refresh. Mention tab uses the recent mentions endpoint with role/everyone mentions enabled, filters to accessible channels in the selected guild, and opens the specific message using existing around-message navigation. Up to four pages / 64 entries; no claim of exhaustive history. Existing call modal controls unchanged. Experimental build; hardware/API integration tests pending.

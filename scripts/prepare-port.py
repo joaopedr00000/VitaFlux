@@ -813,3 +813,25 @@ p.write_text(s)
 
 # Build the native settings workspace last, against the final port.
 exec(compile(Path('scripts/settings-layout.py').read_text(),'scripts/settings-layout.py','exec'))
+
+
+# Contextual right shoulder panel. Apply after all legacy UI transformations.
+p=Path("upstream/src/ui/browser.c")
+s=p.read_text()
+def gp_replace(old,new):
+    global s
+    if s.count(old)!=1: raise SystemExit("guild panel anchor mismatch: "+old[:120])
+    s=s.replace(old,new,1)
+a=s.index('static void nd_scan(void){')
+s=s[:a]+Path('src/guild_panel.inc').read_text()+"\n"+s[a:]
+# Personal notifications are DM-only; server mentions use the dedicated endpoint.
+gp_replace('for(int i=0;i<n&&inbox_n<512;i++)for(int j=0;j<gs[i].channel_count&&inbox_n<512;j++)inbox_add(&gs[i].channels[j],gs[i].name);','if(s_inbox_mode==2)for(int i=0;i<n&&inbox_n<512;i++)for(int j=0;j<gs[i].channel_count&&inbox_n<512;j++)inbox_add(&gs[i].channels[j],gs[i].name);')
+gp_replace('if (pressed & SCE_CTRL_RTRIGGER) {inbox_open(1);return;}','if (pressed & SCE_CTRL_RTRIGGER) {vgp_context_open();return;}')
+gp_replace('if(s_inbox_mode==1){notification_input(pressed);return;}','if(s_inbox_mode==3){vgp_input(pressed,ly);return;}\n    if(s_inbox_mode==1){notification_input(pressed);return;}')
+gp_replace('if(s_inbox_mode==1){notification_touch(x,y,dy,tap);return;}','if(s_inbox_mode==3){vgp_touch(x,y,dy,tap);return;}\n    if(s_inbox_mode==1){notification_touch(x,y,dy,tap);return;}')
+gp_replace('if(s_inbox_mode==2){draw_inbox();draw_toast();return;}','if(s_inbox_mode==3){vgp_draw();draw_toast();return;}\n    if(s_inbox_mode==2){draw_inbox();draw_toast();return;}')
+gp_replace('else if(action==3)inbox_open(1);','else if(action==3)vgp_context_open();')
+gp_replace('if(y<TOPBAR_H&&s_notify_r[2]&&x>=s_notify_r[0]&&x<s_notify_r[0]+s_notify_r[2]){inbox_open(1);return;}','if(y<TOPBAR_H&&s_notify_r[2]&&x>=s_notify_r[0]&&x<s_notify_r[0]+s_notify_r[2]){vgp_context_open();return;}')
+gp_replace('s_members_collapsed = !s_members_collapsed; return;','vgp_context_open(); return;')
+p.write_text(s)
+print("Contextual guild panel installed")

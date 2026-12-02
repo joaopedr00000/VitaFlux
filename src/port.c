@@ -1,5 +1,6 @@
 /* REST adapter for the original ThePurpleChat browser ABI. No Discord transport. */
 #include "fluxer.h"
+#include "guild_panel.h"
 #include "settings_extra.h"
 #include "settings_rules.h"
 #include "api/discord.h"
@@ -467,6 +468,40 @@ int discord_member_role(const char *g,const char *u,const char *role,int add,con
 static SceUID gw_thread=-1,gw_commands=-1;
 static int gw_run,gw_auth_bad,gw_state,gw_presence_dirty,gw_custom_dirty,gw_members_dirty;
 static char gw_status_value[16]="online",gw_custom[129],gw_member_guild[24],gw_member_channel[24];
+/* Authoritative member list, bounded to two server-supplied SYNC windows.
+ * The Gateway owns the role metadata; the store mutex protects published rows. */
+static vf_guild_row gp_rows[VF_GUILD_ROWS];
+static char gp_user[24],gp_guild[24],gp_channel[24],gp_owner[24];
+static char gp_pending_guild[24],gp_pending_channel[24];
+static int gp_dirty,gp_ready,gp_total,gp_online;
+static json_t *gp_roles;
+int vf_guild_panel_request(const char *gid,const char *cid){
+ if(gw_commands<0||!vf_id(gid)||!vf_id(cid))return 0;
+ store_lock();gp_ready=0;gp_total=gp_online=0;memset(gp_rows,0,sizeof gp_rows);
+ cp(gp_user,sizeof gp_user,store_me_id());cp(gp_guild,sizeof gp_guild,gid);cp(gp_channel,sizeof gp_channel,cid);store_unlock();
+ sceKernelLockMutex(gw_commands,1,NULL);cp(gp_pending_guild,sizeof gp_pending_guild,gid);cp(gp_pending_channel,sizeof gp_pending_channel,cid);gp_dirty=1;sceKernelUnlockMutex(gw_commands,1);return 1;
+}
+int vf_guild_panel_snapshot(const char *uid,const char *gid,const char *cid,vf_guild_row *rows,int *total,int *online){
+ int n=-1;store_lock();
+ if(gp_ready&&!strcmp(uid,gp_user)&&!strcmp(uid,store_me_id())&&!strcmp(gid,gp_guild)&&!strcmp(cid,gp_channel)){
+  n=0;for(int i=0;i<VF_GUILD_ROWS;i++)if(gp_rows[i].kind)rows[n++]=gp_rows[i];
+  *total=gp_total;*online=gp_online;
+ }store_unlock();return n;
+}
+static json_t *gp_role(const char *id){
+ size_t i;json_t *r;json_array_foreach(gp_roles,i,r)if(!strcmp(id,str(r,"id")))return r;return NULL;
+}
+static unsigned gp_color(json_t *m,const char *gid){
+ unsigned best=0;int pos=-2147483647;const char *bid="";size_t i;json_t *v;
+ json_array_foreach(json_object_get(m,"roles"),i,v){
+  const char *id=json_string_value(v);if(!id)continue;json_t *r=gp_role(id);if(!r)continue;
+  unsigned rgb=(unsigned)json_integer_value(json_object_get(r,"color"))&0xffffffu;int p=(int)json_integer_value(json_object_get(r,"position"));
+  if(rgb&&(!best||vf_role_above(p,id,pos,bid))){best=rgb;pos=p;bid=id;}
+ }
+ if(!best)best=(unsigned)json_integer_value(json_object_get(gp_role(gid),"color"))&0xffffffu;
+ return best;
+}
+
 static unsigned long long gw_now(void){return sceKernelGetProcessTimeWide()/1000ull;}
 static int ws_json(ws_client *w,json_t *j){
  if(!j)return -1;char *s=json_dumps(j,JSON_COMPACT);json_decref(j);if(!s)return -1;
@@ -474,6 +509,39 @@ static int ws_json(ws_client *w,json_t *j){
 }
 static int presence_num(const char *s){return !strcmp(s,"online")?1:!strcmp(s,"idle")?2:!strcmp(s,"dnd")?3:0;}
 static void apply_presence(json_t *d){const char *id=str(json_object_get(d,"user"),"id");if(!vf_id(id))id=str(d,"user_id");if(!vf_id(id))return;store_set_presence(id,presence_num(str(d,"status")));store_set_activity(id,str(json_object_get(d,"custom_status"),"text"));}
+/* Called while holding the store lock, only on the Gateway thread. */
+static void gp_apply(json_t *d){
+ const char *gid=str(d,"guild_id"),*cid=str(d,"channel_id");
+ if(strcmp(gid,gp_guild)||strcmp(cid,gp_channel)||strcmp(gp_user,store_me_id()))return;
+ json_t *ops=json_object_get(d,"ops");size_t k;json_t *op;
+ int accepted=0;
+ json_array_foreach(ops,k,op){
+  if(strcmp(str(op,"op"),"SYNC"))continue;
+  json_t *range=json_object_get(op,"range"),*items=json_object_get(op,"items");
+  if(!json_is_integer(json_array_get(range,0))||!json_is_integer(json_array_get(range,1))||!json_is_array(items))continue;
+  int start=(int)json_integer_value(json_array_get(range,0)),end=(int)json_integer_value(json_array_get(range,1));
+  if(!vf_guild_range(start,end))continue;
+  memset(gp_rows+start,0,(size_t)(end-start+1)*sizeof *gp_rows);
+  size_t i;json_t *v;json_array_foreach(items,i,v){
+   if(i>(size_t)(end-start))break;vf_guild_row *r=&gp_rows[start+i];
+   json_t *g=json_object_get(v,"group"),*m=json_object_get(v,"member");
+   if(json_is_object(g)){
+    const char *id=str(g,"id");r->kind=1;r->count=(int)json_integer_value(json_object_get(g,"count"));if(r->count<0)r->count=0;
+    cp(r->id,sizeof r->id,id);
+    const char *label=!strcmp(id,"online")||!strcmp(id,"offline")?id:str(gp_role(id),"name");
+    cp(r->label,sizeof r->label,label);
+   }else if(json_is_object(m)){
+    json_t *u=json_object_get(m,"user"),*pr=json_object_get(m,"presence");const char *id=str(u,"id"),*nick=str(m,"nick");
+    if(!vf_id(id))continue;r->kind=2;cp(r->id,sizeof r->id,id);cp(r->label,sizeof r->label,*nick?nick:name(u));
+    cp(r->avatar,sizeof r->avatar,str(u,"avatar"));r->status=json_is_string(json_object_get(pr,"status"))?presence_num(str(pr,"status")):-1;
+    r->bot=json_is_true(json_object_get(u,"bot"));r->owner=*gp_owner&&!strcmp(id,gp_owner);r->rgb=gp_color(m,gid);
+    cp(r->activity,sizeof r->activity,str(json_object_get(pr,"custom_status"),"text"));
+    store_user_cache(id,name(u),str(u,"avatar"));if(r->status>=0)store_set_presence(id,r->status);
+   }
+  }accepted=1;
+ }
+ if(accepted){gp_total=(int)json_integer_value(json_object_get(d,"member_count"));gp_online=(int)json_integer_value(json_object_get(d,"online_count"));gp_ready=1;store_touch();}
+}
 static void read_states(json_t *arr){size_t i;json_t *x;json_array_foreach(arr,i,x){const char *id=str(x,"id"),*mid=str(x,"last_message_id");channel *c=store_find_channel(id);if(!c||!vf_id(mid))continue;cp(c->last_read_id,sizeof c->last_read_id,mid);c->unread=idcmp(c->last_message_id,mid)>0;c->mentions=(int)json_integer_value(json_object_get(x,"mention_count"));if(c->unread)store_seed_dm_unread(c,1,false);}}
 static void gw_dispatch(const char *event,json_t *d){
  if(!strcmp(event,"USER_SETTINGS_UPDATE")){json_t *flags=json_object_get(d,"incoming_call_flags");if(json_is_integer(flags))__atomic_store_n(&vf_silent_calls,(json_integer_value(flags)&32)!=0,__ATOMIC_RELEASE);}
@@ -499,6 +567,7 @@ static void gw_dispatch(const char *event,json_t *d){
  else if(!strcmp(event,"MESSAGE_DELETE_BULK")&&!strcmp(cid,store_open_channel())){size_t i;json_t *v;json_array_foreach(json_object_get(d,"ids"),i,v)if(json_is_string(v))store_delete_message(json_string_value(v));}
  else if(!strcmp(event,"MESSAGE_ACK")){const char *id=str(d,"message_id");if(vf_id(cid)&&vf_id(id))store_ack_read(cid,id);}
  else if(!strcmp(event,"CHANNEL_UPDATE")&&vf_id(mid)){channel *ch=store_find_channel(mid);if(ch){if(json_is_string(json_object_get(d,"name")))cp(ch->name,sizeof ch->name,str(d,"name"));if(json_object_get(d,"icon"))cp(ch->avatar,sizeof ch->avatar,str(d,"icon"));vf_visual_channel_note(mid,str(d,"guild_id"),d);store_touch();}}
+ else if(!strcmp(event,"GUILD_MEMBER_LIST_UPDATE"))gp_apply(d);
  else if(!strcmp(event,"PRESENCE_UPDATE")){apply_presence(d);store_touch();}
  else if(!strcmp(event,"TYPING_START")&&vf_id(cid)&&!strcmp(cid,store_open_channel())){const char *uid=str(d,"user_id");if(vf_id(uid)&&strcmp(uid,store_me_id())){char nick[80]="",avatar[40]="";store_user_identity(uid,nick,avatar);store_set_typing(cid,*nick?nick:"Someone",gw_now());}}
  else if((!strcmp(event,"CHANNEL_CREATE")||!strcmp(event,"THREAD_CREATE"))&&vf_id(mid)&&!store_find_channel(mid)){int type=(int)json_integer_value(json_object_get(d,"type"));if(type==CH_DM||type==CH_GROUP_DM)add_dm(d);else{guild *g=store_find_guild(str(d,"guild_id"));if(g){store_add_channel(g,mid,str(d,"name"),type,(int)json_integer_value(json_object_get(d,"position")),str(d,"parent_id"),str(d,"last_message_id"));vf_visual_channel_note(mid,g->id,d);channel *ch=store_find_channel(mid);if(ch)cp(ch->avatar,sizeof ch->avatar,str(d,"icon"));}}store_touch();}
@@ -514,12 +583,27 @@ static void gw_member_fetch(const char *gid,const char *cid){
   store_unlock();
  }if(j)json_decref(j);
 }
+static int gp_subscribe(ws_client *w,const char *gid,const char *cid){
+ if(!vf_id(gid)||!vf_id(cid))return 0;
+ /* Fetch authoritative names and role colours, not guessed labels. */
+ char path[96];int rc;
+ snprintf(path,sizeof path,"/v1/guilds/%s/roles",gid);
+ json_t *roles=call("GET",path,NULL,&rc);
+ if(gp_roles)json_decref(gp_roles);gp_roles=roles;
+ snprintf(path,sizeof path,"/v1/guilds/%s",gid);
+ json_t *g=call("GET",path,NULL,&rc);cp(gp_owner,sizeof gp_owner,str(g,"owner_id"));if(g)json_decref(g);
+ /* Clear stale metadata if another UI request superseded this one. */
+ store_lock();int valid=!strcmp(gid,gp_guild)&&!strcmp(cid,gp_channel)&&!strcmp(gp_user,store_me_id());store_unlock();if(!valid)return 0;
+ json_t *payload=json_pack("{s:i,s:{s:{s:{s:b,s:{s:[[i,i],[i,i]]}}}}}","op",14,"d","subscriptions",gid,"active",1,"member_list_channels",cid,0,99,100,199);
+ if(!payload)return -1;return ws_json(w,payload);
+}
 static int gw_drain(ws_client *w){
- char status[16],custom[129],gid[24],cid[24];int pd,cd,md;
- sceKernelLockMutex(gw_commands,1,NULL);pd=gw_presence_dirty;cd=gw_custom_dirty;md=gw_members_dirty;gw_presence_dirty=gw_custom_dirty=gw_members_dirty=0;cp(status,sizeof status,gw_status_value);cp(custom,sizeof custom,gw_custom);cp(gid,sizeof gid,gw_member_guild);cp(cid,sizeof cid,gw_member_channel);sceKernelUnlockMutex(gw_commands,1);
+ char status[16],custom[129],gid[24],cid[24],pg[24],pc[24];int pd,cd,md,gpd;
+ sceKernelLockMutex(gw_commands,1,NULL);pd=gw_presence_dirty;cd=gw_custom_dirty;md=gw_members_dirty;gw_presence_dirty=gw_custom_dirty=gw_members_dirty=0;cp(status,sizeof status,gw_status_value);cp(custom,sizeof custom,gw_custom);cp(gid,sizeof gid,gw_member_guild);cp(cid,sizeof cid,gw_member_channel);gpd=gp_dirty;gp_dirty=0;cp(pg,sizeof pg,gp_pending_guild);cp(pc,sizeof pc,gp_pending_channel);sceKernelUnlockMutex(gw_commands,1);
  if(pd||cd){json_t *d=json_pack("{s:s,s:b}","status",status,"mobile",1);if(!d)return -1;if(cd)json_object_set_new(d,"custom_status",*custom?json_pack("{s:s}","text",custom):json_null());if(ws_json(w,json_pack("{s:i,s:o}","op",3,"d",d))<0)return -1;}
  if(vf_voice_drain(w)<0)return -1;
  if(md)gw_member_fetch(gid,cid);
+ if(gpd&&gp_subscribe(w,pg,pc)<0)return -1;
  return 0;
 }
 static int gateway_worker(SceSize n,void *arg){
@@ -557,7 +641,7 @@ static int gateway_worker(SceSize n,void *arg){
  __atomic_store_n(&gw_ready,0,__ATOMIC_RELEASE);__atomic_store_n(&gw_state,0,__ATOMIC_RELEASE);return 0;
 }
 int gateway_start(const char *token,const char *ca){if(gw_thread>=0)return 0;if(!vf_token(token)||strcmp(token,session.token))return -1;gw_commands=sceKernelCreateMutex("vf_gw_cmd",0,0,NULL);if(gw_commands<0)return -1;__atomic_store_n(&gw_run,1,__ATOMIC_RELEASE);gw_thread=sceKernelCreateThread("vf_gateway",gateway_worker,0x65,0x100000,0,SCE_KERNEL_CPU_MASK_USER_2,NULL);if(gw_thread<0||sceKernelStartThread(gw_thread,0,NULL)<0){if(gw_thread>=0)sceKernelDeleteThread(gw_thread);gw_thread=-1;__atomic_store_n(&gw_run,0,__ATOMIC_RELEASE);return -1;}return 0;}
-void gateway_stop(void){__atomic_store_n(&gw_run,0,__ATOMIC_RELEASE);if(gw_thread>=0){sceKernelWaitThreadEnd(gw_thread,NULL,NULL);sceKernelDeleteThread(gw_thread);gw_thread=-1;}}
+void gateway_stop(void){__atomic_store_n(&gw_run,0,__ATOMIC_RELEASE);if(gw_thread>=0){sceKernelWaitThreadEnd(gw_thread,NULL,NULL);sceKernelDeleteThread(gw_thread);gw_thread=-1;}if(gp_roles){json_decref(gp_roles);gp_roles=NULL;}store_lock();gp_ready=0;gp_user[0]=gp_guild[0]=gp_channel[0]=0;memset(gp_rows,0,sizeof gp_rows);store_unlock();gp_dirty=0;}
 bool gateway_auth_failed(void){return __atomic_load_n(&gw_auth_bad,__ATOMIC_ACQUIRE)!=0;}
 const char *gateway_status(void){int s=__atomic_load_n(&gw_state,__ATOMIC_ACQUIRE);return s==2?"Fluxer Gateway connected":s==1?"Connecting Gateway":"REST fallback";}
 void gateway_request_members(const char *gid,const char *cid){if(gw_commands<0||!vf_id(gid)||!vf_id(cid))return;sceKernelLockMutex(gw_commands,1,NULL);if(strcmp(gid,gw_member_guild)||strcmp(cid,gw_member_channel)){cp(gw_member_guild,sizeof gw_member_guild,gid);cp(gw_member_channel,sizeof gw_member_channel,cid);gw_members_dirty=1;}sceKernelUnlockMutex(gw_commands,1);}
@@ -1014,4 +1098,30 @@ int vf_account_row_change(int kind,const vf_account_row *row){
  if(!row->marked&&!found&&json_array_append_new(arr,json_string(row->id))<0){json_decref(arr);json_decref(j);return -1;}
  json_decref(j);json_t *b=json_object();if(!b){json_decref(arr);return -1;}if(json_object_set_new(b,"hidden_profile_badges",arr)<0){json_decref(b);return -1;}
  return owned_body("PATCH","/v1/users/@me",b);
+}
+
+/* Recent mentions endpoint returns actual messages and applies access rules.
+ * Scope using the loaded guild channels, not arbitrary message guild metadata. */
+int vf_guild_mentions(const char *uid,const char *gid,vf_guild_mention *rows,int *partial){
+ if(!vf_id(uid)||!vf_id(gid)||!rows||!partial)return -1;
+ int n=0;char before[24]="";*partial=0;
+ for(int page=0;page<4;page++){
+  store_lock();int valid=!strcmp(uid,store_me_id())&&store_find_guild(gid)!=NULL;store_unlock();if(!valid)return -1;
+  char path[180];snprintf(path,sizeof path,"/v1/users/@me/mentions?limit=100&roles=true&everyone=true&guilds=true%s%s",before[0]?"&before=":"",before);
+  int rc;json_t *j=call("GET",path,NULL,&rc);if(rc!=200||!json_is_array(j)){if(j)json_decref(j);return -1;}
+  size_t len=json_array_size(j);if(!len){json_decref(j);return n;}
+  store_lock();if(strcmp(uid,store_me_id())){store_unlock();json_decref(j);return -1;}
+  guild *g=store_find_guild(gid);
+  size_t i;json_t *m;json_array_foreach(j,i,m){
+   const char *cid=str(m,"channel_id"),*id=str(m,"id");if(!vf_id(cid)||!vf_id(id)||!g)continue;
+   channel *c=NULL;for(int k=0;k<g->channel_count;k++)if(!strcmp(g->channels[k].id,cid)&&!g->channels[k].hidden){c=&g->channels[k];break;}
+   if(!c)continue;
+   int dup=0;for(int k=0;k<n;k++)if(!strcmp(rows[k].id,id)){dup=1;break;}if(dup)continue;
+   if(n>=VF_MENTION_ROWS){*partial=1;break;}
+   vf_guild_mention *r=&rows[n++];memset(r,0,sizeof *r);cp(r->id,sizeof r->id,id);cp(r->cid,sizeof r->cid,cid);cp(r->author,sizeof r->author,name(json_object_get(m,"author")));cp(r->channel,sizeof r->channel,c->name);cp(r->text,sizeof r->text,str(m,"content"));
+  }store_unlock();
+  const char *last=str(json_array_get(j,len-1),"id");int more=vf_id(last)&&(!before[0]||idcmp(last,before)<0);if(more)cp(before,sizeof before,last);json_decref(j);
+  if(n>=VF_MENTION_ROWS){*partial=1;return n;}if(!more)return n;
+ }
+ *partial=1;return n;
 }

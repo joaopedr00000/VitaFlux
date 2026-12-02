@@ -37,6 +37,7 @@ jobs:
       - run: cc -std=c11 -Wall -Wextra -Werror -Isrc tests/test_video_selection.c -o /tmp/test-video-selection && /tmp/test-video-selection
       - run: cc -std=c11 -Wall -Wextra -Werror -Isrc tests/test_expressions.c -o /tmp/test-expressions && /tmp/test-expressions
       - run: cc -std=c11 -Wall -Wextra -Werror -Isrc tests/test_settings_rules.c -o /tmp/test-settings && /tmp/test-settings
+      - run: cc -std=c11 -Wall -Wextra -Werror -Isrc tests/test_guild_panel.c -o /tmp/test-guild-panel && /tmp/test-guild-panel
       - run: cc -std=c11 -Wall -Wextra -Isrc -c src/media/mp4.c -o /tmp/vf-mp4.o
   vita-build:
     needs: host-tests
@@ -91,7 +92,7 @@ jobs:
           unzip -p build/VitaFlux.vpk data/brand/splash.png | cmp - sce_sys/pic0.png
           for p in bg137.png startup137.png; do unzip -p build/VitaFlux.vpk sce_sys/livearea/contents/$p | cmp - sce_sys/livearea/contents/$p; done
           arm_build_id="${GITHUB_SHA:0:12}"
-          strings build/vitaflux | grep -F "VitaFlux 01.39 / $arm_build_id"
+          strings build/vitaflux | grep -F "VitaFlux 01.40 / $arm_build_id"
           (cd build && sha256sum VitaFlux.vpk > VitaFlux.vpk.sha256)
       - uses: actions/upload-artifact@v4
         if: failure()
@@ -101,22 +102,22 @@ jobs:
           if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         with:
-          name: VitaFlux-Native-Voice-01.39-${{ github.run_number }}
+          name: VitaFlux-Native-Voice-01.40-${{ github.run_number }}
           path: |
             build/VitaFlux.vpk
             build/VitaFlux.vpk.sha256
           if-no-files-found: error
 
-  publish-experimental-0139:
+  publish-experimental-0140:
     needs: vita-build
-    if: github.event_name == 'push' && github.ref == 'refs/heads/native-voice' && contains(github.event.head_commit.message, '[publish 01.39]')
+    if: github.event_name == 'push' && github.ref == 'refs/heads/native-voice' && contains(github.event.head_commit.message, '[publish 01.40]')
     runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: VitaFlux-Native-Voice-01.39-${{ github.run_number }}
+          name: VitaFlux-Native-Voice-01.40-${{ github.run_number }}
           path: dist
       - name: Verify and publish experimental build
         env:
@@ -125,4 +126,4 @@ jobs:
           cd dist
           sha256sum -c VitaFlux.vpk.sha256
           unzip -t VitaFlux.vpk
-          gh release create v0.1.39-experimental VitaFlux.vpk VitaFlux.vpk.sha256 --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "VitaFlux 01.39 Experimental" --notes "Experimental H.264 screen-share viewing: prefer screen share over camera, request 360p30 or 480p30 with drop-based reduction, separate shared Opus audio volume, profile shortcut. Actual resolution depends on sender; unsupported codecs and hardware validation remain pending."
+          gh release create v0.1.40-experimental VitaFlux.vpk VitaFlux.vpk.sha256 --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "VitaFlux 01.40 Experimental" --notes "Experimental contextual R: server member list from Gateway with real role names, colors, counts and presence; server mention history and message jump; DM-only friends and personal notifications. Retains 01.39 experimental H.264 viewing and profile shortcut. First 200 list rows; bounded recent mentions. Hardware and live server validation pending."
