@@ -151,7 +151,6 @@ static void vf_loading_release(void){
 static void vf_loading_draw(void){
  const unsigned navy=RGBA8(14,16,25,255),panel=RGBA8(29,28,32,255),accent=RGBA8(111,120,255,255);
  const unsigned light=RGBA8(240,240,245,255),muted=RGBA8(159,160,175,255);
- if(!vf_loading_tried){vf_loading_tried=1;vf_loading_bg=vita2d_load_PNG_file("app0:data/brand/loading.png");}
  if(vf_loading_bg)vita2d_draw_texture(vf_loading_bg,0,0);
  else{ui_rect(0,0,960,544,navy);ui_rect(20,72,920,414,panel);ui_text_bold(20,30,30,light,"Fluxer");}
  char uid[24],nm[96],av[40],url[256]="";
@@ -169,7 +168,7 @@ static void vf_loading_draw(void){
  int tw=ui_text_bold_w(26,title);if(tw>840)tw=840;
  ui_text_bold_clip((960-tw)/2,292,26,light,title,840);
  if(valid){int iw=ui_text_w(16,uid)+54;if(iw<160)iw=160;if(iw>500)iw=500;int x=(960-iw)/2;ui_rounded_rect(x,334,iw,30,15,RGBA8(44,43,53,255));ui_text_bold(x+14,341,13,accent,"ID");ui_text_clip(x+38,339,16,light,uid,iw-48);}
- unsigned phase=(unsigned)((clock_ms()/65)%24);
+ unsigned phase=(unsigned)((clock_ms()/50)%24);
  for(unsigned i=0;i<24;i++){float a=(float)i*6.28318530718f/24.0f;unsigned trail=(phase+24-i)%24;unsigned c=trail<7?RGBA8(111-trail*7,120-trail*8,255-trail*15,255):RGBA8(48,49,67,255);vita2d_draw_fill_circle(905+13*cosf(a),45+13*sinf(a),1.9f,c);}
  const char *brand="CangaçoDev";const char *presents=TR(" Presents: "," Apresenta: ");
  int x=24;ui_text_bold(x,507,15,light,brand);x+=ui_text_bold_w(15,brand);ui_text(x,507,15,muted,presents);x+=ui_text_w(15,presents);ui_text_bold(x,507,15,accent,"VitaFlux");
@@ -186,6 +185,7 @@ static void draw(void){
   if(trace)console_logf("[gpu] frame=%u begin",n);
   vita2d_wait_rendering_done();
   if(ready&&vf_loading_tried)vf_loading_release();
+  if(!ready&&!vf_loading_tried){vf_loading_tried=1;vf_loading_bg=vita2d_load_PNG_file("app0:data/brand/loading.png");}
   vita2d_set_clear_color(COL_CHAT);vita2d_start_drawing();vita2d_clear_screen();
   if(!ready)vf_loading_draw();
   else if(browser_video_modal_active())browser_video_modal_draw();else browser_draw();
