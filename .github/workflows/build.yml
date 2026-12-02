@@ -87,7 +87,7 @@ jobs:
             unzip -p build/VitaFlux.vpk "$p" | cmp - "$p"
           done
           arm_build_id="${GITHUB_SHA:0:12}"
-          strings build/vitaflux | grep -F "VitaFlux 01.34 / $arm_build_id"
+          strings build/vitaflux | grep -F "VitaFlux 01.35 / $arm_build_id"
           (cd build && sha256sum VitaFlux.vpk > VitaFlux.vpk.sha256)
       - uses: actions/upload-artifact@v4
         if: failure()
@@ -97,22 +97,22 @@ jobs:
           if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         with:
-          name: VitaFlux-Native-Voice-01.34-${{ github.run_number }}
+          name: VitaFlux-Native-Voice-01.35-${{ github.run_number }}
           path: |
             build/VitaFlux.vpk
             build/VitaFlux.vpk.sha256
           if-no-files-found: error
 
-  publish-experimental-0134:
+  publish-experimental-0135:
     needs: vita-build
-    if: github.event_name == 'push' && github.ref == 'refs/heads/native-voice' && contains(github.event.head_commit.message, '[publish 01.34]')
+    if: github.event_name == 'push' && github.ref == 'refs/heads/native-voice' && contains(github.event.head_commit.message, '[publish 01.35]')
     runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: VitaFlux-Native-Voice-01.34-${{ github.run_number }}
+          name: VitaFlux-Native-Voice-01.35-${{ github.run_number }}
           path: dist
       - name: Verify and publish experimental build
         env:
@@ -121,4 +121,4 @@ jobs:
           cd dist
           sha256sum -c VitaFlux.vpk.sha256
           unzip -t VitaFlux.vpk
-          gh release create v0.1.34-experimental VitaFlux.vpk VitaFlux.vpk.sha256 --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "VitaFlux 01.34 Experimental" --notes "Experimental UI parity: community creation/join, default Fluxer avatars, group icon route, presence badges, voice channel locks and limits, live badges, call history and bot profile badges. Media improvements from 01.33 included. Hardware validation required. No Discord template import. Unsigned automatic updates are not supported."
+          gh release create v0.1.35-experimental VitaFlux.vpk VitaFlux.vpk.sha256 --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "VitaFlux 01.35 Experimental" --notes "Experimental visual hotfix: circular avatars, corrected WebP icons and refreshed DM metadata, readable mention labels, compact mark-read control and call history. Hardware validation required. P2P voice remains pending."

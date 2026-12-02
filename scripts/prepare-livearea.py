@@ -24,3 +24,19 @@ for source,target,size in [
     with Image.open(path) as chk:
         assert chk.mode=='P' and chk.size==size
     print(target,size)
+
+# Bake circular alpha once for all six official avatars.
+from PIL import ImageDraw,ImageChops
+out=Path('assets/avatars/rounded');out.mkdir(parents=True,exist_ok=True)
+for i in range(6):
+    with Image.open(Path('assets/avatars')/f'{i}.png') as src:
+        im=ImageOps.fit(src.convert('RGBA'),(128,128),Image.Resampling.LANCZOS)
+    mask=Image.new('L',(512,512),0)
+    ImageDraw.Draw(mask).ellipse((0,0,511,511),fill=255)
+    mask=mask.resize((128,128),Image.Resampling.LANCZOS)
+    im.putalpha(ImageChops.multiply(im.getchannel('A'),mask))
+    path=out/f'{i}.png';im.save(path,optimize=True)
+    with Image.open(path) as chk:
+        assert chk.mode=='RGBA' and chk.size==(128,128)
+        assert all(chk.getpixel(p)[3]==0 for p in [(0,0),(0,127),(127,0),(127,127)])
+        assert chk.getpixel((64,64))[3]>0

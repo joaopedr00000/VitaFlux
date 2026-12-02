@@ -31,3 +31,20 @@ void vf_visual_channel_note(const char *id,const char *gid,json_t *d){
 }
 int vf_visual_locked(const char *id){return !!(get(channels,id)&1);}
 int vf_visual_limit(const char *id){return (int)(get(channels,id)>>1);}
+
+#define NAME_N 512
+static struct {unsigned long long id;char name[80];} names[NAME_N];
+static unsigned name_rev;
+void vf_visual_name_note(const char *id,const char *name){
+ if(!vf_id(id)||!name||!*name)return;
+ unsigned long long n=strtoull(id,NULL,10);unsigned k=(unsigned)(n^(n>>32))%NAME_N;
+ char clean[80];snprintf(clean,sizeof clean,"%s",name);
+ for(char *p=clean;*p;p++)if((unsigned char)*p<32)*p=' ';
+ lock();if(names[k].id!=n||strcmp(names[k].name,clean)){names[k].id=n;snprintf(names[k].name,sizeof names[k].name,"%s",clean);__atomic_add_fetch(&name_rev,1,__ATOMIC_RELEASE);}unlock();
+}
+int vf_visual_name(const char *id,char out[80]){
+ out[0]=0;if(!vf_id(id))return 0;
+ unsigned long long n=strtoull(id,NULL,10);unsigned k=(unsigned)(n^(n>>32))%NAME_N;
+ lock();if(names[k].id==n)snprintf(out,80,"%s",names[k].name);unlock();return !!out[0];
+}
+unsigned vf_visual_name_revision(void){return __atomic_load_n(&name_rev,__ATOMIC_ACQUIRE);}

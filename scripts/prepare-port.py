@@ -678,3 +678,66 @@ assert old in s
 s=s.replace(old,'''char static_url[768];if(url&&strlen(url)<sizeof static_url&&strstr(url,"/a_")&&strstr(url,".png")){snprintf(static_url,sizeof static_url,"%s",url);char *anim=strstr(static_url,"/a_");memmove(anim+1,anim+3,strlen(anim+3)+1);url=static_url;}
     vita2d_texture *t = (url && url[0] && strncmp(url,"vf-default:",11)) ? icon_shaped(url, 0) : NULL;''',1)
 p.write_text(s)
+
+# 01.35: use one icon URL builder for DM/group/channel cards.
+p=root/'ui/browser.c'
+s=p.read_text()
+a=s.index('static void draw_avatar(int cx, int cy, int r, const char *url,')
+s=s[:a]+'''static void vf_channel_avatar_url(const channel *c,char url[256]){
+    url[0]=0;if(!c)return;
+    const char *id=c->type==CH_DM?c->recipient_id:c->id;
+    if(c->avatar[0]&&id[0]){
+        const char *hash=c->avatar;if(hash[0]=='a'&&hash[1]=='_')hash+=2;
+        snprintf(url,256,"https://fluxerusercontent.com/%s/%s/%s.webp?size=128",c->type==CH_DM?"avatars":"icons",id,hash);
+    }else if(id[0])snprintf(url,256,"vf-default:%s",id);
+}
+'''+s[a:]
+a=s.index('                char durl[256] = "";');b=s.index('                draw_avatar(SIDE_X + 30',a)
+s=s[:a]+'                char durl[256];vf_channel_avatar_url(row->ch,durl);\n'+s[b:]
+s=s.replace('char u[256]="";if(c->recipient_id[0]&&c->avatar[0])snprintf(u,sizeof u,"https://fluxerusercontent.com/avatars/%s/%s.png?size=128",c->recipient_id,c->avatar);','char u[256];vf_channel_avatar_url(c,u);')
+s=s.replace('if(c->recipient_id[0]&&c->avatar[0])snprintf(u,sizeof u,"https://fluxerusercontent.com/avatars/%s/%s.png?size=128",c->recipient_id,c->avatar);','vf_channel_avatar_url(c,u);')
+import re
+s=re.sub(r'(https://fluxerusercontent\.com/(?:avatars|icons)/%s/%s)\.png',r'\1.webp',s)
+s=s.replace('strstr(url,".png")','(strstr(url,".png")||strstr(url,".webp"))')
+old='vita2d_texture *t = (url && url[0]) ? icon_shaped(url, 1) : NULL;'
+assert old in s
+s=s.replace(old,'''char still[768];if(url&&strlen(url)<sizeof still&&strstr(url,"/a_")){snprintf(still,sizeof still,"%s",url);char *a=strstr(still,"/a_");memmove(a+1,a+3,strlen(a+3)+1);url=still;}
+    vita2d_texture *t = (url && url[0]) ? icon_shaped(url, 1) : NULL;''',1)
+s=s.replace('pi_draw(channel_icon,SIDE_X+21,y+rowh/2,18,ccol);','if(row->ch->avatar[0]&&ty!=CH_VOICE){char u[256];vf_channel_avatar_url(row->ch,u);draw_avatar(SIDE_X+21,y+rowh/2,12,u,row->ch->name,COL_BLURPLE);}else pi_draw(channel_icon,SIDE_X+21,y+rowh/2,18,ccol);')
+# Mark-read icon must fit within its hitbox.
+s=s.replace('int bw = 84, bx = SIDE_X + SIDE_W - bw - 8, by = 11, bh = 22;','int bw = 30, bx = SIDE_X + SIDE_W - bw - 8, by = 10, bh = 28;')
+s=s.replace('ui_text(bx + 8, by + 4, FS_TINY, COL_TEXT_BRIGHT, TR("\\xE2\\x9C\\x93 Mark Read","Marcar lido"));','ui_text_bold(bx+8,by+5,FS_SMALL,COL_TEXT_BRIGHT,"\\xE2\\x9C\\x93");')
+# Display only: preserve raw mention markup for sending/editing.
+a=s.index('static void draw_messages(void)\n{')
+s=s[:a]+'''static void vf_display_mentions(const char *raw,char *out,size_t cap){
+    size_t n=0;if(!cap)return;out[0]=0;
+    for(const char *p=raw;*p&&n+1<cap;){
+        if(p[0]=='<'&&(p[1]=='@'||p[1]=='#')){
+            const char *q=p+2;int role=p[1]=='@'&&*q=='&';
+            if(role||*q=='!')q++;
+            const char *e=q;while(*e>='0'&&*e<='9'&&e-q<23)e++;
+            if(e>q&&*e=='>'){
+                char id[24],label[96]="",nick[80]="",av[40]="";
+                memcpy(id,q,e-q);id[e-q]=0;
+                if(p[1]=='#'){channel *c=store_find_channel(id);snprintf(label,sizeof label,"#%s",c?c->name:TR("channel","canal"));}
+                else if(role){const char *r=store_role_name(id);snprintf(label,sizeof label,"@%s",r&&*r?r:TR("role","cargo"));}
+                else{if(!vf_visual_name(id,nick))store_user_identity(id,nick,av);snprintf(label,sizeof label,"@%s",nick[0]?nick:TR("user","usuário"));}
+                size_t len=strlen(label);if(n+len+2>=cap)break;
+                out[n++]=1;memcpy(out+n,label,len);n+=len;out[n++]=2;p=e+1;continue;
+            }
+        }
+        unsigned char ch=(unsigned char)*p;size_t len=ch<128?1:(ch&224)==192?2:(ch&240)==224?3:(ch&248)==240?4:1;
+        if(n+len>=cap||strlen(p)<len)break;
+        memcpy(out+n,p,len);n+=len;p+=len;
+    }out[n]=0;
+}
+'''+s[a:]
+s=s.replace('static unsigned s_bh_rev = 0xFFFFFFFFu;','static unsigned s_bh_rev = 0xFFFFFFFFu,s_bh_names;')
+s=s.replace('bool changed = (rev != s_bh_rev) ||','unsigned names_rev=vf_visual_name_revision();\n    bool changed = (names_rev!=s_bh_names) || (rev != s_bh_rev) ||')
+s=s.replace('int wrap = msgs[i].content[0]\n                       ? ui_richtext_height(FS_BODY, msgs[i].content, tw, line_h) : 0;','char display[3072];vf_display_mentions(msgs[i].content,display,sizeof display);\n            int wrap = display[0] ? ui_richtext_height(FS_BODY,display,tw,line_h) : 0;')
+s=s.replace('s_bh_rev = rev;','s_bh_rev = rev;s_bh_names=names_rev;')
+s=s.replace('ui_richtext_draw(txt_x, cy, FS_BODY, COL_TEXT, msgs[i].content, tw, line_h);','char display[3072];vf_display_mentions(msgs[i].content,display,sizeof display);\n                    ui_richtext_draw(txt_x, cy, FS_BODY, COL_TEXT,display,tw,line_h);')
+# Call history: distinguish missed calls from connected/ongoing, make author bold.
+s=s.replace('pi_draw(PI_PHONE,txt_x-20,y+12,18,COL_GREEN);snprintf(line,sizeof line,"%s %s",msgs[i].author,msgs[i].content);','int missed=msgs[i].call_ended&&msgs[i].call_participants_known&&!msgs[i].call_me_participated&&strcmp(msgs[i].author_id,store_me_id());pi_draw(PI_PHONE,txt_x-20,y+12,18,missed?COL_RED:COL_GREEN);snprintf(line,sizeof line,"%s %s",msgs[i].author,msgs[i].content);')
+s=s.replace('ui_text_clip(txt_x,y+2,FS_SMALL,COL_TEXT_MUTED,line,tw-dw-12);','int aw=ui_text_bold_w(FS_SMALL,msgs[i].author);if(aw>tw/3)aw=tw/3;ui_text_bold_clip(txt_x,y+2,FS_SMALL,COL_TEXT_BRIGHT,msgs[i].author,aw);ui_text_clip(txt_x+aw+6,y+2,FS_SMALL,COL_TEXT_MUTED,msgs[i].content,tw-dw-aw-18);')
+p.write_text(s)

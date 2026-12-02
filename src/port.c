@@ -117,6 +117,7 @@ static void parse_message(json_t *j,message *m){
  memset(m,0,sizeof *m);json_t *a=json_object_get(j,"author");
  cp(m->id,sizeof m->id,str(j,"id"));cp(m->channel_id,sizeof m->channel_id,str(j,"channel_id"));
  cp(m->author,sizeof m->author,name(a));cp(m->author_id,sizeof m->author_id,str(a,"id"));cp(m->avatar,sizeof m->avatar,str(a,"avatar"));
+ vf_visual_name_note(m->author_id,m->author);size_t mi;json_t *mu;json_array_foreach(json_object_get(j,"mentions"),mi,mu){vf_visual_name_note(str(mu,"id"),name(mu));}
  cp(m->content,sizeof m->content,str(j,"content"));cp(m->timestamp,sizeof m->timestamp,str(j,"timestamp"));
  m->is_bot=json_is_true(json_object_get(a,"bot"));vf_visual_bot_note(m->author_id,m->is_bot);m->type=(int)json_integer_value(json_object_get(j,"type"));m->edited=*str(j,"edited_timestamp")!=0;parse_assets(j,m);
  if(m->type==3){json_t *v=json_object_get(j,"call");const char *end=str(v,"ended_timestamp");discord_call_participants(m,v);discord_call_summary(m,end,*end!=0);}
@@ -242,6 +243,7 @@ static int sync_dms(void){
  size_t i;json_t *v;store_lock();
  json_array_foreach(j,i,v){const char *id=str(v,"id"),*last=str(v,"last_message_id");if(!vf_id(id))continue;channel *c=store_find_channel(id);
   if(!c){add_dm(v);store_touch();continue;}
+  json_t *u=json_array_get(json_object_get(v,"recipients"),0);const char *icon=c->type==CH_GROUP_DM?str(v,"icon"):str(u,"avatar");if((c->type==CH_GROUP_DM&&json_object_get(v,"icon"))||(c->type==CH_DM&&json_is_object(u)&&json_object_get(u,"avatar"))){if(strcmp(c->avatar,icon)){cp(c->avatar,sizeof c->avatar,icon);store_touch();}}if(c->type==CH_DM&&vf_id(str(u,"id")))cp(c->recipient_id,sizeof c->recipient_id,str(u,"id"));if(*str(v,"name")&&strcmp(c->name,str(v,"name"))){cp(c->name,sizeof c->name,str(v,"name"));store_touch();}
   if(vf_id(last)&&idcmp(last,c->last_message_id)>0){if(strcmp(id,store_open_channel()))store_bump_unread(id,last,false);else{cp(c->last_message_id,sizeof c->last_message_id,last);store_touch();}}
  }
  store_unlock();json_decref(j);return 200;
@@ -268,7 +270,7 @@ static int bootstrap(SceSize n,void *arg){
  json_array_foreach(j,i,v){const char *id=str(v,"id");if(count>=MAX_GUILDS)break;if(!vf_id(id))continue;if(store_add_guild(id,str(v,"name"),str(v,"icon")))cp(ids[count++],24,id);}
  store_unlock();
  for(int k=0;k<count;k++){
- char p[100];snprintf(p,sizeof p,"/v1/guilds/%s/channels",ids[k]);json_t *a=call("GET",p,NULL,&rc);if(json_is_array(a)){store_lock();guild *g=store_find_guild(ids[k]);if(g){size_t z;json_t *c;json_array_foreach(a,z,c){const char *id=str(c,"id");if(!vf_id(id))continue;store_add_channel(g,id,str(c,"name"),(int)json_integer_value(json_object_get(c,"type")),(int)json_integer_value(json_object_get(c,"position")),str(c,"parent_id"),str(c,"last_message_id"));vf_visual_channel_note(id,g->id,c);}}store_touch();store_unlock();}if(a)json_decref(a);if(rc==429||rc==401)break;
+ char p[100];snprintf(p,sizeof p,"/v1/guilds/%s/channels",ids[k]);json_t *a=call("GET",p,NULL,&rc);if(json_is_array(a)){store_lock();guild *g=store_find_guild(ids[k]);if(g){size_t z;json_t *c;json_array_foreach(a,z,c){const char *id=str(c,"id");if(!vf_id(id))continue;store_add_channel(g,id,str(c,"name"),(int)json_integer_value(json_object_get(c,"type")),(int)json_integer_value(json_object_get(c,"position")),str(c,"parent_id"),str(c,"last_message_id"));vf_visual_channel_note(id,g->id,c);channel *ch=store_find_channel(id);if(ch)cp(ch->avatar,sizeof ch->avatar,str(c,"icon"));}}store_touch();store_unlock();}if(a)json_decref(a);if(rc==429||rc==401)break;
  }
  }if(j)json_decref(j);
  store_lock();store_set_ready(true);store_touch();store_unlock();console_logf("[port] bootstrap finished");gateway_start(session.token,gw_ca);SceUID t=sceKernelCreateThread("vf_sync",sync_worker,0x75,0x40000,0,SCE_KERNEL_CPU_MASK_USER_1,NULL);if(t>=0&&sceKernelStartThread(t,0,NULL)<0)sceKernelDeleteThread(t);return sceKernelExitDeleteThread(0);
@@ -436,7 +438,7 @@ static void gw_dispatch(const char *event,json_t *d){
  else if(!strcmp(event,"CHANNEL_UPDATE")&&vf_id(mid)){channel *ch=store_find_channel(mid);if(ch){if(json_is_string(json_object_get(d,"name")))cp(ch->name,sizeof ch->name,str(d,"name"));if(json_object_get(d,"icon"))cp(ch->avatar,sizeof ch->avatar,str(d,"icon"));vf_visual_channel_note(mid,str(d,"guild_id"),d);store_touch();}}
  else if(!strcmp(event,"PRESENCE_UPDATE")){apply_presence(d);store_touch();}
  else if(!strcmp(event,"TYPING_START")&&vf_id(cid)&&!strcmp(cid,store_open_channel())){const char *uid=str(d,"user_id");if(vf_id(uid)&&strcmp(uid,store_me_id())){char nick[80]="",avatar[40]="";store_user_identity(uid,nick,avatar);store_set_typing(cid,*nick?nick:"Someone",gw_now());}}
- else if((!strcmp(event,"CHANNEL_CREATE")||!strcmp(event,"THREAD_CREATE"))&&vf_id(mid)&&!store_find_channel(mid)){int type=(int)json_integer_value(json_object_get(d,"type"));if(type==CH_DM||type==CH_GROUP_DM)add_dm(d);else{guild *g=store_find_guild(str(d,"guild_id"));if(g){store_add_channel(g,mid,str(d,"name"),type,(int)json_integer_value(json_object_get(d,"position")),str(d,"parent_id"),str(d,"last_message_id"));vf_visual_channel_note(mid,g->id,d);}}store_touch();}
+ else if((!strcmp(event,"CHANNEL_CREATE")||!strcmp(event,"THREAD_CREATE"))&&vf_id(mid)&&!store_find_channel(mid)){int type=(int)json_integer_value(json_object_get(d,"type"));if(type==CH_DM||type==CH_GROUP_DM)add_dm(d);else{guild *g=store_find_guild(str(d,"guild_id"));if(g){store_add_channel(g,mid,str(d,"name"),type,(int)json_integer_value(json_object_get(d,"position")),str(d,"parent_id"),str(d,"last_message_id"));vf_visual_channel_note(mid,g->id,d);channel *ch=store_find_channel(mid);if(ch)cp(ch->avatar,sizeof ch->avatar,str(d,"icon"));}}store_touch();}
  else if(!strcmp(event,"USER_UPDATE")&&!strcmp(mid,store_me_id())){store_set_me(str(d,"username"),str(d,"global_name"),mid,str(d,"avatar"));store_touch();}
  else if(!strcmp(event,"USER_NOTE_UPDATE")){const char *uid=str(d,"id");if(vf_id(uid))store_set_note(uid,str(d,"note"));}
  store_unlock();

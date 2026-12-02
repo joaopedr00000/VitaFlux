@@ -7,7 +7,7 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 include("$ENV{VITASDK}/share/vita.cmake" REQUIRED)
 set(CMAKE_C_STANDARD 11)
-set(VF_APP_VERSION "01.34")
+set(VF_APP_VERSION "01.35")
 set(VF_BUILD_ID "$ENV{VF_BUILD_ID}")
 if(NOT VF_BUILD_ID MATCHES "^[0-9a-f]+$")
  execute_process(COMMAND git -c safe.directory=${CMAKE_SOURCE_DIR} rev-parse --short=12 HEAD WORKING_DIRECTORY ${CMAKE_SOURCE_DIR} OUTPUT_VARIABLE VF_BUILD_ID OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
@@ -40,12 +40,12 @@ vita_create_vpk(VitaFlux.vpk VFLX00001 eboot.bin VERSION "${VF_APP_VERSION}" NAM
  FILE sce_sys/livearea/contents/startup.png sce_sys/livearea/contents/startup.png
  FILE sce_sys/livearea/contents/template.xml sce_sys/livearea/contents/template.xml
  FILE sce_sys/icon0.png data/brand/home.png
- FILE assets/avatars/0.png data/avatars/0.png
- FILE assets/avatars/1.png data/avatars/1.png
- FILE assets/avatars/2.png data/avatars/2.png
- FILE assets/avatars/3.png data/avatars/3.png
- FILE assets/avatars/4.png data/avatars/4.png
- FILE assets/avatars/5.png data/avatars/5.png
+ FILE assets/avatars/rounded/0.png data/avatars/0.png
+ FILE assets/avatars/rounded/1.png data/avatars/1.png
+ FILE assets/avatars/rounded/2.png data/avatars/2.png
+ FILE assets/avatars/rounded/3.png data/avatars/3.png
+ FILE assets/avatars/rounded/4.png data/avatars/4.png
+ FILE assets/avatars/rounded/5.png data/avatars/5.png
  FILE ${BASE}/assets/cacert.pem data/cacert.pem
  FILE assets/icons/phosphor.bin data/icons/phosphor.bin
  FILE assets/icons/LICENSE data/licenses/Phosphor-Core.txt
