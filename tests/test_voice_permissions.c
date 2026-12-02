@@ -1,6 +1,7 @@
 #include <assert.h>
 #include "voice_permissions.h"
-static json_t *parse(const char *s){json_t *j=json_loads(s,0,NULL);assert(j);return j;}
+/* JSON_DECODE_ANY permits the intentional null fixture; keep the denial assertion. */
+static json_t *parse(const char *s){json_t *j=json_loads(s,JSON_DECODE_ANY,NULL);assert(j);return j;}
 static int check(json_t *g,json_t *m,const char *over){
  json_t *c=json_pack("{s:s,s:s,s:i,s:o}","id","400","guild_id","100","type",2,"permission_overwrites",parse(over));
  assert(c);int n=vf_voice_permission(g,m,c,"100","200","400");json_decref(c);return n;
