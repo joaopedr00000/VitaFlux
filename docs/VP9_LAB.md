@@ -20,3 +20,4 @@ New separate title ID VFLABVP03 (does not replace 0.1/0.2). New directory ux0:da
 
 ## Live stability build after Lab 0.3
 96 cases, 11520 outputs, zero errors at 500 MHz. Two decoder threads, NV12 preferred. Independent VP9/VP8 CPU worker, bounded single-frame I420 mailbox, render thread owns textures. Retain last picture on same selection recovery, clear on selection identity change. PLI only on recovery or stall. Request 144p if received VP9 exceeds 360p. H264 stays hardware on render thread. New concurrent path needs hardware testing; 480p30 is a future target.
+A completed decoded image can still be published after a packet-loss epoch change, provided the selection identity has not changed. This prevents an overloaded 720p queue from suppressing every successfully decoded keyframe. A new selection invalidates the mailbox. No triple buffering yet: texture updates remain synchronized on UI thread, as in the verified lab.

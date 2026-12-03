@@ -272,6 +272,7 @@ static void decoder_close(decoder *d){
  vita2d_wait_rendering_done();decoder_free_tex(d);if(d->fb>=0)sceKernelFreeMemBlock(d->fb);if(d->ob>=0)sceKernelFreeMemBlock(d->ob);memset(d,0,sizeof *d);d->fb=d->ob=-1;
 }
 static void decoder_recover(decoder *d){
+ if(!d->dec&&!d->lib&&!d->vp_open&&d->fb<0&&d->ob<0)return;
  vita2d_texture *tex=d->tex;int w=d->w,h=d->h,nv12=d->nv12,bt709=d->bt709,failed=d->nv12_failed;
  d->tex=NULL;decoder_close(d);d->tex=tex;d->w=w;d->h=h;d->nv12=nv12;d->bt709=bt709;d->nv12_failed=failed;
 }
@@ -313,7 +314,7 @@ static void soft_publish(const vpx_image_t *im,int codec,unsigned g,unsigned id)
  for(unsigned y=0;y<h;y++)memcpy(p+(size_t)y*w,im->planes[0]+(size_t)y*im->stride[0],w);
  for(unsigned y=0;y<ch;y++){memcpy(p+ybytes+(size_t)y*cw,im->planes[1]+(size_t)y*im->stride[1],cw);memcpy(p+ybytes+cbytes+(size_t)y*cw,im->planes[2]+(size_t)y*im->stride[2],cw);}
  if(lock_video()){
-  if(L(&watching)&&g==L(&epoch)&&id==L(&rx_identity)){free(mailbox.data);mailbox=(soft_frame){p,w,h,g,id,codec,im->cs==VPX_CS_BT_709,im->range==VPX_CR_FULL_RANGE};p=NULL;}
+  if(L(&watching)&&id==L(&rx_identity)){free(mailbox.data);mailbox=(soft_frame){p,w,h,g,id,codec,im->cs==VPX_CS_BT_709,im->range==VPX_CR_FULL_RANGE};p=NULL;}
   unlock_video();
  }
  free(p);
@@ -346,11 +347,11 @@ static int soft_worker(SceSize n,void *arg){
   refs=next;
   {unsigned us=(unsigned)(sceKernelGetProcessTimeWide()-begin);frames++;total+=us;slow+=us>66667;
    if(frames==1||frames%60==0)console_logf("[video] async decoded=%u mean_us=%u slow=%u source=%ux%u epoch=%u",frames,(unsigned)(total/frames),slow,w,h,g);}
-  if(is9&&w*h>640u*360u&&L(&quality)>144&&g==L(&epoch)&&id==L(&rx_identity))S(&quality,144);
+  if(is9&&w*h>640u*360u&&L(&quality)>144&&id==L(&rx_identity)){S(&quality,144);console_logf("[video] large VP9 source %ux%u; requesting 144p5",w,h);}
   {vpx_codec_iter_t iter=NULL;vpx_image_t *im;
    while((im=vpx_codec_get_frame(&ctx,&iter))){
     if(im->fmt!=VPX_IMG_FMT_I420||!(is9?vf_vp9_size_ok(im->d_w,im->d_h):vf_vp8_size_ok(im->d_w,im->d_h))||!im->planes[0]||!im->planes[1]||!im->planes[2]||im->stride[0]<(int)im->d_w||im->stride[1]<(int)((im->d_w+1)/2)||im->stride[2]<(int)((im->d_w+1)/2))goto recover;
-    if(g!=L(&epoch)||id!=L(&rx_identity))break;
+    if(id!=L(&rx_identity)||!L(&watching))break;
     uint64_t t=sceKernelGetProcessTimeWide();
     if(last&&t-last<1000000ull/(is9?vf_video_fps():30u))continue;
     soft_publish(im,codec,g,id);last=t;
@@ -365,7 +366,7 @@ static int soft_worker(SceSize n,void *arg){
 }
 static int soft_present(decoder *d,vf_sps_size *source,unsigned id){
  soft_frame f={0};
- if(lock_video()){if(mailbox.data&&mailbox.id==id&&mailbox.gen==L(&epoch)){f=mailbox;memset(&mailbox,0,sizeof mailbox);}unlock_video();}
+ if(lock_video()){if(mailbox.data&&mailbox.id==id&&id==L(&rx_identity)&&L(&watching)){f=mailbox;memset(&mailbox,0,sizeof mailbox);}unlock_video();}
  if(!f.data)return 0;
  unsigned sw=f.w,sh=f.h,cw=(sw+1)/2,ch=(sh+1)/2;unsigned w=sw,h=sh;size_t ybytes=(size_t)sw*sh,cbytes=(size_t)cw*ch;
  const uint8_t *yp=f.data,*up=yp+ybytes,*vp=up+cbytes;
@@ -386,7 +387,7 @@ static int soft_present(decoder *d,vf_sps_size *source,unsigned id){
   if(w==sw&&h==sh)vf_yuv_rgba_neon(dst,stride,yp,sw,up,cw,vp,cw,w,h);
   else for(unsigned y=0;y<h;y++)for(unsigned x=0;x<w;x++){unsigned sy=y*sh/h,sx=x*sw/w;int u=up[(sy/2)*cw+sx/2]-128,v=vp[(sy/2)*cw+sx/2]-128;vf_yuv_pixel(dst+y*stride+x*4,yp[sy*sw+sx],409*v,-100*u-208*v,516*u);}
  }
- presented:source->w=sw;source->h=sh;d->last_show=sceKernelGetProcessTimeWide();if(id==L(&rx_identity))S(&rx_last_output_ms,(unsigned)(d->last_show/1000));free(f.data);return 1;
+ presented:if(!d->last_show)console_logf("[video] first picture presented codec=%d %ux%u nv12=%d epoch=%u",f.codec,sw,sh,d->nv12,f.gen);source->w=sw;source->h=sh;d->last_show=sceKernelGetProcessTimeWide();if(id==L(&rx_identity))S(&rx_last_output_ms,(unsigned)(d->last_show/1000));free(f.data);return 1;
 }
 /* Parameter sets may arrive in separate RTP access units before the IDR.
  * Keep only the last bounded SPS and PPS for the selected generation. */
@@ -452,9 +453,9 @@ void vf_video_grid_prepare(const char *sid,int visible){
   soft_present(&grid_dec,&grid_source,grid_identity);
   if(n&&codec==VF_CODEC_H264){
    vf_sps_size incoming={0};int sp=vf_au_sps(grid_au,n,&incoming);
-   if(sp>=0)avc_params_take(&grid_params,grid_au,n);else{grid_blocked=1;decoder_close(&grid_dec);}
-   if(sp>0&&incoming.w>=16&&incoming.h>=16&&(grid_blocked||memcmp(&incoming,&grid_source,sizeof incoming))){decoder_close(&grid_dec);grid_source=incoming;grid_blocked=0;}
-   if(!grid_blocked&&!grid_dec.dec&&grid_source.w&&vf_au_has_idr(grid_au,n)){n=avc_params_prepend(&grid_params,grid_au,n);if(n&&!decoder_open(&grid_dec,&grid_source)){decoder_close(&grid_dec);grid_blocked=1;console_logf("[video] decoder init failed");}}
+   if(sp>=0)avc_params_take(&grid_params,grid_au,n);else{grid_blocked=1;decoder_recover(&grid_dec);}
+   if(sp>0&&incoming.w>=16&&incoming.h>=16&&(grid_blocked||memcmp(&incoming,&grid_source,sizeof incoming))){decoder_recover(&grid_dec);grid_source=incoming;grid_blocked=0;}
+   if(!grid_blocked&&!grid_dec.dec&&grid_source.w&&vf_au_has_idr(grid_au,n)){n=avc_params_prepend(&grid_params,grid_au,n);if(n&&!decoder_open(&grid_dec,&grid_source)){decoder_recover(&grid_dec);grid_blocked=1;console_logf("[video] decoder init failed");}}
    if(n&&!grid_blocked&&grid_dec.dec&&decode(&grid_dec,grid_au,n)<0)console_logf("[video] grid decode error codec=%d",codec);
   }
  }
@@ -548,12 +549,12 @@ static void video_modal(const char *initial_uid,const char *initial_sid){
    if(n&&codec==VF_CODEC_H264){
     vf_sps_size incoming={0};int sp=vf_au_sps(au,n,&incoming);
     if(sp>=0)avc_params_take(&params,au,n);else memset(&params,0,sizeof params);
-    if(sp<0){if(!blocked){errors++;console_logf("[video] unsupported source SPS");}decoder_close(&d);blocked=1;memset(&source,0,sizeof source);}
-    else if(sp>0&&incoming.w>=16&&incoming.h>=16){if(memcmp(&incoming,&source,sizeof source)||blocked){decoder_close(&d);source=incoming;blocked=0;console_logf("[video] source width=%u height=%u",source.w,source.h);}}
+    if(sp<0){if(!blocked){errors++;console_logf("[video] unsupported source SPS");}decoder_recover(&d);blocked=1;memset(&source,0,sizeof source);}
+    else if(sp>0&&incoming.w>=16&&incoming.h>=16){if(memcmp(&incoming,&source,sizeof source)||blocked){decoder_recover(&d);source=incoming;blocked=0;console_logf("[video] source width=%u height=%u",source.w,source.h);}}
     if(!blocked&&!d.dec&&source.w&&vf_au_has_idr(au,n)){
      size_t with_params=avc_params_prepend(&params,au,n);
      if(!with_params){n=0;console_logf("[video] waiting for AVC parameter sets");}
-     else{n=with_params;if(!decoder_open(&d,&source)){decoder_close(&d);blocked=1;errors++;console_logf("[video] decoder init failed");}}
+     else{n=with_params;if(!decoder_open(&d,&source)){decoder_recover(&d);blocked=1;errors++;console_logf("[video] decoder init failed");}}
     }
    }
    if(n&&codec==VF_CODEC_H264&&d.dec&&d.out){int rc=decode(&d,au,n);if(rc>0)shown++;else if(rc<0){errors++;if(errors==1||errors%60==0)console_logf("[video] decode rc=%d",rc);}}
