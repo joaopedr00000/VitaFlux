@@ -843,7 +843,8 @@ enum {VL_IDLE,VL_QUEUED,VL_JOINING,VL_PROBE,VL_SIGNAL_OK,VL_FAILED,VL_LEAVING};
 static int vl_state,vl_pending,vl_outgoing,vl_ring_sent,vl_epoch,vl_probe_busy,vl_error,vl_flags_dirty,vl_last_mute,vl_last_deaf,vl_last_video;
 static unsigned long long vl_deadline,vl_incoming_until,vl_clock;
 static char vl_guild[24],vl_channel[24],vl_conn[129],vl_incoming[24],vl_decline[24];
-static char vl_me[24];
+static char vl_me[24],vl_ignored[24];
+static int vl_ring_answered;
 static int vl_p2p,vl_mesh_granted;
 static json_t *vl_mesh_in[VF_MESH_QUEUE],*vl_mesh_out[VF_MESH_QUEUE];
 static unsigned vl_mesh_ni,vl_mesh_no;
@@ -854,14 +855,14 @@ static vf_call_switch vl_switch;
 static unsigned vl_retry_count;static unsigned long long vl_retry_at;
 static void vl_lock(void){sceKernelLockMutex(gw_commands,1,NULL);}
 static void vl_unlock(void){sceKernelUnlockMutex(gw_commands,1);}
-static void vl_reset(void){vl_mesh_clear();vl_p2p=0;vl_clock=0;vl_state=VL_IDLE;vl_pending=0;vl_flags_dirty=0;vl_last_mute=vl_last_deaf=1;vl_last_video=0;vl_outgoing=vl_ring_sent=0;vl_channel[0]=vl_guild[0]=vl_conn[0]=0;vf_roster_clear(&lk_roster);vl_epoch++;}
+static void vl_reset(void){vl_mesh_clear();vl_p2p=0;vl_clock=0;vl_state=VL_IDLE;vl_pending=0;vl_flags_dirty=0;vl_last_mute=vl_last_deaf=1;vl_last_video=0;vl_outgoing=vl_ring_sent=vl_ring_answered=0;vl_channel[0]=vl_guild[0]=vl_conn[0]=0;vf_roster_clear(&lk_roster);vl_epoch++;}
 static int vl_is_ready(void){return gw_commands>=0&&__atomic_load_n(&gw_ready,__ATOMIC_ACQUIRE);}
 /* Only called with gateway mutex held and previous transport stopped. */
 static void vl_begin(const vf_call_target *t){
  vl_clock=0;
  cp(vl_me,sizeof vl_me,t->me);cp(vl_channel,sizeof vl_channel,t->channel);cp(vl_guild,sizeof vl_guild,t->guild);vl_conn[0]=0;
  if(!strcmp(vl_incoming,t->channel))vl_incoming[0]=0;
- vf_roster_clear(&lk_roster);vl_outgoing=t->outgoing;vl_p2p=t->p2p;vl_ring_sent=0;vl_error=0;vl_flags_dirty=0;vl_last_mute=vl_last_deaf=1;
+ vf_roster_clear(&lk_roster);vl_outgoing=t->outgoing;vl_p2p=t->p2p;vl_ring_sent=vl_ring_answered=0;vl_error=0;vl_flags_dirty=0;vl_last_mute=vl_last_deaf=1;
  vl_epoch++;vl_state=VL_QUEUED;vl_pending=1;vl_deadline=gw_now()+35000;
 }
 static int vl_start_mode(const char *gid,const char *cid,int outgoing,int p2p){
@@ -928,7 +929,35 @@ void voice_leave(void){if(vf_native_voice_ready())sounds_play(SOUND_DISCONNECT);
 int voice_active(void){if(gw_commands<0)return 0;vl_lock();int v=vl_state!=VL_IDLE||vl_switch.pending;vl_unlock();return v;}
 int voice_connected(void){if(gw_commands<0)return 0;vl_lock();int ready=vl_state==VL_SIGNAL_OK&&!vl_switch.pending&&vf_native_voice_ready();vl_unlock();return ready;}
 int voice_media_ready(void){return voice_connected();}
-int voice_outgoing_waiting(void){if(gw_commands<0)return 0;vl_lock();int wait=vl_outgoing&&vl_ring_sent&&(vl_state==VL_JOINING||vl_state==VL_PROBE||vl_state==VL_SIGNAL_OK);for(unsigned i=0;i<gw_roster.count&&wait;i++)if(!strcmp(gw_roster.entries[i].channel,vl_channel)&&strcmp(gw_roster.entries[i].uid,vl_me))wait=0;for(unsigned i=0;i<lk_roster.count&&wait;i++)if(strcmp(lk_roster.entries[i].uid,vl_me))wait=0;vl_unlock();return wait;}
+/* A call invite is one-shot. A participant leaving must never re-arm it. */
+static int vl_remote_present(const char *cid,const char *me){
+ for(unsigned i=0;i<gw_roster.count;i++)if(!strcmp(gw_roster.entries[i].channel,cid)&&strcmp(gw_roster.entries[i].uid,me))return 1;
+ for(unsigned i=0;i<lk_roster.count;i++)if(!strcmp(lk_roster.entries[i].channel,cid)&&strcmp(lk_roster.entries[i].uid,me))return 1;
+ return 0;
+}
+static void vl_observe_remote(void){
+ if(vl_outgoing&&!vl_ring_answered&&vl_remote_present(vl_channel,vl_me)){vl_ring_answered=1;console_logf("[voice] outgoing invite answered");}
+}
+int voice_outgoing_waiting(void){
+ if(gw_commands<0)return 0;vl_lock();vl_observe_remote();
+ int wait=vl_outgoing&&vl_ring_sent&&!vl_ring_answered&&(vl_state==VL_JOINING||vl_state==VL_PROBE||vl_state==VL_SIGNAL_OK);
+ vl_unlock();return wait;
+}
+/* 0 none, 1 incoming invite, 2 existing call to join, 3 our active call. */
+int vf_dm_call_state(const char *cid){
+ if(gw_commands<0||!vf_id(cid))return 0;
+ char me[24];store_lock();cp(me,sizeof me,store_me_id());store_unlock();
+ vl_lock();int state=0;
+ if(vl_state!=VL_IDLE&&!strcmp(cid,vl_channel))state=3;
+ else if(!strcmp(cid,vl_incoming)&&strcmp(cid,vl_ignored)&&gw_now()<vl_incoming_until)state=1;
+ else if(vl_remote_present(cid,me))state=2;
+ vl_unlock();return state;
+}
+void vf_voice_ignore(const char *cid){
+ if(gw_commands<0||!vf_id(cid))return;vl_lock();
+ if(!strcmp(cid,vl_incoming)){cp(vl_ignored,sizeof vl_ignored,cid);console_logf("[voice] incoming ignored locally");}
+ vl_unlock();
+}
 const char *voice_channel_id(void){static char snapshot[24];if(gw_commands<0)return "";vl_lock();cp(snapshot,sizeof snapshot,vl_state==VL_IDLE&&vl_switch.pending?vl_switch.next.channel:vl_channel);vl_unlock();return snapshot;}
 const char *voice_status(void){if(gw_commands<0)return "Gateway unavailable";vl_lock();int state=vl_state,error=vl_error,p2p=vl_p2p,switching=vl_switch.pending,blocked=vl_switch.blocked,retrying=vl_retry_count&&vl_switch.pending;vl_unlock();
  if(retrying)return TR("Reconnecting (mic muted)...","Reconectando (microfone mudo)...");
@@ -944,7 +973,7 @@ void voice_set_deafened(int deafened){if(gw_commands<0)return;vl_lock();int read
 int voice_deafened(void){return vf_native_voice_deafened();}
 int voice_audio_muted(void){return vf_native_voice_muted();}
 int voice_audio_deafened(void){return vf_native_voice_deafened();}
-int voice_incoming(char *cid){if(gw_commands<0)return 0;vl_lock();int on=vl_state==VL_IDLE&&vl_incoming[0]&&gw_now()<vl_incoming_until;if(on&&cid)cp(cid,24,vl_incoming);vl_unlock();return on;}
+int voice_incoming(char *cid){if(gw_commands<0)return 0;vl_lock();int on=vl_state==VL_IDLE&&vl_incoming[0]&&strcmp(vl_incoming,vl_ignored)&&gw_now()<vl_incoming_until;if(on&&cid)cp(cid,24,vl_incoming);vl_unlock();return on;}
 void voice_incoming_update(const char *cid,int ringing){if(gw_commands<0||!vf_id(cid))return;vl_lock();if(ringing){cp(vl_incoming,24,cid);vl_incoming_until=gw_now()+30000;}else if(!strcmp(cid,vl_incoming)){cp(vl_decline,24,cid);vl_incoming[0]=0;}vl_unlock();}
 /* Retain gateway voice states outside calls and supplement them with an
  * epoch-scoped LiveKit roster. Caller owns the gateway mutex. */
@@ -1045,6 +1074,7 @@ static void vl_native_participant(void *arg,const char *uid,const char *conn,int
  if(vl_epoch==job->epoch&&(vl_state==VL_PROBE||vl_state==VL_SIGNAL_OK)&&vf_id(uid)){
   vf_roster_update(&lk_roster,uid,vl_guild,active?vl_channel:"",conn,0,0,muted,0);
   if(!active){for(unsigned i=0;i<gw_roster.count;i++){vf_voice_entry *e=&gw_roster.entries[i];if(!strcmp(e->uid,uid)&&!strcmp(e->guild,vl_guild)&&!strcmp(e->channel,vl_channel)&&!strcmp(e->conn,conn)){vf_roster_update(&gw_roster,uid,vl_guild,"",conn,0,0,0,0);break;}}}
+  vl_observe_remote();
   console_logf("[voice] roster gateway=%u livekit=%u",gw_roster.count,lk_roster.count);
  }
  vl_unlock();
@@ -1086,7 +1116,7 @@ static void vf_voice_event(const char *event,json_t *d){
  if(gw_commands<0)return;
  const char *cid=str(d,"channel_id"),*uid=str(d,"user_id"),*me=store_me_id();
  vl_lock();
- roster_event(event,d);
+ roster_event(event,d);vl_observe_remote();
  if(!strcmp(event,"VOICE_SIGNAL")){vl_mesh_signal(d);vl_unlock();return;}
  if(!strcmp(event,"VOICE_SERVER_UPDATE")&&vl_mesh_granted&&!strcmp(cid,vl_channel)&&!strcmp(str(d,"connection_id"),vl_conn)&&!json_is_true(json_object_get(d,"p2p"))){vl_error=3;vl_state=VL_FAILED;vl_deadline=gw_now()+1000;vl_unlock();return;}
  if(!strcmp(event,"CALL_CREATE")||!strcmp(event,"CALL_UPDATE")){
@@ -1094,9 +1124,14 @@ static void vf_voice_event(const char *event,json_t *d){
    int ring=0;size_t i;json_t *v;json_array_foreach(json_object_get(d,"ringing"),i,v)if(json_is_string(v)&&!strcmp(json_string_value(v),me))ring=1;
    if(ring&&(vl_state==VL_IDLE||strcmp(cid,vl_channel))){cp(vl_incoming,24,cid);vl_incoming_until=gw_now()+30000;console_logf("[voice] incoming ring");}
    else if(!ring&&!strcmp(vl_incoming,cid))vl_incoming[0]=0;
+   if(!ring&&!strcmp(vl_ignored,cid))vl_ignored[0]=0;
+   /* Explicit empty recipient list ends the outgoing ringing phase, even if nobody answered. */
+   json_t *ringing=json_object_get(d,"ringing");
+   if(vl_outgoing&&vl_ring_sent&&!strcmp(cid,vl_channel)&&json_is_array(ringing)&&json_array_size(ringing)==0)vl_ring_answered=1;
    
   }
  }else if(!strcmp(event,"CALL_DELETE")){
+  if(!strcmp(vl_ignored,cid))vl_ignored[0]=0;
   if(!strcmp(vl_incoming,cid))vl_incoming[0]=0;
   if(vl_state!=VL_IDLE&&!strcmp(cid,vl_channel)){vl_pending=2;vl_state=VL_LEAVING;}
  }else if(!strcmp(event,"VOICE_STATE_UPDATE")){
@@ -1185,7 +1220,7 @@ static void vf_voice_disconnect(void){vf_native_voice_mute(1);vf_native_voice_de
   vf_call_target target={0};cp(target.channel,24,vl_channel);cp(target.guild,24,vl_guild);cp(target.me,24,vl_me);
   if(vf_switch_queue(&vl_switch,&target)){vl_retry_at=gw_now()+(2000ull<<vl_retry_count++);console_logf("[voice] reconnect queued attempt=%u",vl_retry_count);}
  }else if(!vl_retry_count)vf_switch_cancel(&vl_switch);
- vl_reset();vf_roster_clear(&gw_roster);vl_incoming[0]=vl_decline[0]=0;vl_unlock();}
+ vl_reset();vf_roster_clear(&gw_roster);vl_incoming[0]=vl_decline[0]=vl_ignored[0]=0;vl_unlock();}
 
 static void vf_voice_error(json_t *d){
  const char *code=str(d,"code");int e=6;

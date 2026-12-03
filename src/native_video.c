@@ -42,7 +42,9 @@ unsigned vf_video_quality(void){unsigned q=L(&quality);return L(&rx_codec)==VF_C
 int vf_video_stream_gain(void){return L(&stream_gain);}
 static vf_video_list roster;
 static SceUID mux=-1,cam_thread=-1;
-static int rx_track=-1,rx_pt=-1,rx_vp8=-1,rx_need_key=1,pending_codec;
+static int rx_track=-1,rx_need_key=1,pending_codec;
+static vf_video_pts rx_pts;
+static unsigned rx_packets;
 static vf_h264_au *assembler;
 static unsigned char *pending;
 static size_t pending_n;
@@ -57,7 +59,7 @@ static int lock_video(void){return mux>=0&&sceKernelLockMutex(mux,1,NULL)>=0;}
 static void unlock_video(void){sceKernelUnlockMutex(mux,1);}
 int vf_video_watching(void){return L(&watching);}
 static void stop_rx_locked(void){
- S(&watching,0);roster.selected[0]=0;rx_track=rx_pt=rx_vp8=-1;S(&rx_codec,VF_CODEC_NONE);rx_need_key=1;pending_n=0;
+ S(&watching,0);roster.selected[0]=0;rx_track=-1;memset(&rx_pts,0,sizeof rx_pts);S(&rx_codec,VF_CODEC_NONE);rx_need_key=1;pending_n=0;
  free(assembler);assembler=NULL;free(pending);pending=NULL;
  __atomic_add_fetch(&epoch,1,__ATOMIC_RELEASE);
 }
@@ -93,25 +95,31 @@ static int select_video(const char *sid){
 }
 int vf_video_camera_wanted(void){return L(&wanted);}
 int vf_video_camera_active(void){return L(&active);}
-void vf_video_track(const char *sid,int tr,int pt,int vp){
+void vf_video_track(const char *sid,int tr,const vf_video_pts *pts){
  if(!lock_video())return;
- /* The selection and binding are checked under the same mutex: a callback
-    from an old subscription must not populate a newly selected camera. */
  if(sid&&strcmp(sid,roster.selected)){unlock_video();return;}
- if(!L(&watching)||!assembler||!pending)tr=pt=vp=-1;
- if(tr!=rx_track||pt!=rx_pt||vp!=rx_vp8){rx_track=tr;rx_pt=pt;rx_vp8=vp;S(&rx_codec,pt<0&&vp>=0?VF_CODEC_VP8:VF_CODEC_NONE);rx_need_key=1;pending_n=0;if(assembler)vf_au_reset(assembler);__atomic_add_fetch(&epoch,1,__ATOMIC_RELEASE);}
+ vf_video_pts next={0};
+ if(!L(&watching)||!assembler||!pending)tr=-1;
+ if(tr>=0&&pts)next=*pts;
+ if(tr!=rx_track||memcmp(&next,&rx_pts,sizeof next)){
+  rx_track=tr;rx_pts=next;S(&rx_codec,!vf_pt_any(next.h264)&&vf_pt_any(next.vp8)?VF_CODEC_VP8:VF_CODEC_NONE);
+  rx_need_key=1;pending_n=0;if(assembler)vf_au_reset(assembler);__atomic_add_fetch(&epoch,1,__ATOMIC_RELEASE);
+  console_logf("[video] binding track=%d H264=%d VP8=%d",tr>=0,vf_pt_any(next.h264),vf_pt_any(next.vp8));
+ }
  unlock_video();
 }
 void vf_video_begin(void){
  if(mux<0)mux=sceKernelCreateMutex("vf_video",0,0,NULL);
- S(&quality,360);S(&stream_gain,100);S(&wanted,0);S(&active,0);S(&device,!!g_settings.camera_device);S(&modal_visible,0);S(&rx_frames,0);S(&rx_drops,0);S(&tx_frames,0);
+ S(&quality,360);S(&stream_gain,100);S(&wanted,0);S(&active,0);S(&device,!!g_settings.camera_device);S(&modal_visible,0);S(&rx_frames,0);S(&rx_drops,0);S(&rx_packets,0);S(&tx_frames,0);
  if(lock_video()){stop_rx_locked();drop_preview_locked();memset(&roster,0,sizeof roster);unlock_video();}S(&session,1);
 }
 void vf_video_packet(int tr,const char *p,int n,void *arg){
  (void)arg;if(n<12||!L(&session)||!L(&watching)||!lock_video())return;
  if(tr==rx_track&&L(&watching)&&assembler&&pending){
   vf_span b;uint16_t seq;uint32_t ts;const unsigned char *raw=(const unsigned char*)p;
-  int pt=raw[1]&127,codec=pt==rx_pt?VF_CODEC_H264:pt==rx_vp8?VF_CODEC_VP8:VF_CODEC_NONE;
+  unsigned pt=raw[1]&127;int codec=vf_pt_has(rx_pts.h264,pt)?VF_CODEC_H264:vf_pt_has(rx_pts.vp8,pt)?VF_CODEC_VP8:VF_CODEC_NONE;
+  unsigned packets=__atomic_add_fetch(&rx_packets,1,__ATOMIC_RELAXED);
+  if(packets==1||packets%300==0)console_logf("[video] RTP packets=%u pt=%u codec=%d",packets,pt,codec);
   if(codec&&vf_rtp_payload(raw,(size_t)n,(unsigned)pt,&b,&seq)){
    if(codec!=L(&rx_codec)){S(&rx_codec,codec);rx_need_key=1;pending_n=0;vf_au_reset(assembler);__atomic_add_fetch(&epoch,1,__ATOMIC_RELEASE);}
    ts=((uint32_t)raw[4]<<24)|((uint32_t)raw[5]<<16)|((uint32_t)raw[6]<<8)|raw[7];
@@ -308,7 +316,7 @@ static void video_modal(const char *initial_uid){
     vf_sps_size incoming={0};int sp=vf_au_sps(au,n,&incoming);
     if(sp<0){if(!blocked){errors++;console_logf("[video] unsupported source SPS");}decoder_close(&d);blocked=1;memset(&source,0,sizeof source);}
     else if(sp>0){if(memcmp(&incoming,&source,sizeof source)||blocked){decoder_close(&d);source=incoming;blocked=0;console_logf("[video] source width=%u height=%u",source.w,source.h);}}
-    if(!blocked&&!d.dec&&source.w&&sp>0&&vf_au_has_idr(au,n)){if(!decoder_open(&d,&source)){decoder_close(&d);blocked=1;errors++;console_logf("[video] decoder init failed");}}
+    if(!blocked&&!d.dec&&source.w&&vf_au_has_idr(au,n)){if(!decoder_open(&d,&source)){decoder_close(&d);blocked=1;errors++;console_logf("[video] decoder init failed");}}
    }
    if(n&&codec==VF_CODEC_H264&&d.dec&&d.out){int rc=decode(&d,au,n);if(rc>0)shown++;else if(rc<0){errors++;if(errors==1||errors%60==0)console_logf("[video] decode rc=%d",rc);}}
   }
@@ -368,7 +376,7 @@ static void video_modal(const char *initial_uid){
  }
  S(&modal_visible,0);S(&wanted,0);select_video(NULL);if(lock_video()){drop_preview_locked();unlock_video();}
  decoder_close(&d);vita2d_wait_rendering_done();if(self_tex)vita2d_free_texture(self_tex);free(local);free(au);
- console_logf("[video] viewer end frames=%u drops=%u errors=%u",shown,L(&rx_drops),errors);
+ console_logf("[video] viewer end frames=%u drops=%u errors=%u packets=%u access_units=%u",shown,L(&rx_drops),errors,L(&rx_packets),L(&rx_frames));
 }
 void vf_video_modal(void){video_modal(NULL);}
 void vf_video_modal_user(const char *uid){char copy[24]={0};if(uid)snprintf(copy,sizeof copy,"%s",uid);video_modal(copy);}

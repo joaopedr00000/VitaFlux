@@ -38,7 +38,7 @@ typedef struct {
  int mesh,mesh_want;
  int joined,added,media,rx_port,tx_port,workers_started,rtc_started,rtc_init_ok;unsigned sent,decoded,captured,rtp_in,rtp_rejected,rtp_header,rtp_type,rtp_red,rtp_size,rtp_opus,rtp_decode,rtp_red_ok; unsigned long long ping_sent;
  struct {char sid[128],uid[24],participant[128];int requested,type,source,muted;} remote_tracks[32];unsigned remote_n;
- struct {int id,pt,vp8;char sid[128];} videos[32];unsigned nv;char viewing[128];int video_quality,video_track,video_requested,video_mute,video_answered;char video_cid[40],video_sid[128];uint32_t video_ssrc;unsigned long long video_pli;
+ struct {int id;vf_video_pts pts;char sid[128];} videos[32];unsigned nv;char viewing[128];int video_quality,video_track,video_requested,video_mute,video_answered;char video_cid[40],video_sid[128];uint32_t video_ssrc;unsigned long long video_pli;
  char self_sid[128],stream_uid[24];int subscribe_permission,subscription_dirty;
  void (*participant)(void *,const char *,const char *,int,int);void *opaque;
  vf_echo_history echo;
@@ -153,27 +153,31 @@ static void map_speaker(call *c,speaker *s){
  for(unsigned i=0;i<c->remote_n;i++)if(!strcmp(s->remote_sid,c->remote_tracks[i].sid)){snprintf(s->uid,sizeof s->uid,"%s",c->remote_tracks[i].uid);s->source=c->remote_tracks[i].source;return;}
 }
 static void track_sid(int tr,char *out,size_t cap){
- char sdp[4096];int rc=rtcGetTrackDescription(tr,sdp,sizeof sdp);if(rc<=0)return;
- /* LiveKit track SID occurs in the SDP msid track field (or packed stream ID).
-    Accept only a complete TR_ token; do not infer identity from a display name. */
- for(const char *p=sdp;(p=strstr(p,"TR_"));p+=3){
+ int need=rtcGetTrackDescription(tr,NULL,0);if(need<=0||need>SDP_MAX)return;
+ char *sdp=malloc((size_t)need);if(!sdp)return;
+ int rc=rtcGetTrackDescription(tr,sdp,need);
+ if(rc>0&&rc<=need)for(const char *p=sdp;(p=strstr(p,"TR_"));p+=3){
   if(p!=sdp&&p[-1]!=' '&&p[-1]!='|'&&p[-1]!=':')continue;
   size_t n=strspn(p,"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-");
   if(n>3&&n<cap&&(p[n]==' '||p[n]=='\r'||p[n]=='\n'||p[n]=='|'||p[n]==0)){memcpy(out,p,n);out[n]=0;break;}
  }
- vf_clear(sdp,sizeof sdp);
+ vf_clear(sdp,(size_t)need);free(sdp);
+}
+static unsigned video_pts(int tr,const char *codec,uint32_t mask[4]){
+ int pts[128];int n=rtcGetTrackPayloadTypesForCodec(tr,codec,pts,128);
+ if(n<=0||n>128)return 0;
+ unsigned count=0;for(int i=0;i<n;i++)if(pts[i]>=0&&pts[i]<128){vf_pt_add(mask,(unsigned)pts[i]);count++;}
+ return count;
 }
 static void on_track(int pc,int tr,void *ptr){
  call *c=ptr;if(!c||LOAD(&c->stop)||target(c,pc)!=1)return;
- int hp=-1,vp=-1;
- if(rtcGetTrackPayloadTypesForCodec(tr,"H264",&hp,1)<=0||hp<0||hp>127)hp=-1;
- if(rtcGetTrackPayloadTypesForCodec(tr,"VP8",&vp,1)<=0||vp<0||vp>127)vp=-1;
- if(hp>=0||vp>=0){
+ vf_video_pts pts={0};unsigned hp=video_pts(tr,"H264",pts.h264),vp=video_pts(tr,"VP8",pts.vp8);
+ if(hp||vp){
   if(!lock(c))return;
   for(unsigned j=0;j<c->nv;j++)if(c->videos[j].id==tr){unlock(c);return;}
-  if(c->nv>=32){unlock(c);return;}unsigned i=c->nv++;c->videos[i].id=tr;c->videos[i].pt=hp;c->videos[i].vp8=vp;track_sid(tr,c->videos[i].sid,sizeof c->videos[i].sid);unlock(c);
-  if(rtcChainRtcpReceivingSession(tr)>=0)rtcSetMessageCallback(tr,vf_video_packet);
-  console_logf("[video] remote track H264=%d VP8=%d",hp,vp);return;
+  if(c->nv>=32){unlock(c);return;}unsigned i=c->nv++;c->videos[i].id=tr;c->videos[i].pts=pts;c->videos[i].sid[0]=0;track_sid(tr,c->videos[i].sid,sizeof c->videos[i].sid);int mapped=!!c->videos[i].sid[0];unlock(c);
+  int rtcp=rtcChainRtcpReceivingSession(tr),cb=rtcSetMessageCallback(tr,vf_video_packet);
+  console_logf("[video] remote track H264=%u VP8=%u sid=%d rtcp=%d callback=%d",hp,vp,mapped,rtcp,cb);return;
  }
  int pt=-1,red=-1;int codecs=rtcGetTrackPayloadTypesForCodec(tr,"opus",&pt,1);console_logf("[rtc] inbound track opus=%d pt=%d",codecs,pt);if(codecs<=0||pt<0||pt>127){int other=-1;if(rtcGetTrackPayloadTypesForCodec(tr,"VP8",&other,1)>0)console_logf("[video] unsupported codec VP8");else if(rtcGetTrackPayloadTypesForCodec(tr,"VP9",&other,1)>0)console_logf("[video] unsupported codec VP9");else if(rtcGetTrackPayloadTypesForCodec(tr,"H265",&other,1)>0)console_logf("[video] unsupported codec H265");else if(rtcGetTrackPayloadTypesForCodec(tr,"AV1",&other,1)>0)console_logf("[video] unsupported codec AV1");return;}
  if(rtcGetTrackPayloadTypesForCodec(tr,"red",&red,1)<=0||red<0||red>127||red==pt)red=-1;
@@ -317,7 +321,7 @@ static void ice_server(call *c,vf_span span){
 /* All participant and subscription bookkeeping runs on the signaling owner.
  * Never subscribe to our own microphone or to video; never log IDs or tokens. */
 static void participant_summary(call *c,vf_span body){
- vf_pb r={.rest=body};int k,state=0,tracks=0,audio=0,unmuted=0,permission=-1;char identity[160]="",uid[24]="",participant[128]="",connection[129]="";
+ vf_pb r={.rest=body};int k,state=0,tracks=0,audio=0,video=0,unmuted=0,permission=-1;char identity[160]="",uid[24]="",participant[128]="",connection[129]="";
  while((k=vf_next(&r))>0){
   if(r.field==1&&r.wire==2)vf_text(r.bytes,participant,sizeof participant);
   if(r.field==2&&r.wire==2)vf_text(r.bytes,identity,sizeof identity);
@@ -340,9 +344,9 @@ static void participant_summary(call *c,vf_span body){
  while((k=vf_next(&r))>0)if(r.field==4&&r.wire==2){
    vf_pb t={.rest=r.bytes};int z,type=0,mute=0,source=0;char sid[128]="";
    while((z=vf_next(&t))>0){if(t.wire==0&&t.field==2)type=(int)t.value;if(t.wire==0&&t.field==4)mute=!!t.value;if(t.wire==0&&t.field==9)source=(int)t.value;if(t.wire==2&&t.field==1)vf_text(t.bytes,sid,sizeof sid);}
-   if(z==0){tracks++;if(type==0){audio++;if(!mute)unmuted++;}if((type==0||type==1)&&!own&&state!=3&&sid[0]&&lock(c)){unsigned i=0;while(i<c->remote_n&&strcmp(c->remote_tracks[i].sid,sid))i++;if(i<32){if(i==c->remote_n){c->remote_n++;memset(&c->remote_tracks[i],0,sizeof c->remote_tracks[i]);c->subscription_dirty=1;}c->remote_tracks[i].type=type;c->remote_tracks[i].source=source;c->remote_tracks[i].muted=mute;snprintf(c->remote_tracks[i].sid,128,"%s",sid);snprintf(c->remote_tracks[i].participant,128,"%s",participant);snprintf(c->remote_tracks[i].uid,24,"%s",uid);for(unsigned j=0;j<c->nsp;j++)map_speaker(c,&c->sp[j]);}unlock(c);}}
+   if(z==0){tracks++;if(type==1&&!mute)video++;if(type==0){audio++;if(!mute)unmuted++;}if((type==0||type==1)&&!own&&state!=3&&sid[0]&&lock(c)){unsigned i=0;while(i<c->remote_n&&strcmp(c->remote_tracks[i].sid,sid))i++;if(i<32){if(i==c->remote_n){c->remote_n++;memset(&c->remote_tracks[i],0,sizeof c->remote_tracks[i]);c->subscription_dirty=1;}c->remote_tracks[i].type=type;c->remote_tracks[i].source=source;c->remote_tracks[i].muted=mute;snprintf(c->remote_tracks[i].sid,128,"%s",sid);snprintf(c->remote_tracks[i].participant,128,"%s",participant);snprintf(c->remote_tracks[i].uid,24,"%s",uid);for(unsigned j=0;j<c->nsp;j++)map_speaker(c,&c->sp[j]);}unlock(c);}}
  }
- if(k==0){console_logf("[rtc] participant own=%d state=%d tracks=%d audio=%d unmuted=%d subscribe=%d",own,state,tracks,audio,unmuted,permission);if(!own&&vf_id(uid)&&c->participant)c->participant(c->opaque,uid,connection,state!=3,audio>0&&!unmuted); }
+ if(k==0){console_logf("[rtc] participant own=%d state=%d tracks=%d audio=%d video=%d unmuted=%d subscribe=%d",own,state,tracks,audio,video,unmuted,permission);if(!own&&vf_id(uid)&&c->participant)c->participant(c->opaque,uid,connection,state!=3,audio>0&&!unmuted); }
 }
 static int request_audio_subscriptions(call *c,ws_client *w){
  if(!c->joined||!c->offer_seen||!c->described[1]||c->subscribe_permission==0||LOAD(&deafened))return 1;
@@ -364,7 +368,7 @@ static int video_subscription(ws_client *w,const char *sid,int on){
 }
 static void video_pump(call *c,ws_client *w){
  if(!c->media)return;
- vf_video_item items[VF_VIDEO_MAX];unsigned num=0;char selected[128]="";int tr=-1,pt=-1,vp=-1;
+ vf_video_item items[VF_VIDEO_MAX];unsigned num=0;char selected[128]="";int tr=-1;vf_video_pts pts={0};
  for(unsigned i=0;i<c->remote_n&&num<VF_VIDEO_MAX;i++)if(c->remote_tracks[i].type==1&&!c->remote_tracks[i].muted){
   vf_video_item *it=&items[num++];memset(it,0,sizeof *it);snprintf(it->sid,sizeof it->sid,"%s",c->remote_tracks[i].sid);snprintf(it->uid,sizeof it->uid,"%s",c->remote_tracks[i].uid);it->source=c->remote_tracks[i].source;
  }
@@ -377,14 +381,14 @@ static void video_pump(call *c,ws_client *w){
    if(!video_subscription(w,c->viewing,0))return; /* do not start a second subscription on failure */
    console_logf("[video] unsubscribed selected track");
   }
-  c->viewing[0]=0;vf_video_track(NULL,-1,-1,-1);
+  c->viewing[0]=0;vf_video_track(NULL,-1,NULL);
   if(selected[0]&&c->subscribe_permission!=0&&video_subscription(w,selected,1)){snprintf(c->viewing,sizeof c->viewing,"%s",selected);c->video_quality=0;for(unsigned i=0;i<c->remote_n;i++)if(!strcmp(c->remote_tracks[i].sid,selected))c->remote_tracks[i].requested=1;console_logf("[video] subscribed tracks=%u",1u);}
  }
  if(c->viewing[0]){
-  unsigned q=vf_video_quality();if(c->video_quality!=(int)q){unsigned char b[256];vf_writer x={b,0,sizeof b,1};vf_put_text(&x,1,c->viewing);vf_put_num(&x,3,0);vf_put_num(&x,5,vf_view_width(q));vf_put_num(&x,6,q);vf_put_num(&x,7,VF_VIEW_FPS);if(x.ok&&vf_rtc_send_signal(w,7,b,x.n))c->video_quality=(int)q;console_logf("[video] requested height=%u fps=30",q);}
-  if(lock(c)){for(unsigned i=0;i<c->nv;i++)if(!strcmp(c->viewing,c->videos[i].sid)){tr=c->videos[i].id;pt=c->videos[i].pt;vp=c->videos[i].vp8;}unlock(c);}
-  char current[128];vf_video_selected(current);if(!strcmp(current,c->viewing))vf_video_track(c->viewing,tr,pt,vp);
-  if(tr>=0&&!strcmp(current,c->viewing)&&now()-c->video_pli>=2000){c->video_pli=now();rtcRequestKeyframe(tr);}
+  unsigned q=vf_video_quality();if(c->video_quality!=(int)q){unsigned char b[256];vf_writer x={b,0,sizeof b,1};vf_put_text(&x,1,c->viewing);vf_put_num(&x,3,0);vf_put_num(&x,5,vf_view_width(q));vf_put_num(&x,6,q);vf_put_num(&x,7,VF_VIEW_FPS);vf_put_num(&x,8,1);if(x.ok&&vf_rtc_send_signal(w,7,b,x.n))c->video_quality=(int)q;console_logf("[video] requested height=%u fps=30",q);}
+  if(lock(c)){for(unsigned i=0;i<c->nv;i++){if(!c->videos[i].sid[0])track_sid(c->videos[i].id,c->videos[i].sid,sizeof c->videos[i].sid);if(!strcmp(c->viewing,c->videos[i].sid)&&!rtcIsClosed(c->videos[i].id)){tr=c->videos[i].id;pts=c->videos[i].pts;}}unlock(c);}
+  char current[128];vf_video_selected(current);if(!strcmp(current,c->viewing))vf_video_track(c->viewing,tr,&pts);
+  if(!strcmp(current,c->viewing)&&now()-c->video_pli>=2000){c->video_pli=now();int rc=tr>=0?rtcRequestKeyframe(tr):-1;console_logf("[video] selected track bound=%d keyframe rc=%d",tr>=0,rc);}
  }
  int want=vf_video_camera_wanted();
  if(want&&!c->video_requested&&c->remote[0]){
@@ -457,7 +461,7 @@ static int desc(call *c,vf_span body,int target){
  /* No plaintext fallback; SDP must negotiate DTLS and fingerprint verification. */
  if(k<0||!*sdp||strcmp(type,target?"offer":"answer")||!strstr(sdp,"a=fingerprint:sha-256 "))ok=0;
  console_logf("[rtc] remote SDP target=%d candidates=%d",target,candidate_count(sdp));
- console_logf("[rtc] SDP media target=%d audio=%d application=%d",target,strstr(sdp,"m=audio ")!=NULL,strstr(sdp,"m=application ")!=NULL);
+ console_logf("[rtc] SDP media target=%d audio=%d application=%d video=%d",target,strstr(sdp,"m=audio ")!=NULL,strstr(sdp,"m=application ")!=NULL,strstr(sdp,"m=video ")!=NULL);
  if(ok)ok=rtcSetRemoteDescription(c->pc[target],sdp,type)>=0;
  if(ok&&!target&&c->video_track>=0&&strstr(sdp,"m=video "))c->video_answered=1;
  vf_clear(sdp,SDP_MAX);free(sdp);if(!ok)return 0;c->remote[target]=1;

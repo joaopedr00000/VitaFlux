@@ -1049,3 +1049,113 @@ gp_replace('if(voice_incoming(incoming)){if(pressed&SCE_CTRL_CROSS)','if(voice_i
 gp_replace('if(voice_incoming(incoming)){if(tap&&y>=290&&y<350)','if(voice_incoming(incoming)){if(tap&&y>=410&&y<470){vf_p2p_ask(incoming,0);return;}if(tap&&y>=290&&y<350)')
 gp_replace('call_center_text(480,378,FS_SMALL,COL_TEXT_MUTED,TR("Microphone starts muted","Microfone inicia silenciado"),860);','call_center_text(480,378,FS_SMALL,COL_TEXT_MUTED,TR("Microphone starts muted","Microfone inicia silenciado"),860);\n    ui_rounded_rect(280,410,400,54,10,COL_ELEVATED);call_center_text(480,424,FS_BODY,COL_TEXT_BRIGHT,TR("Accept P2P (Triangle)","Atender P2P (Triângulo)"),380);')
 p.write_text(s)
+
+
+# Desktop-like private-call card: incoming, ongoing elsewhere, active locally.
+p=Path("upstream/src/ui/browser.c")
+s=p.read_text()
+s='extern int vf_dm_call_state(const char *cid);\nextern void vf_voice_ignore(const char *cid);\nstatic int vf_dm_panel_state(void);\n'+s
+a=s.index('static bool call_compact_visible(void){')
+b=s.index('\n}',a)+2
+s=s[:a]+r'''static int vf_dm_panel_state(void){
+    if(!s_have_open||s_forum_view||(s_open_ch.type!=CH_DM&&s_open_ch.type!=CH_GROUP_DM)||
+       s_call_panel||s_settings_open||s_friends_open||s_discover_open||s_inbox_mode)return 0;
+    return vf_dm_call_state(s_open_ch.id);
+}
+static bool call_compact_visible(void){return vf_dm_panel_state()!=0;}'''+s[b:]
+# In a passive call, render only actual participants; for an incoming invite
+# keep the local avatar and caller even before the gateway roster arrives.
+gp_replace('if(!have_self&&me[0]&&count<max){','if(!have_self&&me[0]&&count<max&&vf_dm_call_state(cid)!=2){')
+gp_replace('if(!remote&&voice_outgoing_waiting()&&count<max){','if(!remote&&count<max&&((vf_dm_call_state(cid)==3&&voice_outgoing_waiting())||vf_dm_call_state(cid)==1)){')
+# Fullscreen layout uses wider paired participant tiles, and persistent dark cards.
+gp_replace('if(large&&step>260)step=260;','if(large&&step>460)step=460;')
+gp_replace('if(i==s_call_sel&&!s_call_controls){ui_rounded_rect(left,top,w,h,12,RGBA8(30,30,36,255));focus_outline(r);}',
+           'ui_rounded_rect(left,top,w,h,12,tiles[i].self?RGBA8(39,39,42,255):RGBA8(27,56,97,255));if(i==s_call_sel&&!s_call_controls)focus_outline(r);')
+# Reuse the existing inline height and message layout. Touch controls and
+# avatars are routed only for the currently displayed card.
+a=s.index('static bool call_compact_touch(int x,int y,bool tap){')
+b=s.index('\n}',a)+2
+s=s[:a]+r'''static int vf_compact_hit[4][4];
+static char vf_compact_user[4][24];
+static bool call_compact_touch(int x,int y,bool tap){
+    int *p=s_call_compact_rect,state=vf_dm_panel_state();
+    if(!state||p[2]<=0||x<p[0]||x>=p[0]+p[2]||y<p[1]||y>=p[1]+p[3])return false;
+    if(!tap)return true;
+    for(int i=0;i<4;i++){
+        int *r=s_call_compact_buttons[i];
+        if(r[2]<=0||x<r[0]||x>=r[0]+r[2]||y<r[1]||y>=r[1]+r[3])continue;
+        if(state==1||state==2){
+            if(i==0){if(voice_accept(s_open_ch.id,s_token,s_cacert)<0)set_toast(TR("Could not join call","Não foi possível entrar na chamada"));}
+            else if(state==1&&i==1)voice_incoming_update(s_open_ch.id,0);
+            else if(state==1&&i==2)vf_voice_ignore(s_open_ch.id);
+        }else if(i==0){if(voice_media_ready())voice_set_muted(!voice_audio_muted());}
+        else if(i==1)voice_set_deafened(!voice_deafened());
+        else if(i==2){s_call_panel=true;s_call_controls=false;s_call_hang_armed=0;}
+        else if(i==3){voice_leave();s_call_hang_armed=0;}
+        return true;
+    }
+    if(state==3)for(int i=0;i<4;i++){
+        int *r=vf_compact_hit[i];
+        if(r[2]&&x>=r[0]&&x<r[0]+r[2]&&y>=r[1]&&y<r[1]+r[3]){
+            if(vf_compact_user[i][0]&&vf_video_user_on(vf_compact_user[i])&&voice_media_ready())vf_video_modal_user(vf_compact_user[i]);
+            else{s_call_panel=true;s_call_controls=false;s_call_hang_armed=0;}
+            return true;
+        }
+    }
+    return true;
+}'''+s[b:]
+a=s.index('static void draw_call_compact(int x,int w){')
+b=s.index('\n}',a)+2
+s=s[:a]+r'''static void vf_call_label_button(int *r,int x,int y,int w,const char *label,unsigned color){
+    r[0]=x;r[1]=y;r[2]=w;r[3]=36;
+    ui_rounded_rect(x,y,w,36,8,color);call_center_text(x+w/2,y+8,FS_SMALL,COL_WHITE,label,w-8);
+}
+static void draw_call_compact(int x,int w){
+    if(w<160)return;
+    int state=vf_dm_panel_state(),y=TOPBAR_H+1,cx=x+w/2;
+    if(!state)return;
+    s_call_compact_rect[0]=x;s_call_compact_rect[1]=y;s_call_compact_rect[2]=w;s_call_compact_rect[3]=CALL_COMPACT_H;
+    memset(s_call_compact_buttons,0,sizeof s_call_compact_buttons);
+    memset(vf_compact_hit,0,sizeof vf_compact_hit);memset(vf_compact_user,0,sizeof vf_compact_user);
+    ui_rect(x,y,w,CALL_COMPACT_H,RGBA8(15,15,18,255));
+    const char *status=state==1?TR("Incoming call","Chamada recebida"):state==2?TR("Call in progress","Chamada em andamento"):voice_outgoing_waiting()?TR("Calling...","Chamando..."):voice_media_ready()?TR("Voice connected","Chamada conectada"):voice_status();
+    char clock[160];if(state==3&&voice_clock_started()&&!voice_outgoing_waiting()){unsigned sec=voice_elapsed_seconds();snprintf(clock,sizeof clock,"%s | %02u:%02u",status,sec/60,sec%60);status=clock;}
+    call_center_text(cx,y+4,FS_TINY,COL_TEXT_MUTED,status,w-12);
+    call_tile tiles[12];int n=call_tiles(s_open_ch.id,tiles,12),shown=n>4?4:n,step=w/(shown?shown:1);
+    if(step>112)step=112;
+    for(int i=0;i<shown;i++){
+        int px=cx+(2*i-shown+1)*step/2,rr=step<68?20:31;
+        call_avatar_tile(&tiles[i],px,y+65,rr,step-4,0);
+        call_center_text(px,y+101,FS_TINY,COL_TEXT_BRIGHT,tiles[i].name,step-4);
+        vf_compact_hit[i][0]=px-step/2;vf_compact_hit[i][1]=y+22;vf_compact_hit[i][2]=step;vf_compact_hit[i][3]=94;
+        if(!tiles[i].self&&tiles[i].joined)snprintf(vf_compact_user[i],24,"%s",tiles[i].id);
+    }
+    if(n>shown){char extra[24];snprintf(extra,sizeof extra,"+%d",n-shown);ui_text_clip(x+w-35,y+27,FS_TINY,COL_TEXT_MUTED,extra,30);}
+    if(state==1){
+        int bw=(w-24)/3;if(bw>122)bw=122;int start=cx-(3*bw+12)/2;
+        vf_call_label_button(s_call_compact_buttons[0],start,y+125,bw,TR("Accept","Atender"),COL_BLURPLE);
+        vf_call_label_button(s_call_compact_buttons[1],start+bw+6,y+125,bw,TR("Reject","Rejeitar"),COL_RED);
+        vf_call_label_button(s_call_compact_buttons[2],start+2*(bw+6),y+125,bw,TR("Ignore","Ignorar"),COL_ELEVATED);
+    }else if(state==2){
+        int bw=w-20;if(bw>218)bw=218;
+        vf_call_label_button(s_call_compact_buttons[0],cx-bw/2,y+125,bw,TR("Join call","Entrar na chamada"),COL_BLURPLE);
+    }else{
+        int bw=w<230?34:42,gap=6,start=cx-(4*bw+3*gap)/2;
+        call_small_button(s_call_compact_buttons[0],start,y+120,bw,40,voice_audio_muted()?PI_MICROPHONE_SLASH:PI_MICROPHONE,voice_audio_muted()?COL_RED:COL_ELEVATED);
+        call_small_button(s_call_compact_buttons[1],start+bw+gap,y+120,bw,40,voice_deafened()?PI_HEADPHONES_SLASH:PI_HEADPHONES,voice_deafened()?COL_RED:COL_ELEVATED);
+        call_small_button(s_call_compact_buttons[2],start+2*(bw+gap),y+120,bw,40,PI_MONITOR,COL_ELEVATED);
+        call_small_button(s_call_compact_buttons[3],start+3*(bw+gap),y+120,bw,40,PI_PHONE_DISCONNECT,COL_RED);
+    }
+    ui_rounded_rect(cx-16,y+169,32,3,1,RGBA8(68,68,72,255));
+}'''+s[b:]
+# When the conversation is visible, keep chat/history on screen instead of
+# replacing the entire UI. Outside that DM, retain the global incoming overlay.
+gp_replace('char incoming[24];if(voice_incoming(incoming)){audio_player_close();if(voice_mic_test_active())voice_mic_test_stop();draw_incoming_call(incoming);return;}',
+           'char incoming[24];if(voice_incoming(incoming)&&!(vf_dm_panel_state()==1&&!strcmp(incoming,s_open_ch.id))){audio_player_close();if(voice_mic_test_active())voice_mic_test_stop();draw_incoming_call(incoming);return;}')
+gp_replace('if(voice_incoming(incoming)){if(tap&&y>=410&&y<470)',
+           'if(voice_incoming(incoming)&&!(vf_dm_panel_state()==1&&!strcmp(incoming,s_open_ch.id))){if(tap&&y>=290&&y<350&&x>=710&&x<890){vf_voice_ignore(incoming);return;}if(tap&&y>=410&&y<470)')
+gp_replace('if(voice_incoming(incoming)){if(pressed&SCE_CTRL_TRIANGLE)',
+           'if(voice_incoming(incoming)){if(pressed&SCE_CTRL_SQUARE){vf_voice_ignore(incoming);return;}if(pressed&SCE_CTRL_TRIANGLE)')
+gp_replace('call_center_text(480,378,FS_SMALL,COL_TEXT_MUTED,TR("Microphone starts muted","Microfone inicia silenciado"),860);',
+           'ui_rounded_rect(710,290,180,60,12,COL_ELEVATED);call_center_text(800,308,FS_SMALL,COL_WHITE,TR("Ignore (Square)","Ignorar (Quadrado)"),168);\n    call_center_text(480,378,FS_SMALL,COL_TEXT_MUTED,TR("Microphone starts muted","Microfone inicia silenciado"),860);')
+p.write_text(s)

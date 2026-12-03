@@ -1,5 +1,6 @@
 #pragma once
 #include "video_selection.h"
+#include "video_payload.h"
 /* Single remote H264/VP8 track; the opt-in camera remains H264. */
 enum { VF_CODEC_NONE=0,VF_CODEC_H264=1,VF_CODEC_VP8=2 };
 void vf_video_begin(void);
@@ -12,7 +13,7 @@ void vf_video_roster(const vf_video_item *items,unsigned n);
 void vf_video_selected(char sid[128]);
 int vf_video_user_on(const char *uid);
 void vf_video_modal_user(const char *uid);
-void vf_video_track(const char *sid,int tr,int h264_pt,int vp8_pt);
+void vf_video_track(const char *sid,int tr,const vf_video_pts *pts);
 void vf_video_packet(int tr,const char *p,int n,void *arg);
 int vf_video_camera_wanted(void);
 int vf_video_camera_active(void);
