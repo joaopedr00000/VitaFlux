@@ -17,5 +17,10 @@ int main(void){
  assert(vf_vp9_guard(key,4,&refs,&w,&h)<0);
  key[5]=0xff;assert(vf_vp9_guard(key,sizeof key,&refs,&w,&h)<0);
  vf_video_pts pts={0};vf_pt_add(pts.vp9,98);assert(vf_pt_has(pts.vp9,98)&&!vf_pt_has(pts.vp8,98));
+ /* Two spatial layers: base ends without marker, enhancement skipped. */
+ vf_au_reset(a);uint8_t base[]={0x2e,0,0,0x20,0x82},enh[]={0x2c,3,0,0x82};
+ assert(vf_vp9_push(a,base,sizeof base,10,8,0)==1);
+ assert(vf_vp9_push(a,enh,sizeof enh,11,8,1)==0);
+ assert(vf_vp9_size_ok(1280,720)&&!vf_vp9_size_ok(1920,1080));
  free(a);return 0;
 }

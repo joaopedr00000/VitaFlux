@@ -18,3 +18,53 @@ static inline void vf_yuv_rgba_pair(uint8_t *dst,unsigned ds,const uint8_t *yp,u
    if(x+1<w)vf_yuv_pixel(dst+(y+1)*ds+(x+1)*4,yp[(y+1)*ys+x+1],r,g,b);}
  }
 }
+
+#include <string.h>
+#if defined(__ARM_NEON) || defined(__ARM_NEON__)
+#include <arm_neon.h>
+#define VF_YUV_NEON 1
+#else
+#define VF_YUV_NEON 0
+#endif
+/* I420 to NV12, contiguous Y then UV with independent source strides.
+ * Caller supplies positive dimensions and an even pitch >= 2*ceil(w/2). */
+static inline void vf_yuv_nv12(uint8_t *dst,unsigned pitch,const uint8_t *yp,unsigned ys,const uint8_t *up,unsigned us,const uint8_t *vp,unsigned vs,unsigned w,unsigned h){
+ for(unsigned j=0;j<h;j++){
+  uint8_t *d=dst+j*pitch;const uint8_t *s=yp+j*ys;
+  memcpy(d,s,w);memset(d+w,s[w-1],pitch-w);
+ }
+ uint8_t *uv=dst+(size_t)pitch*h;unsigned cw=(w+1)/2;
+ for(unsigned j=0;j<(h+1)/2;j++){
+  uint8_t *d=uv+j*pitch;const uint8_t *u=up+j*us,*v=vp+j*vs;unsigned x=0;
+#if VF_YUV_NEON
+  for(;x+8<=cw;x+=8){uint8x8x2_t z;z.val[0]=vld1_u8(u+x);z.val[1]=vld1_u8(v+x);vst2_u8(d+2*x,z);}
+#endif
+  for(;x<cw;x++){d[2*x]=u[x];d[2*x+1]=v[x];}
+  for(unsigned k=2*cw;k<pitch;k+=2){d[k]=u[cw-1];d[k+1]=v[cw-1];}
+ }
+}
+/* Bit-identical to limited-range BT.601 scalar, including clipping. */
+static inline void vf_yuv_rgba_neon(uint8_t *dst,unsigned ds,const uint8_t *yp,unsigned ys,const uint8_t *up,unsigned us,const uint8_t *vp,unsigned vs,unsigned w,unsigned h){
+#if VF_YUV_NEON
+ for(unsigned j=0;j<h;j++){
+  unsigned x=0;uint8_t *d=dst+j*ds;const uint8_t *l=yp+j*ys,*u=up+(j/2)*us,*v=vp+(j/2)*vs;
+  for(;x+8<=w;x+=8){
+   int16_t uu[8],vv[8];for(unsigned k=0;k<8;k++){uu[k]=(int)u[(x+k)/2]-128;vv[k]=(int)v[(x+k)/2]-128;}
+   int16x8_t c=vreinterpretq_s16_u16(vmovl_u8(vqsub_u8(vld1_u8(l+x),vdup_n_u8(16))));
+   int16x8_t a=vld1q_s16(uu),b=vld1q_s16(vv);
+   uint8x8x4_t out;int16x4_t r[2],g[2],bl[2];
+   for(unsigned k=0;k<2;k++){
+    int16x4_t cc=k?vget_high_s16(c):vget_low_s16(c),uc=k?vget_high_s16(a):vget_low_s16(a),vc=k?vget_high_s16(b):vget_low_s16(b);
+    int32x4_t base=vaddq_s32(vmull_n_s16(cc,298),vdupq_n_s32(128));
+    r[k]=vshrn_n_s32(vmlal_n_s16(base,vc,409),8);
+    g[k]=vshrn_n_s32(vmlal_n_s16(vmlal_n_s16(base,uc,-100),vc,-208),8);
+    bl[k]=vshrn_n_s32(vmlal_n_s16(base,uc,516),8);
+   }
+   out.val[0]=vqmovun_s16(vcombine_s16(r[0],r[1]));out.val[1]=vqmovun_s16(vcombine_s16(g[0],g[1]));out.val[2]=vqmovun_s16(vcombine_s16(bl[0],bl[1]));out.val[3]=vdup_n_u8(255);vst4_u8(d+x*4,out);
+  }
+  for(;x<w;x++){int uc=u[x/2]-128,vc=v[x/2]-128;vf_yuv_pixel(d+x*4,l[x],409*vc,-100*uc-208*vc,516*uc);}
+ }
+#else
+ vf_yuv_rgba_pair(dst,ds,yp,ys,up,us,vp,vs,w,h);
+#endif
+}

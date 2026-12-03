@@ -8,5 +8,5 @@ int main(void){
  memset(a,0,sizeof a);memset(b,0,sizeof b);
  vf_yuv_rgba_scalar(a,20,y,5,u,3,v,3,5,3);
  vf_yuv_rgba_pair(b,20,y,5,u,3,v,3,5,3);
- assert(!memcmp(a,b,sizeof a));return 0;
+ assert(!memcmp(a,b,sizeof a));memset(b,0,sizeof b);vf_yuv_rgba_neon(b,20,y,5,u,3,v,3,5,3);assert(!memcmp(a,b,sizeof a));uint8_t nv[80]={0};vf_yuv_nv12(nv,8,y,5,u,3,v,3,5,3);assert(nv[0]==y[0]&&nv[7]==y[4]&&nv[24]==u[0]&&nv[25]==v[0]&&nv[32]==u[3]);return 0;
 }
