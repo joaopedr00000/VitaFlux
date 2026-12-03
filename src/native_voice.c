@@ -38,7 +38,7 @@ typedef struct {
  int mesh,mesh_want;
  int joined,added,media,rx_port,tx_port,workers_started,rtc_started,rtc_init_ok;unsigned sent,decoded,captured,rtp_in,rtp_rejected,rtp_header,rtp_type,rtp_red,rtp_size,rtp_opus,rtp_decode,rtp_red_ok; unsigned long long ping_sent;
  struct {char sid[128],uid[24],participant[128];int requested,type,source,muted;} remote_tracks[32];unsigned remote_n;
- struct {int id;vf_video_pts pts;char sid[128];} videos[32];unsigned nv,last_video_roster;char viewing[128];int video_quality,video_fps,video_track,video_requested,video_mute,video_answered;char video_cid[40],video_sid[128];uint32_t video_ssrc;unsigned long long video_pli;
+ struct {int id;vf_video_pts pts;char sid[128];} videos[32];unsigned nv,last_video_roster;char viewing[128];int video_quality,video_fps,video_track,video_requested,video_mute,video_answered;char video_cid[40],video_sid[128];uint32_t video_ssrc;unsigned long long video_pli,video_remb_at;int video_remb_track;unsigned video_remb_bps;
  char self_sid[128],stream_uid[24];int subscribe_permission,subscription_dirty,leave_retry;
  void (*participant)(void *,const char *,const char *,int,int);void *opaque;
  vf_echo_history echo;
@@ -401,7 +401,7 @@ static void video_pump(call *c,ws_client *w){
    console_logf("[video] unsubscribed selected track");
   }
   c->viewing[0]=0;vf_video_track(NULL,-1,NULL);
-  if(selected[0]&&c->subscribe_permission!=0&&video_subscription(w,selected,1)){snprintf(c->viewing,sizeof c->viewing,"%s",selected);c->video_quality=c->video_fps=0;for(unsigned i=0;i<c->remote_n;i++)if(!strcmp(c->remote_tracks[i].sid,selected))c->remote_tracks[i].requested=1;console_logf("[video] subscribed tracks=%u",1u);}
+  if(selected[0]&&c->subscribe_permission!=0&&video_subscription(w,selected,1)){snprintf(c->viewing,sizeof c->viewing,"%s",selected);c->video_quality=c->video_fps=0;c->video_remb_at=0;c->video_remb_track=-1;c->video_remb_bps=0;for(unsigned i=0;i<c->remote_n;i++)if(!strcmp(c->remote_tracks[i].sid,selected))c->remote_tracks[i].requested=1;console_logf("[video] subscribed tracks=%u",1u);}
  }
  if(c->viewing[0]){
   unsigned q=vf_video_quality(),fps=vf_video_fps();if(c->video_quality!=(int)q||c->video_fps!=(int)fps){unsigned char b[256];vf_writer x={b,0,sizeof b,1};vf_put_text(&x,1,c->viewing);vf_put_num(&x,3,0);vf_put_num(&x,4,0);vf_put_num(&x,5,vf_view_width(q));vf_put_num(&x,6,q);vf_put_num(&x,7,fps);vf_put_num(&x,8,1);if(x.ok&&vf_rtc_send_signal(w,7,b,x.n)){c->video_quality=(int)q;c->video_fps=(int)fps;console_logf("[video] requested height=%u fps=%u",q,fps);}}
@@ -414,6 +414,13 @@ static void video_pump(call *c,ws_client *w){
    if(!strcmp(c->viewing,c->videos[i].sid)){tr=c->videos[i].id;pts=c->videos[i].pts;}
   }unlock(c);}
   char current[128];vf_video_selected(current);if(!strcmp(current,c->viewing))vf_video_track(c->viewing,tr,&pts);
+  /* REMB is advisory: it cannot create a lower spatial layer if the publisher
+   * has only one encoding. Apply only to the selected video track. */
+  unsigned bps=q<=144?150000u:q<=240?350000u:q<=360?650000u:1200000u;
+  if(tr>=0&&!strcmp(current,c->viewing)&&(c->video_remb_track!=tr||c->video_remb_bps!=bps||now()-c->video_remb_at>=5000)){
+   int rr=rtcRequestBitrate(tr,bps);c->video_remb_at=now();c->video_remb_track=tr;c->video_remb_bps=bps;
+   console_logf("[video] REMB requested_bps=%u rc=%d",bps,rr);
+  }
   if(!strcmp(current,c->viewing)&&now()-c->video_pli>=2000){c->video_pli=now();if(vf_video_needs_keyframe()){int rc=tr>=0?rtcRequestKeyframe(tr):-1;console_logf("[video] selected track bound=%d keyframe rc=%d",tr>=0,rc);}}
  }
  int want=vf_video_camera_wanted();

@@ -22,5 +22,13 @@ int main(void){
  assert(vf_vp9_push(a,base,sizeof base,10,8,0)==1);
  assert(vf_vp9_push(a,enh,sizeof enh,11,8,1)==0);
  assert(vf_vp9_size_ok(1280,720)&&!vf_vp9_size_ok(1920,1080));
+ /* A new independent picture can survive a missing end of its predecessor. */
+ vf_au_reset(a);int lost=0;uint8_t single[]={0x0c,0x82};
+ assert(vf_vp9_push_ex(a,start,sizeof start,20,9,0,&lost)==0&&!lost);
+ assert(vf_vp9_push_ex(a,single,sizeof single,22,10,1,&lost)==1&&lost&&a->n==1&&a->data[0]==0x82);
+ vf_au_reset(a);
+ assert(vf_vp9_push_ex(a,end,sizeof end,30,11,0,&lost)==0&&lost);
+ assert(vf_vp9_push_ex(a,end,sizeof end,31,11,1,&lost)==0&&!lost);
+ assert(vf_vp9_push_ex(a,single,sizeof single,32,12,1,&lost)==1&&!lost);
  free(a);return 0;
 }

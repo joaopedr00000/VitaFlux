@@ -154,7 +154,13 @@ void vf_video_begin(void){
  if(lock_video()){stop_rx_locked();drop_preview_locked();memset(&roster,0,sizeof roster);unlock_video();}S(&session,1);
 }
 static void receive_au_locked(int codec,const uint8_t *payload,size_t len,uint16_t seq,uint32_t ts,int marker){
-   int keyframe=0;int rc=codec==VF_CODEC_VP9?vf_vp9_push(assembler,payload,len,seq,ts,marker):codec==VF_CODEC_VP8?vf_vp8_push(assembler,payload,len,seq,ts,marker):vf_h264_push(assembler,payload,len,seq,ts,marker);
+   int keyframe=0,lost=0;int rc=codec==VF_CODEC_VP9?vf_vp9_push_ex(assembler,payload,len,seq,ts,marker,&lost):codec==VF_CODEC_VP8?vf_vp8_push(assembler,payload,len,seq,ts,marker):vf_h264_push(assembler,payload,len,seq,ts,marker);
+   if(lost){
+    vp9_bad_rtp++;__atomic_add_fetch(&rx_drops,1,__ATOMIC_RELAXED);
+    if(!rx_need_key||pending_n)__atomic_add_fetch(&epoch,1,__ATOMIC_RELEASE);
+    rx_need_key=1;pending_n=0;pending_head=0;
+    if(vp9_bad_rtp==1||vp9_bad_rtp%60==0)console_logf("[video] VP9 recovery bad_rtp=%u overflow=%u waiting_key=%u",vp9_bad_rtp,vp9_queue_overflow,vp9_wait_key);
+   }
    if(codec==VF_CODEC_VP9&&rc>0){int key=vf_vp9_key(assembler->data,assembler->n);if(key<0)rc=-1;else if(rx_need_key&&!key){vp9_wait_key++;rc=0;}else if(key){rx_need_key=0;keyframe=1;}}
    if(codec==VF_CODEC_VP8&&rc>0){
     unsigned w=0,h=0;int key=vf_vp8_key_size(assembler->data,assembler->n,&w,&h);
@@ -370,6 +376,19 @@ static int soft_worker(SceSize n,void *arg){
    if(vpx_codec_dec_init(&ctx,is9?vpx_codec_vp9_dx():vpx_codec_vp8_dx(),&cfg,0)!=VPX_CODEC_OK){
     memset(&ctx,0,sizeof ctx);cfg.threads=1;
     if(vpx_codec_dec_init(&ctx,is9?vpx_codec_vp9_dx():vpx_codec_vp8_dx(),&cfg,0)!=VPX_CODEC_OK)goto recover;
+   }
+   if(is9){
+#ifdef VPX_CTRL_VP9_DECODE_SET_ROW_MT
+    int row=vpx_codec_control(&ctx,VP9D_SET_ROW_MT,1);
+#else
+    int row=-1;
+#endif
+#ifdef VPX_CTRL_VP9_SET_LOOP_FILTER_OPT
+    int lf=vpx_codec_control(&ctx,VP9D_SET_LOOP_FILTER_OPT,1);
+#else
+    int lf=-1;
+#endif
+    console_logf("[video] VP9 row_mt=%d loop_filter_opt=%d",row,lf);
    }
    opened=1;console_logf("[video] async decoder ready codec=%d %ux%u threads=%u epoch=%u",codec,w,h,cfg.threads,g);
   }
