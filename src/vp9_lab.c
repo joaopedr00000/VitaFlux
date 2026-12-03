@@ -157,15 +157,25 @@ int main(void){
  sceKernelChangeThreadCpuAffinityMask(sceKernelGetThreadId(),SCE_KERNEL_CPU_MASK_USER_0);
  int cap=vf_cap_probe();
  vita2d_init();vita2d_set_clear_color(RGBA8(9,10,12,255));font=vita2d_load_default_pgf();
- screen("X: start benchmark at current CPU clock","Triangle: also test 333/444 MHz (restored afterwards)",cap?"CPU3 detected: extra matched tests. Circle: exit.":"CPU3 unavailable: standard tests. Circle: exit.");
- int extra=0;for(;;){SceCtrlData p={0};sceCtrlPeekBufferPositive(0,&p,1);if(p.buttons&SCE_CTRL_CIRCLE)goto exit;if(p.buttons&(SCE_CTRL_CROSS|SCE_CTRL_TRIANGLE)){extra=!!(p.buttons&SCE_CTRL_TRIANGLE);break;}sceKernelDelayThread(20000);}
+ screen("X: benchmark | Triangle: add 333/444 MHz","Square: 30-minute NV12 + RTP stress loop",cap?"CPU3 detected: extra matched tests. Circle: exit.":"CPU3 unavailable. Circle: exit.");
+ int extra=0,stress=0;for(;;){SceCtrlData p={0};sceCtrlPeekBufferPositive(0,&p,1);if(p.buttons&SCE_CTRL_CIRCLE)goto exit;if(p.buttons&(SCE_CTRL_CROSS|SCE_CTRL_TRIANGLE|SCE_CTRL_SQUARE)){extra=!!(p.buttons&SCE_CTRL_TRIANGLE);stress=!!(p.buttons&SCE_CTRL_SQUARE);break;}sceKernelDelayThread(20000);}
  FILE *log=fopen(report,"w");
  if(!log){screen("Cannot open report.txt","Check free storage","Circle: exit");while(!cancel())sceKernelDelayThread(20000);goto exit;}
  int orig=scePowerGetArmClockFrequency(),abort=0,fail=0;
  fprintf(log,"VitaFlux VP9 Lab 0.2 | libvpx=%s | target=360p15 budget_us=66667 | original_clock=%d cpu3_available=%d\n",vpx_codec_version_str(),orig,cap);fprintf(log,"neon_conversion=%d libvpx_config=%s\n",VF_YUV_NEON,vpx_codec_build_config());fflush(log);
  const char *clips[]={"motion360","detail360","fallback240"};
  int clocks[3]={orig,333,444};unsigned passes=extra&&orig>0?3:1,total=passes*(9*MODE_COUNT+(cap?3*MODE_COUNT:0)),step=0;
- for(unsigned pass=0;pass<passes&&!abort;pass++){
+ if(stress){
+  const uint64_t started=tick();
+  unsigned cycle=0;fprintf(log,"stress duration_target_s=1800 threads=2\n");fflush(log);
+  while(!abort&&tick()-started<1800000000ull){
+   const char *clip=clips[cycle%3];unsigned mode=cycle%2?MODE_RTP:MODE_GPU;
+   char path[128];snprintf(path,sizeof path,"app0:data/lab/%s.ivf",clip);
+   int rc=trial(log,path,clip,2,mode,orig,0);cycle++;step++;
+   if(rc<0)abort=1;else if(rc>0){fail++;break;}
+  }
+  fprintf(log,"stress cycles=%u elapsed_s=%u failures=%d aborted=%d\n",cycle,(unsigned)((tick()-started)/1000000ull),fail,abort);
+ }else for(unsigned pass=0;pass<passes&&!abort;pass++){
   if(pass){int rc=scePowerSetArmClockFrequency(clocks[pass]);fprintf(log,"clock request=%d rc=%d actual=%d\n",clocks[pass],rc,scePowerGetArmClockFrequency());fflush(log);if(rc<0||scePowerGetArmClockFrequency()!=clocks[pass])continue;}
   int mhz=scePowerGetArmClockFrequency();
   for(unsigned c=0;c<3&&!abort;c++)for(unsigned th=1;th<=3&&!abort;th++)for(unsigned m=0;m<MODE_COUNT&&!abort;m++){

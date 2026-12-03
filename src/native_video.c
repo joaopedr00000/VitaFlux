@@ -81,6 +81,7 @@ static int lock_video(void){return mux>=0&&sceKernelLockMutex(mux,1,NULL)>=0;}
 static void unlock_video(void){sceKernelUnlockMutex(mux,1);}
 int vf_video_watching(void){return L(&watching);}
 static void stop_rx_locked(void){
+ if(L(&watching))console_logf("[video] track summary packets=%u access_units=%u drops=%u bad_rtp=%u queue_overflow=%u waiting_key=%u reorder_loss=%u rtx=%u",L(&rx_packets),L(&rx_frames),L(&rx_drops),vp9_bad_rtp,vp9_queue_overflow,vp9_wait_key,vp9_reordered_loss,vp9_rtx);
  S(&watching,0);roster.selected[0]=0;rx_track=-1;vf_reorder_reset(&vp9_reorder);vp9_ssrc=0;memset(&rx_pts,0,sizeof rx_pts);S(&rx_codec,VF_CODEC_NONE);rx_need_key=1;pending_n=0;pending_head=0;
  free(assembler);assembler=NULL;free(pending);pending=NULL;
  __atomic_add_fetch(&epoch,1,__ATOMIC_RELEASE);
@@ -354,9 +355,10 @@ static char grid_sid[128];
 static unsigned char *grid_au;
 static vita2d_texture *grid_local;
 static unsigned char grid_yuv[PREVIEW_BYTES];
-static uint64_t grid_retry;
+static uint64_t grid_retry,grid_quality_at;
+static unsigned grid_drop_sample;
 static void grid_reset_decoder(void){
- decoder_close(&grid_dec);free(grid_au);grid_au=NULL;grid_gen=~0u;grid_blocked=0;memset(&grid_params,0,sizeof grid_params);memset(&grid_source,0,sizeof grid_source);
+ decoder_close(&grid_dec);free(grid_au);grid_au=NULL;grid_gen=~0u;grid_blocked=0;grid_quality_at=0;grid_drop_sample=0;memset(&grid_params,0,sizeof grid_params);memset(&grid_source,0,sizeof grid_source);
 }
 void vf_video_grid_prepare(const char *sid,int visible){
  visible=visible&&L(&session)&&vf_native_voice_ready()&&!L(&modal_visible);
@@ -380,6 +382,8 @@ void vf_video_grid_prepare(const char *sid,int visible){
   }
  }
  if(grid_au&&grid_sid[0]&&L(&watching)){
+   if(!grid_quality_at)grid_quality_at=t;
+   if(t-grid_quality_at>=5000000ull){unsigned drops=L(&rx_drops);if(drops>=grid_drop_sample&&drops-grid_drop_sample>=12&&L(&rx_codec)==VF_CODEC_VP9)S(&quality,144);grid_drop_sample=drops;grid_quality_at=t;}
   int codec=0;unsigned g=grid_gen;size_t n=take_au(grid_au,&g,&codec);
   if(g!=grid_gen){decoder_close(&grid_dec);grid_gen=g;grid_blocked=0;memset(&grid_params,0,sizeof grid_params);memset(&grid_source,0,sizeof grid_source);}
   if(n&&(codec==VF_CODEC_VP8||codec==VF_CODEC_VP9)){if(vpx_decode_frame(&grid_dec,grid_au,n,&grid_source,codec)<0){decoder_close(&grid_dec);if(lock_video()){rx_need_key=1;pending_n=0;pending_head=0;__atomic_add_fetch(&epoch,1,__ATOMIC_RELEASE);unlock_video();}console_logf("[video] grid decode error codec=%d",codec);}}

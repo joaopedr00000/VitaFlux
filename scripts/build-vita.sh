@@ -26,6 +26,10 @@ if [ ! -f "$VITASDK/arm-vita-eabi/lib/libvpx.a" ]; then
   else echo "VitaSDK libvpx package required"; exit 1; fi
 fi
 test -f "$VITASDK/arm-vita-eabi/include/vpx/vpx_decoder.h"
+# Report internal library SIMD symbols independently from our explicit NEON conversion.
+arm-vita-eabi-nm "$VITASDK/arm-vita-eabi/lib/libvpx.a" > /tmp/vf-libvpx-symbols.txt
+printf "libvpx defined NEON symbols: "
+grep -Ec '[[:space:]][Tt][[:space:]].*_neon([[:space:]]|$)' /tmp/vf-libvpx-symbols.txt || true
 git init -q /tmp/vita-toolchain
 git -C /tmp/vita-toolchain fetch --depth 1 https://github.com/vitasdk/vita-toolchain.git fccf894c28651221d79de87b213f4cdc8f1e9104
 git -C /tmp/vita-toolchain checkout --detach FETCH_HEAD
