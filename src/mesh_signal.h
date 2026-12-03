@@ -6,7 +6,7 @@
 #include <stdlib.h>
 #define VF_MESH_SDP_MAX 12000
 #define VF_MESH_QUEUE 32
-typedef struct {char mid[80];int pt;} vf_mesh_line;
+typedef struct {char mid[80];int pt,codec;} vf_mesh_line;
 /* Four media sections in official order: mic, camera, share video, share audio.
  * Parse only the needed Opus format and exact mids, not arbitrary SDP. */
 static inline int vf_mesh_layout(const char *s,vf_mesh_line out[4]){
@@ -21,7 +21,10 @@ static inline int vf_mesh_layout(const char *s,vf_mesh_line out[4]){
   }else if(m>=0&&n>9&&!memcmp(p,"a=rtpmap:",9)){
    int pt=-1;char codec[64]="";if(sscanf(p+9,"%d %63s",&pt,codec)==2&&pt>=0&&pt<=127){
     if((m==0||m==3)&&!strncmp(codec,"opus/",5))out[m].pt=pt;
-    if((m==1||m==2)&&(!strncmp(codec,"VP8/",4)||!strncmp(codec,"H264/",5))&&out[m].pt<0)out[m].pt=pt;
+    if(m==1||m==2){
+     if(!strncmp(codec,"VP8/",4)){out[m].pt=pt;out[m].codec=1;}
+     else if(!strncmp(codec,"H264/",5)&&out[m].pt<0){out[m].pt=pt;out[m].codec=2;}
+    }
    }
   }
   p=*e?e+1:e;

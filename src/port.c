@@ -887,6 +887,7 @@ static int vl_start_mode(const char *gid,const char *cid,int outgoing,int p2p){
 static int vl_start(const char *gid,const char *cid,int outgoing){return vl_start_mode(gid,cid,outgoing,0);}
 int vf_voice_private_p2p(const char *cid,int outgoing){
  store_lock();channel *ch=store_find_channel(cid);int ok=ch&&ch->type==CH_DM;store_unlock();
+ if(!outgoing){vl_lock();int ringing=!strcmp(vl_incoming,cid)&&gw_now()<vl_incoming_until;vl_unlock();if(!ringing)return -1;}
  return ok?vl_start_mode("",cid,outgoing,1):-1;
 }
 /* Called on the UI's join worker. Authoritative REST data, never the icon.
@@ -1013,7 +1014,7 @@ static int vl_mesh_alive(void *arg){
 }
 static int vl_mesh_send(void *arg,json_t *data){
  vl_probe_job *j=arg;if(!vf_mesh_signal_ok(data))return 0;vl_lock();
- int ok=vl_epoch==j->epoch&&vl_mesh_granted&&vl_mesh_peer[0]&&vl_mesh_no<VF_MESH_QUEUE&&(vl_state==VL_PROBE||vl_state==VL_SIGNAL_OK);
+ char peer[129]="",uid[24]="";int ok=vl_epoch==j->epoch&&vl_mesh_granted&&vl_mesh_peer[0]&&vl_mesh_no<VF_MESH_QUEUE&&(vl_state==VL_PROBE||vl_state==VL_SIGNAL_OK)&&vl_mesh_member(peer,uid)==1&&!strcmp(peer,vl_mesh_peer)&&!strcmp(uid,vl_mesh_uid);
  if(ok){json_t *out=json_pack("{s:i,s:{s:n,s:s,s:s,s:O}}","op",13,"d","guild_id","channel_id",vl_channel,"to",vl_mesh_peer,"data",data);if(out)vl_mesh_out[vl_mesh_no++]=out;else ok=0;}
  vl_unlock();return ok;
 }
@@ -1163,7 +1164,8 @@ static int vf_voice_drain(ws_client *w){
  if(flags&&!cmd&&*conn){json_t *f=json_pack("{s:o,s:s,s:s,s:b,s:b,s:b,s:b,s:b}","guild_id",*gid?json_string(gid):json_null(),"channel_id",cid,"connection_id",conn,"self_mute",m,"self_deaf",d,"self_video",v,"self_stream",0,"p2p",p2p);if(ws_json(w,json_pack("{s:i,s:o}","op",4,"d",f))<0)return -1;console_logf("[voice] flags mute=%d deaf=%d",m,d);}
  if(!cmd&&p2p){for(unsigned i=0;i<VF_MESH_QUEUE;i++){
   vl_lock();json_t *out=NULL;
-  if(vl_epoch==epoch&&vl_mesh_granted&&(vl_state==VL_PROBE||vl_state==VL_SIGNAL_OK)&&vl_mesh_no){out=vl_mesh_out[0];memmove(vl_mesh_out,vl_mesh_out+1,(--vl_mesh_no)*sizeof *vl_mesh_out);}
+  char peer[129]="",uid[24]="";
+  if(vl_epoch==epoch&&vl_mesh_granted&&(vl_state==VL_PROBE||vl_state==VL_SIGNAL_OK)&&vl_mesh_no&&vl_mesh_member(peer,uid)==1&&!strcmp(peer,vl_mesh_peer)&&!strcmp(uid,vl_mesh_uid)){out=vl_mesh_out[0];memmove(vl_mesh_out,vl_mesh_out+1,(--vl_mesh_no)*sizeof *vl_mesh_out);}
   vl_unlock();if(!out)break;if(ws_json(w,out)<0)return -1;
  }}
  if(cmd==2){
