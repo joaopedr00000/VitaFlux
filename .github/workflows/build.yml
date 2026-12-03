@@ -44,6 +44,7 @@ jobs:
       - run: cc -std=c11 -Wall -Wextra -Werror -Isrc tests/test_vp8_decode.c -lvpx -o /tmp/test-vp8-decode && /tmp/test-vp8-decode
       - run: cc -std=c11 -Wall -Wextra -Werror -Isrc tests/test_voice_security.c -o /tmp/test-voice-security && /tmp/test-voice-security
       - run: python3 tests/test_instance_build.py
+      - run: cc -std=c11 -Wall -Wextra -Werror -Isrc tests/test_login_url.c -o /tmp/test-login && /tmp/test-login && cc -std=c11 -Wall -Wextra -Werror -Isrc '-DVF_SELFHOST_ORIGIN="https://example.org"' tests/test_login_url.c -o /tmp/test-login-instance && /tmp/test-login-instance
       - run: cc -std=c11 -Wall -Wextra -Werror -Isrc tests/test_video_360.c -o /tmp/test-video-360 && /tmp/test-video-360
       - run: cc -std=c11 -Wall -Wextra -Werror -Isrc tests/test_video_selection.c -o /tmp/test-video-selection && /tmp/test-video-selection
       - run: cc -std=c11 -Wall -Wextra -Werror -Isrc tests/test_expressions.c -o /tmp/test-expressions && /tmp/test-expressions
@@ -114,7 +115,8 @@ jobs:
           unzip -p build/VitaFlux.vpk data/brand/splash.png | cmp - sce_sys/pic0.png
           for p in bg137.png startup137.png; do unzip -p build/VitaFlux.vpk sce_sys/livearea/contents/$p | cmp - sce_sys/livearea/contents/$p; done
           for p in assets/generated/sounds/*.pcm; do unzip -p build/VitaFlux.vpk "data/sounds/$(basename "$p")" | cmp - "$p"; done
-          for p in NOTICE.md LICENSE-AGPL.txt LICENSE-Artwork.txt manifest.json; do unzip -p build/VitaFlux.vpk "data/licenses/Fluxer-Sounds-$p" | cmp - "assets/fluxer-sounds/$p"; done
+          for p in NOTICE.md manifest.json; do unzip -p build/VitaFlux.vpk "data/licenses/Fluxer-Sounds-$p" | cmp - "assets/fluxer-sounds/$p"; done
+          for p in AGPL Artwork; do unzip -p build/VitaFlux.vpk "data/licenses/Fluxer-Sounds-$p.txt" | cmp - "assets/fluxer-sounds/LICENSE-$p.txt"; done
           arm_build_id="${GITHUB_SHA:0:12}"
           strings build/vitaflux | grep -F "VitaFlux 01.41 / $arm_build_id"
           (cd build && sha256sum VitaFlux.vpk > VitaFlux.vpk.sha256)

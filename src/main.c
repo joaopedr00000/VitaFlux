@@ -31,12 +31,7 @@ const char *vf_log_display(void);
 #include "native_voice.h"
 #include "media/sounds.h"
 #include "qrcodegen.h"
-#include "instance_build.h"
-#ifdef VF_SELFHOST_ORIGIN
-#define VF_LOGIN_URL VF_SELFHOST_ORIGIN "/login?handoff=1&code=%s"
-#else
-#define VF_LOGIN_URL "https://fluxer.com/login?handoff=1&code=%s"
-#endif
+#include "login_url.h"
 #include "update/updater.h"
 #include <psp2/appmgr.h>
 #include <psp2/kernel/sysmem.h>
@@ -101,7 +96,7 @@ static void auth_tick(void){
   s=auth_copy;vf_clear(&auth_copy,sizeof auth_copy);
   if(rc==1){
    auth_failures=0;
-   if(kind==AUTH_BEGIN){stage=1;auth_next=now+2500;snprintf(status,sizeof status,"Approve on an already signed-in Fluxer device");return;}
+   if(kind==AUTH_BEGIN){stage=1;auth_next=now+2500;snprintf(status,sizeof status,"%s",TR("Scan the QR code or open the login page","Escaneie o QR Code ou abra a pagina de login"));return;}
    if(kind==AUTH_POLL){int saved=tokenstore_unlocked()&&tokenstore_save(s.token);console_logf("[vault] save result=%d",saved);if(enter_home()&&!saved)browser_notify("Session not saved: check storage and log.txt");}
    else{console_logf("[vault] session accepted");enter_home();}
    auth_next=now+5000;return;
@@ -143,11 +138,11 @@ static void draw_brand_splash(void){
 }
 static void draw_handoff_qr(void){
  static char cached[32];static uint8_t qr[qrcodegen_BUFFER_LEN_FOR_VERSION(8)],temp[qrcodegen_BUFFER_LEN_FOR_VERSION(8)];static int good;
- if(strcmp(cached,s.code)){snprintf(cached,sizeof cached,"%s",s.code);char url[160];size_t n=strspn(s.code,"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-");
-  good=0;if(n&&n==strlen(s.code)){snprintf(url,sizeof url,VF_LOGIN_URL,s.code);good=qrcodegen_encodeText(url,temp,qr,qrcodegen_Ecc_MEDIUM,1,8,qrcodegen_Mask_AUTO,true);}}
- if(good){int n=qrcodegen_getSize(qr),scale=150/(n+8),side=(n+8)*scale,x=730-side/2,y=263-side/2;ui_rect(x,y,side,side,RGBA8(255,255,255,255));
+ if(strcmp(cached,s.code)){snprintf(cached,sizeof cached,"%s",s.code);char url[160];
+  good=vf_login_url(url,sizeof url,s.code)&&qrcodegen_encodeText(url,temp,qr,qrcodegen_Ecc_MEDIUM,1,8,qrcodegen_Mask_AUTO,true);}
+ if(good){int n=qrcodegen_getSize(qr),scale=184/(n+8),side=(n+8)*scale,x=730-side/2,y=263-side/2;ui_rect(x,y,side,side,RGBA8(255,255,255,255));
   for(int j=0;j<n;j++)for(int i=0;i<n;i++)if(qrcodegen_getModule(qr,i,j))ui_rect(x+(i+4)*scale,y+(j+4)*scale,scale,scale,RGBA8(0,0,0,255));
-  ui_text_clip(655,349,FS_TINY,COL_TEXT_MUTED,TR("Scan to approve","Escaneie para aprovar"),150);
+  ui_text_clip(638,361,FS_TINY,COL_TEXT_MUTED,TR("Scan with your phone","Escaneie com o celular"),184);
  }
 }
 /* Loading artwork is static; never pre-render account information. */
@@ -217,7 +212,13 @@ static void draw(void){
  if(vf_loading_tried)vf_loading_release();
  vita2d_set_clear_color(COL_CHAT);vita2d_start_drawing();vita2d_clear_screen();
  ui_rect(0,0,960,52,COL_TOPBAR);ui_avatar_placeholder(30,26,19,"F",COL_BLURPLE);ui_text_bold(59,12,FS_TITLE,COL_TEXT_BRIGHT,"VitaFlux");ui_text_clip(680,16,FS_SMALL,COL_TEXT_MUTED,stage==2?user:"CangaçoDev BR",260);
- if(stage<2){ui_rounded_rect(120,100,720,320,14,COL_ELEVATED);ui_text_bold(150,130,FS_TITLE,COL_TEXT_BRIGHT,stage==1?"Link this device":"Connect to Fluxer");ui_text_clip(150,185,FS_BODY,COL_TEXT,status,660);if(stage==1){ui_text_bold(150,230,38,COL_BLURPLE,s.code);ui_text(150,300,FS_SMALL,COL_TEXT_MUTED,"Enter this code on your signed-in Fluxer device.");ui_text_clip(150,330,FS_SMALL,COL_TEXT_MUTED,"Approval checked automatically / O Cancel",480);draw_handoff_qr();}else ui_text(150,245,FS_BODY,COL_TEXT_MUTED,auth_auto?"Connecting automatically...":"X Start secure sign-in");}
+ if(stage<2){ui_rounded_rect(120,100,720,320,14,COL_ELEVATED);ui_text_bold(150,130,FS_TITLE,COL_TEXT_BRIGHT,stage==1?"Link this device":"Connect to Fluxer");ui_text_clip(150,185,FS_BODY,COL_TEXT,status,660);if(stage==1){ui_text_bold(150,230,38,COL_BLURPLE,s.code);ui_text_clip(150,286,FS_SMALL,COL_TEXT_MUTED,TR("1. Scan the QR code and sign in to Fluxer.","1. Escaneie o QR Code e entre no Fluxer."),470);ui_text_clip(150,311,FS_SMALL,COL_TEXT_MUTED,TR("2. Enter the code above on the login page.","2. Digite o codigo acima na pagina de login."),470);ui_text_clip(150,336,FS_SMALL,COL_TEXT_MUTED,TR("3. Wait for approval / O Cancel","3. Aguarde a aprovacao / O Cancelar"),470);
+#ifndef VF_SELFHOST_ORIGIN
+ui_text_clip(150,370,FS_TINY,COL_TEXT_MUTED,VF_OFFICIAL_LOGIN_URL,475);
+#else
+ui_text_clip(150,370,FS_TINY,COL_TEXT_MUTED,VF_SELFHOST_ORIGIN,475);
+#endif
+draw_handoff_qr();}else ui_text(150,245,FS_BODY,COL_TEXT_MUTED,auth_auto?"Connecting automatically...":"X Start secure sign-in");}
  else{ui_rect(0,52,76,447,COL_GUILDBAR);ui_rect(76,52,234,447,COL_SIDEBAR);ui_rect(310,52,650,46,COL_TOPBAR);
   int gt=gi>6?gi-6:0;for(int i=gt;i<count(guilds)&&i<gt+7;i++){int y=84+(i-gt)*56;json_t *g=json_array_get(guilds,i);if(i==gi&&focus==0)ui_rounded_rect(5,y-24,65,49,8,COL_SELECTED);ui_avatar_placeholder(37,y,20,field(g,"name"),i==gi?COL_BLURPLE:COL_ELEVATED);}
   ui_text_bold_clip(90,67,FS_HEADER,COL_TEXT_BRIGHT,field(json_array_get(guilds,gi),"name"),210);
