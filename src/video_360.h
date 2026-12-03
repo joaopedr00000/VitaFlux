@@ -79,10 +79,11 @@ static inline int vf_au_sps(const uint8_t *p,size_t n,vf_sps_size *out){
   i=j;pre=pre2;
  }return 0;
 }
-static inline int vf_au_has_idr(const uint8_t *p,size_t n){
+static inline int vf_au_has_nal(const uint8_t *p,size_t n,unsigned type){
  size_t pre=0,i=vf_annex_start(p,n,0,&pre);
- while(i<n){size_t off=i+pre;if(off<n&&(p[off]&31)==5)return 1;i=vf_annex_start(p,n,off,&pre);}return 0;
+ while(i<n){size_t off=i+pre;if(off<n&&(p[off]&31)==type)return 1;i=vf_annex_start(p,n,off,&pre);}return 0;
 }
+static inline int vf_au_has_idr(const uint8_t *p,size_t n){return vf_au_has_nal(p,n,5);}
 /* Nearest-neighbour downscale: no allocation, no unaligned word reads. */
 static inline void vf_rgba_fit(uint8_t *dst,unsigned ds,unsigned dw,unsigned dh,const uint8_t *src,unsigned ss,unsigned sw,unsigned sh){
  if(!dw||!dh||!sw||!sh)return;

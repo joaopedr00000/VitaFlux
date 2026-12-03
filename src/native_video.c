@@ -75,11 +75,13 @@ static size_t avc_params_prepend(const vf_avc_params *ps,unsigned char *au,size_
 
 static vf_avc_params rx_avc_params;
 static int rx_track=-1,rx_need_key=1;
-#define VF_VIDEO_QUEUE 4u
+#define VF_VIDEO_QUEUE 8u
+#define VF_VPX_QUEUE 4u
 static unsigned pending_head;
 static size_t pending_sizes[VF_VIDEO_QUEUE];
 static int pending_codecs[VF_VIDEO_QUEUE];
 static unsigned vp9_queue_overflow,vp9_wait_key,vp9_bad_rtp,avc_overflow,avc_wait_key,avc_bad_rtp,avc_param_missing;
+static unsigned avc_inputs,avc_no_output,avc_opens;
 static int prefer_nv12=1;
 static vf_reorder vp9_reorder;
 static uint32_t vp9_ssrc;
@@ -114,6 +116,7 @@ int vf_video_needs_keyframe(void){
  int needed=1;if(lock_video()){unsigned last=L(&rx_last_output_ms),now=(unsigned)(sceKernelGetProcessTimeWide()/1000);needed=!last||now-last>=2000||rx_need_key;unlock_video();}return needed;
 }
 static void stop_rx_locked(void){
+ if(L(&watching))console_logf("[video] AVC inputs=%u no_output=%u opens=%u",L(&avc_inputs),L(&avc_no_output),L(&avc_opens));
  if(L(&watching))console_logf("[video] AVC recovery bad_rtp=%u overflow=%u waiting_key=%u missing_params=%u",avc_bad_rtp,avc_overflow,avc_wait_key,avc_param_missing);
  if(L(&watching))console_logf("[video] pipeline decoded=%u presented=%u errors=%u replaced=%u",L(&rx_decoded),L(&rx_presented),L(&rx_decode_errors),L(&rx_mailbox_replaced));
  if(L(&watching))console_logf("[video] track summary packets=%u access_units=%u drops=%u bad_rtp=%u queue_overflow=%u waiting_key=%u reorder_loss=%u rtx=%u",L(&rx_packets),L(&rx_frames),L(&rx_drops),vp9_bad_rtp,vp9_queue_overflow,vp9_wait_key,vp9_reordered_loss,vp9_rtx);
@@ -146,7 +149,7 @@ static int select_video(const char *sid){
  stop_rx_locked();
  if(sid&&L(&session)&&vf_video_list_select(&roster,sid)){
   assembler=calloc(1,sizeof *assembler);pending=malloc((size_t)VF_AU_MAX*VF_VIDEO_QUEUE);
-  if(assembler&&pending&&soft_start_locked()){S(&manual_until_ms,0);S(&rx_decoded,0);S(&rx_presented,0);S(&rx_decode_errors,0);S(&rx_mailbox_replaced,0);S(&rx_packets,0);S(&rx_frames,0);S(&rx_drops,0);vp9_queue_overflow=vp9_wait_key=vp9_bad_rtp=vp9_reordered_loss=vp9_rtx=0;avc_overflow=avc_wait_key=avc_bad_rtp=avc_param_missing=0;S(&quality,240);S(&watching,1);ok=1;if(preview&&!L(&grid_visible))drop_preview_locked();}
+  if(assembler&&pending&&soft_start_locked()){S(&manual_until_ms,0);S(&rx_decoded,0);S(&rx_presented,0);S(&rx_decode_errors,0);S(&rx_mailbox_replaced,0);S(&rx_packets,0);S(&rx_frames,0);S(&rx_drops,0);vp9_queue_overflow=vp9_wait_key=vp9_bad_rtp=vp9_reordered_loss=vp9_rtx=0;avc_overflow=avc_wait_key=avc_bad_rtp=avc_param_missing=0;S(&avc_inputs,0);S(&avc_no_output,0);S(&avc_opens,0);S(&quality,240);S(&watching,1);ok=1;if(preview&&!L(&grid_visible))drop_preview_locked();}
   else stop_rx_locked();
  }
  unlock_video();return ok;
@@ -189,25 +192,28 @@ static void receive_au_locked(int codec,const uint8_t *payload,size_t len,uint16
     else if(key>0){rx_need_key=0;keyframe=1;}
    }
    if(codec==VF_CODEC_H264){
-    if(rc<0){avc_bad_rtp++;rx_need_key=1;pending_n=0;pending_head=0;__atomic_add_fetch(&epoch,1,__ATOMIC_RELEASE);__atomic_add_fetch(&rx_drops,1,__ATOMIC_RELAXED);return;}
+    if(rc<0){avc_bad_rtp++;rx_need_key=1;__atomic_add_fetch(&rx_drops,1,__ATOMIC_RELAXED);return;}
     if(rc>0){
      vf_sps_size sz={0};int sp=vf_au_sps(assembler->data,assembler->n,&sz);
      if(sp<0||(sp>0&&(sz.w<16||sz.h<16)))return;
      avc_params_take(&rx_avc_params,assembler->data,assembler->n);
      keyframe=vf_au_has_idr(assembler->data,assembler->n);
-     if(pending_n==VF_VIDEO_QUEUE){avc_overflow++;pending_n=0;pending_head=0;rx_need_key=1;__atomic_add_fetch(&epoch,1,__ATOMIC_RELEASE);__atomic_add_fetch(&rx_drops,1,__ATOMIC_RELAXED);}
+     /* Drain already queued intact frames. Do not destroy a hardware decoder
+      * simply because its input queue is temporarily full. Resume at IDR. */
+     if(pending_n==VF_VIDEO_QUEUE){avc_overflow++;rx_need_key=1;__atomic_add_fetch(&rx_drops,1,__ATOMIC_RELAXED);return;}
      if(rx_need_key&&!keyframe){avc_wait_key++;return;}
      if(rx_need_key&&keyframe){
-      size_t bytes=avc_params_prepend(&rx_avc_params,assembler->data,assembler->n);
+      size_t bytes=sp>0&&vf_au_has_nal(assembler->data,assembler->n,8)?assembler->n:avc_params_prepend(&rx_avc_params,assembler->data,assembler->n);
       if(!bytes){avc_param_missing++;return;}
       assembler->n=bytes;rx_need_key=0;
      }
     }
    }
-   /* Fresh independent frame supersedes stale compressed backlog. */
-   if(rc>0&&keyframe&&pending_n==VF_VIDEO_QUEUE){pending_n=0;pending_head=0;vp9_queue_overflow++;__atomic_add_fetch(&epoch,1,__ATOMIC_RELEASE);__atomic_add_fetch(&rx_drops,1,__ATOMIC_RELAXED);}
-   if(rc>0&&pending_n<VF_VIDEO_QUEUE){unsigned slot=(pending_head+pending_n)%VF_VIDEO_QUEUE;pending_sizes[slot]=assembler->n;pending_codecs[slot]=codec;memcpy(pending+(size_t)slot*VF_AU_MAX,assembler->data,assembler->n);pending_n++;__atomic_add_fetch(&rx_frames,1,__ATOMIC_RELAXED);}
-   else if(rc<0||(rc>0&&pending_n==VF_VIDEO_QUEUE)){
+   unsigned limit=codec==VF_CODEC_H264?VF_VIDEO_QUEUE:VF_VPX_QUEUE;
+   /* Fresh independent software frame supersedes stale compressed backlog. */
+   if(rc>0&&codec!=VF_CODEC_H264&&keyframe&&pending_n>=limit){pending_n=0;pending_head=0;vp9_queue_overflow++;__atomic_add_fetch(&epoch,1,__ATOMIC_RELEASE);__atomic_add_fetch(&rx_drops,1,__ATOMIC_RELAXED);}
+   if(rc>0&&pending_n<limit){unsigned slot=(pending_head+pending_n)%VF_VIDEO_QUEUE;pending_sizes[slot]=assembler->n;pending_codecs[slot]=codec;memcpy(pending+(size_t)slot*VF_AU_MAX,assembler->data,assembler->n);pending_n++;__atomic_add_fetch(&rx_frames,1,__ATOMIC_RELAXED);}
+   else if(rc<0||(rc>0&&pending_n>=limit)){
      if(codec==VF_CODEC_VP9){if(rc<0)vp9_bad_rtp++;else vp9_queue_overflow++;if((vp9_bad_rtp+vp9_queue_overflow)%60==1)console_logf("[video] VP9 recovery bad_rtp=%u overflow=%u waiting_key=%u",vp9_bad_rtp,vp9_queue_overflow,vp9_wait_key);}
     __atomic_add_fetch(&rx_drops,1,__ATOMIC_RELAXED);
     if(codec==VF_CODEC_VP8||codec==VF_CODEC_VP9){if(!rx_need_key||pending_n)__atomic_add_fetch(&epoch,1,__ATOMIC_RELEASE);rx_need_key=1;pending_n=0;pending_head=0;}
@@ -235,7 +241,7 @@ void vf_video_packet(int tr,const char *p,int n,void *arg){
      vp9_ssrc=ssrc;
     }
     int rr=vf_reorder_offer(&vp9_reorder,b.p,b.n,seq,ts,!!(raw[1]&128),sceKernelGetProcessTimeWide());
-    if(rr<0){vp9_reordered_loss++;if(codec==VF_CODEC_H264)avc_bad_rtp++;vf_au_reset(assembler);if(!rx_need_key||pending_n)__atomic_add_fetch(&epoch,1,__ATOMIC_RELEASE);rx_need_key=1;pending_n=0;pending_head=0;__atomic_add_fetch(&rx_drops,1,__ATOMIC_RELAXED);if(vp9_reordered_loss==1||vp9_reordered_loss%60==0)console_logf("[video] reorder loss=%u epoch=%u",vp9_reordered_loss,L(&epoch));}
+    if(rr<0){vp9_reordered_loss++;vf_au_reset(assembler);if(codec==VF_CODEC_H264){avc_bad_rtp++;rx_need_key=1;}else{if(!rx_need_key||pending_n)__atomic_add_fetch(&epoch,1,__ATOMIC_RELEASE);rx_need_key=1;pending_n=0;pending_head=0;}__atomic_add_fetch(&rx_drops,1,__ATOMIC_RELAXED);if(vp9_reordered_loss==1||vp9_reordered_loss%60==0)console_logf("[video] reorder loss=%u epoch=%u",vp9_reordered_loss,L(&epoch));}
     vf_reorder_packet q;while(vf_reorder_pop(&vp9_reorder,&q))receive_au_locked(codec,q.data,q.n,q.seq,q.ts,q.marker);
    }else receive_au_locked(codec,b.p,b.n,seq,ts,!!(raw[1]&128));
   }
@@ -345,7 +351,8 @@ static int avc_frame(decoder *d,unsigned char *au,size_t n,unsigned g,unsigned i
  SceAvcdecAu a={0};a.es.pBuf=au;a.es.size=n;a.pts.upper=a.pts.lower=a.dts.upper=a.dts.lower=0xffffffffu;
  SceAvcdecPicture pic={0};pic.size=sizeof pic;pic.frame.pixelType=SCE_AVCDEC_PIXELFORMAT_RGBA8888;pic.frame.framePitch=d->source.coded_w;pic.frame.frameWidth=d->source.coded_w;pic.frame.frameHeight=d->source.coded_h;pic.frame.opt.rgba.alpha=255;pic.frame.pPicture[0]=d->out;
  SceAvcdecPicture *pp=&pic;SceAvcdecArrayPicture arr={0};arr.numOfElm=1;arr.pPicture=&pp;
- int rc=sceAvcdecDecode(&d->ctrl,&a,&arr);if(rc<0||!arr.numOfOutput)return rc<0?rc:0;
+ if(id==L(&rx_identity))__atomic_add_fetch(&avc_inputs,1,__ATOMIC_RELAXED);
+ int rc=sceAvcdecDecode(&d->ctrl,&a,&arr);if(rc<0)return rc;if(!arr.numOfOutput){if(id==L(&rx_identity))__atomic_add_fetch(&avc_no_output,1,__ATOMIC_RELAXED);return 0;}
  __atomic_add_fetch(&rx_decoded,1,__ATOMIC_RELAXED);
  unsigned sw=d->source.w,sh=d->source.h,pitch=pic.frame.framePitch,w,h;
  if(!vf_video_fit_at(sw,sh,vf_video_quality(),&w,&h)||pitch!=d->source.coded_w||d->source.left+sw>pitch||d->source.top+sh>d->source.coded_h)return -1;
@@ -385,7 +392,7 @@ static int soft_worker(SceSize n,void *arg){
    if(sp>0&&(incoming.w<16||incoming.h<16))continue;
    avc_params_take(&ps,au,len);
    if(sp>0&&memcmp(&incoming,&src,sizeof src)){avc_release(&avc);src=incoming;console_logf("[video] source width=%u height=%u",src.w,src.h);}
-   if(!avc.dec&&src.w&&vf_au_has_idr(au,len)){if(!ps.sn||!ps.pn){console_logf("[video] waiting for AVC parameter sets");continue;}if(sp<=0){len=avc_params_prepend(&ps,au,len);if(!len)continue;}if(!decoder_open(&avc,&src)){avc_release(&avc);__atomic_add_fetch(&rx_decode_errors,1,__ATOMIC_RELAXED);console_logf("[video] decoder init failed");continue;}}
+   if(!avc.dec&&src.w&&vf_au_has_idr(au,len)){if(!ps.sn||!ps.pn){console_logf("[video] waiting for AVC parameter sets");continue;}if(sp<=0){len=avc_params_prepend(&ps,au,len);if(!len)continue;}if(!decoder_open(&avc,&src)){avc_release(&avc);__atomic_add_fetch(&rx_decode_errors,1,__ATOMIC_RELAXED);console_logf("[video] decoder init failed");continue;}if(id==L(&rx_identity))__atomic_add_fetch(&avc_opens,1,__ATOMIC_RELAXED);}
    if(avc.dec&&avc.out){uint64_t t=sceKernelGetProcessTimeWide();int rc=avc_frame(&avc,au,len,g,id);unsigned us=(unsigned)(sceKernelGetProcessTimeWide()-t);frames++;if(rc<0){__atomic_add_fetch(&rx_decode_errors,1,__ATOMIC_RELAXED);console_logf("[video] decode rc=%d",rc);}if(frames==1||frames%60==0)console_logf("[video] AVC worker frames=%u us=%u",frames,us);}
    continue;
   }

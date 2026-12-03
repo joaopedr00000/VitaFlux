@@ -23,6 +23,7 @@ int main(void){
  assert(!vf_sps_parse(s1200,sizeof s1200,&s)&&!vf_sps_parse(s360,5,&s));
  uint8_t au[sizeof s360+9]={0,0,0,1};for(size_t i=0;i<sizeof s360;i++)au[4+i]=s360[i];au[sizeof s360+7]=1;au[sizeof s360+8]=0x65;
  assert(vf_au_sps(au,sizeof au,&s)==1&&s.w==640&&vf_au_has_idr(au,sizeof au));
+ assert(vf_au_has_nal(au,sizeof au,7)&&vf_au_has_nal(au,sizeof au,5)&&!vf_au_has_nal(au,sizeof au,8));
  uint8_t src[4*4*4],dst[2*2*4];for(unsigned i=0;i<sizeof src;i++)src[i]=(uint8_t)i;
  vf_rgba_fit(dst,8,2,2,src,16,4,4);
  assert(dst[0]==0&&dst[4]==8&&dst[8]==32&&dst[12]==40);

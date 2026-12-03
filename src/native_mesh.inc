@@ -5,8 +5,12 @@ static json_t *mesh_track_info(const char *self,int mute,json_int_t version){
  char sid[160];snprintf(sid,sizeof sid,"TR_%s_microphone",self);
  return json_pack("{s:s,s:I,s:[{s:s,s:s,s:b}]}","t","tracks","v",version,"tracks","src","microphone","sid",sid,"m",mute);
 }
+static int mesh_kind(json_t *j){
+ const char *t=json_string_value(json_object_get(j,"t"));if(!t)return 0;
+ return !strcmp(t,"offer")?1:!strcmp(t,"answer")?2:!strcmp(t,"ice")?3:!strcmp(t,"tracks")?4:!strcmp(t,"want")?5:!strcmp(t,"need-offer")?6:0;
+}
 static int mesh_send(const vf_mesh_io *io,json_t *j){
- if(!j)return 0;int ok=io->send(io->opaque,j);json_decref(j);return ok;
+ if(!j)return 0;int kind=mesh_kind(j),ok=io->send(io->opaque,j);console_logf("[p2p] signal tx type=%d ok=%d",kind,ok);json_decref(j);return ok;
 }
 static int mesh_add(call *c,const vf_mesh_line lines[4],int offer,int tr[4],const char *uid){
  for(int i=0;i<4;i++){
@@ -38,7 +42,7 @@ int vf_native_mesh_run(const vf_mesh_io *io,const char *self,const char *peer,co
  call *c=calloc(1,sizeof *c);if(!c)return -1;
  int tr[4]={-1,-1,-1,-1},result=-6,offer=vf_mesh_offerer(self,peer),remote=0,requested=0;
  json_int_t gen=0,version=1,want_version=0,tracks_version=0,remote_want_version=0,remote_ice_gen[EVENT_MAX]={0};
- char *local_offer=NULL;int resend=0;
+ char *local_offer=NULL;int resend=0;unsigned ice_sent=0,ice_received=0;int pair_reported=0;
  char remote_sid[160],local_sid[160];snprintf(remote_sid,sizeof remote_sid,"TR_%s_microphone",peer);snprintf(local_sid,sizeof local_sid,"TR_%s_microphone",self);
  c->mesh=1;SAVE(&c->mesh_want,0);c->pc[0]=c->pc[1]=c->track=c->tx=c->rx=c->video_track=-1;c->mux=sceKernelCreateMutex("vf_mesh",0,0,NULL);if(c->mux<0){free(c);return -1;}
  SAVE(&media_ready,0);SAVE(&muted,1);SAVE(&deafened,1);SAVE(&ptt,0);SAVE(&received,0);SAVE(&signal_rtt,-1);peer_reset();rtcInitLogger(RTC_LOG_NONE,NULL);
@@ -46,11 +50,12 @@ int vf_native_mesh_run(const vf_mesh_io *io,const char *self,const char *peer,co
   const char *u=json_string_value(url);if(!u||strncmp(u,"stun:",5)||strlen(u)>=sizeof c->ice[0]||c->ice_n>=8)continue;
   snprintf(c->ice[c->ice_n],sizeof c->ice[0],"%s",u);c->ice_ptr[c->ice_n]=c->ice[c->ice_n];c->ice_n++;
  }
+ console_logf("[p2p] role offerer=%d stun_count=%u",offer,(unsigned)c->ice_n);
  if(vf_rtc_runtime_selftest()<0)goto cleanup;
  c->rtc_started=1;int init=rtc_preloaded?0:vf_rtc_preload_checked();if(init<0)goto cleanup;c->rtc_init_ok=1;rtc_preloaded=1;
  rtcConfiguration cfg={0};cfg.iceServers=c->ice_ptr;cfg.iceServersCount=c->ice_n;cfg.certificateType=RTC_CERTIFICATE_ECDSA;cfg.disableAutoNegotiation=true;cfg.forceMediaTransport=true;cfg.mtu=1200;cfg.bindAddress="0.0.0.0";
  c->pc[0]=rtcCreatePeerConnection(&cfg);if(c->pc[0]<0)goto cleanup;rtcSetUserPointer(c->pc[0],c);
- if(rtcSetLocalDescriptionCallback(c->pc[0],mesh_description)<0||rtcSetLocalCandidateCallback(c->pc[0],on_candidate)<0||rtcSetStateChangeCallback(c->pc[0],on_state)<0||rtcSetIceStateChangeCallback(c->pc[0],on_ice_state)<0)goto cleanup;
+ if(rtcSetLocalDescriptionCallback(c->pc[0],mesh_description)<0||rtcSetLocalCandidateCallback(c->pc[0],on_candidate)<0||rtcSetStateChangeCallback(c->pc[0],on_state)<0||rtcSetIceStateChangeCallback(c->pc[0],on_ice_state)<0||rtcSetGatheringStateChangeCallback(c->pc[0],on_gather_state)<0)goto cleanup;
  unsigned long long deadline=now()+45000,last=now();int last_mute=1;
  if(offer){
   vf_mesh_line lines[4]={{"0",111,0},{"1",96,1},{"2",96,1},{"3",111,0}};
@@ -64,6 +69,7 @@ int vf_native_mesh_run(const vf_mesh_io *io,const char *self,const char *peer,co
   while(steps++<VF_MESH_QUEUE&&(j=io->recv(io->opaque))!=NULL){
    int ok=1;const char *t=json_string_value(json_object_get(j,"t"));json_int_t g=json_integer_value(json_object_get(j,"g"));
    if(!vf_mesh_signal_ok(j)){json_decref(j);continue;}
+   console_logf("[p2p] signal rx type=%d",mesh_kind(j));
    if(!strcmp(t,"offer")&&!offer&&!remote&&g>0){
     vf_mesh_line lines[4];const char *sdp=json_string_value(json_object_get(j,"sdp"));
     /* Only the exact four sections, with Opus and compatible video placeholder
@@ -78,7 +84,7 @@ int vf_native_mesh_run(const vf_mesh_io *io,const char *self,const char *peer,co
     if(!json_is_null(ice)){
      const char *cand=json_string_value(json_object_get(ice,"candidate")),*mid=json_string_value(json_object_get(ice,"sdpMid"));
      if(cand&&*cand&&mid){
-      if(remote&&g==gen)rtcAddRemoteCandidate(c->pc[0],cand,mid);
+      if(remote&&g==gen){int rc=rtcAddRemoteCandidate(c->pc[0],cand,mid);ice_received++;console_logf("[p2p] candidate apply rc=%d",rc);}
       else if(!remote&&c->remote_count<EVENT_MAX){event *e=&c->remote_q[c->remote_count++];remote_ice_gen[c->remote_count-1]=g;snprintf(e->cand,sizeof e->cand,"%s",cand);snprintf(e->mid,sizeof e->mid,"%s",mid);}
      }
     }
@@ -94,29 +100,36 @@ int vf_native_mesh_run(const vf_mesh_io *io,const char *self,const char *peer,co
    }
    json_decref(j);if(!ok){SAVE(&c->overflow,1);break;}
   }
-  if(remote&&c->remote_count){for(int k=0;k<c->remote_count;k++){event *e=&c->remote_q[k];if(remote_ice_gen[k]==gen)rtcAddRemoteCandidate(c->pc[0],e->cand,e->mid);}c->remote_count=0;}
+  if(remote&&c->remote_count){for(int k=0;k<c->remote_count;k++){event *e=&c->remote_q[k];if(remote_ice_gen[k]==gen){int rc=rtcAddRemoteCandidate(c->pc[0],e->cand,e->mid);ice_received++;console_logf("[p2p] candidate apply rc=%d",rc);}}c->remote_count=0;}
   event e;steps=0;
   while(steps++<EVENT_MAX&&pop(c,&e)){
    if(e.field==1&&!local_offer){size_t bytes=strlen(e.sdp)+1;local_offer=malloc(bytes);if(local_offer)memcpy(local_offer,e.sdp,bytes);}
    json_t *out=e.field==3?json_pack("{s:s,s:I,s:{s:s,s:s}}","t","ice","g",gen,"c","candidate",e.cand,"sdpMid",e.mid):json_pack("{s:s,s:I,s:s}","t",e.field==1?"offer":"answer","g",gen,"sdp",e.sdp);
-   int ok=mesh_send(io,out);clear_event(&e);if(!ok){SAVE(&c->overflow,1);break;}
+   int ok=mesh_send(io,out);if(ok&&e.field==3)ice_sent++;clear_event(&e);if(!ok){SAVE(&c->overflow,1);break;}
+  }
+  if(remote&&!pair_reported){
+   char local[512]={0},other[512]={0};
+   int rc=rtcGetSelectedCandidatePair(c->pc[0],local,sizeof local,other,sizeof other);
+   if(rc>=0&&local[0]&&other[0]){pair_reported=1;console_logf("[p2p] selected ICE pair present=1");}
+   vf_clear(local,sizeof local);vf_clear(other,sizeof other);
   }
   if(remote&&!c->workers_started&&st==RTC_CONNECTED&&c->track>=0&&rtcIsOpen(c->track)){
    if(!spawn(c,&c->rx,"vf_mesh_rx",rx_worker)||!spawn(c,&c->tx,"vf_mesh_tx",tx_worker)){result=-7;break;}c->workers_started=1;
   }
   if(c->workers_started&&!c->media&&LOAD(&c->rx_port)){c->media=1;SAVE(&media_ready,1);SAVE(&deafened,0);io->ready(io->opaque);console_logf("[p2p] DTLS/SRTP audio ready");}
   int m=LOAD(&muted)||LOAD(&deafened);if(m!=last_mute){last_mute=m;if(!mesh_send(io,mesh_track_info(self,m,++version)))break;}
-  if(now()-last>=5000){last=now();console_logf("[p2p] state=%d tx=%u rx=%u capture=%u want=%d",st,LOAD(&c->sent),LOAD(&received),LOAD(&c->captured),LOAD(&c->mesh_want));}
+  if(now()-last>=5000){last=now();console_logf("[p2p] negotiation remote_sdp=%d ice_tx=%u ice_rx=%u selected_pair=%d",remote,ice_sent,ice_received,pair_reported);console_logf("[p2p] state=%d tx=%u rx=%u capture=%u want=%d",st,LOAD(&c->sent),LOAD(&received),LOAD(&c->captured),LOAD(&c->mesh_want));}
   sceKernelDelayThread(10000);
  }
  if(!io->alive(io->opaque))result=0;
 cleanup:
  if(local_offer){vf_clear(local_offer,strlen(local_offer));free(local_offer);}
  SAVE(&media_ready,0);SAVE(&muted,1);SAVE(&deafened,1);SAVE(&c->stop,1);stop_thread(c->tx);stop_thread(c->rx);
- if(c->pc[0]>=0){rtcSetLocalDescriptionCallback(c->pc[0],NULL);rtcSetLocalCandidateCallback(c->pc[0],NULL);rtcSetStateChangeCallback(c->pc[0],NULL);rtcSetIceStateChangeCallback(c->pc[0],NULL);}
+ if(c->pc[0]>=0){rtcSetLocalDescriptionCallback(c->pc[0],NULL);rtcSetLocalCandidateCallback(c->pc[0],NULL);rtcSetStateChangeCallback(c->pc[0],NULL);rtcSetIceStateChangeCallback(c->pc[0],NULL);rtcSetGatheringStateChangeCallback(c->pc[0],NULL);}
  for(int i=0;i<4;i++)if(tr[i]>=0){rtcSetMessageCallback(tr[i],NULL);rtcDeleteTrack(tr[i]);}
  if(c->pc[0]>=0)rtcDeletePeerConnection(c->pc[0]);
  int done=c->rtc_init_ok?vf_rtc_close_session_checked():(c->rtc_started?-6:0);
+ console_logf("[p2p] negotiation remote_sdp=%d ice_tx=%u ice_rx=%u selected_pair=%d",remote,ice_sent,ice_received,pair_reported);
  console_logf("[p2p] result=%d cleanup=%d tx=%u rx=%u",result,done,LOAD(&c->sent),LOAD(&received));
  if(done<0){quarantined=1;return -9;}
  for(unsigned i=0;i<c->nsp;i++)if(c->sp[i].dec)opus_decoder_destroy(c->sp[i].dec);
