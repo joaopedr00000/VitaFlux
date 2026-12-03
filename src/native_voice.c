@@ -38,7 +38,7 @@ typedef struct {
  int mesh,mesh_want;
  int joined,added,media,rx_port,tx_port,workers_started,rtc_started,rtc_init_ok;unsigned sent,decoded,captured,rtp_in,rtp_rejected,rtp_header,rtp_type,rtp_red,rtp_size,rtp_opus,rtp_decode,rtp_red_ok; unsigned long long ping_sent;
  struct {char sid[128],uid[24],participant[128];int requested,type,source,muted;} remote_tracks[32];unsigned remote_n;
- struct {int id;vf_video_pts pts;char sid[128];} videos[32];unsigned nv,last_video_roster;char viewing[128];int video_quality,video_track,video_requested,video_mute,video_answered;char video_cid[40],video_sid[128];uint32_t video_ssrc;unsigned long long video_pli;
+ struct {int id;vf_video_pts pts;char sid[128];} videos[32];unsigned nv,last_video_roster;char viewing[128];int video_quality,video_fps,video_track,video_requested,video_mute,video_answered;char video_cid[40],video_sid[128];uint32_t video_ssrc;unsigned long long video_pli;
  char self_sid[128],stream_uid[24];int subscribe_permission,subscription_dirty,leave_retry;
  void (*participant)(void *,const char *,const char *,int,int);void *opaque;
  vf_echo_history echo;
@@ -181,14 +181,14 @@ static void video_payload_diag(int tr){
 }
 static void on_track(int pc,int tr,void *ptr){
  call *c=ptr;if(!c||LOAD(&c->stop)||target(c,pc)!=1)return;
- vf_video_pts pts={0};unsigned hp=video_pts(tr,"H264",pts.h264),vp=video_pts(tr,"VP8",pts.vp8);
- if(hp||vp){
+ vf_video_pts pts={0};unsigned hp=video_pts(tr,"H264",pts.h264),vp=video_pts(tr,"VP8",pts.vp8),v9=video_pts(tr,"VP9",pts.vp9);
+ if(hp||vp||v9){
   video_payload_diag(tr);
   if(!lock(c))return;
   for(unsigned j=0;j<c->nv;j++)if(c->videos[j].id==tr){unlock(c);return;}
   if(c->nv>=32){unlock(c);return;}unsigned i=c->nv++;c->videos[i].id=tr;c->videos[i].pts=pts;c->videos[i].sid[0]=0;track_sid(tr,c->videos[i].sid,sizeof c->videos[i].sid);int mapped=!!c->videos[i].sid[0];unlock(c);
   int rtcp=rtcChainRtcpReceivingSession(tr),cb=rtcSetMessageCallback(tr,vf_video_packet);
-  console_logf("[video] remote track H264=%u VP8=%u sid=%d rtcp=%d callback=%d",hp,vp,mapped,rtcp,cb);return;
+  console_logf("[video] remote track H264=%u VP8=%u VP9=%u sid=%d rtcp=%d callback=%d",hp,vp,v9,mapped,rtcp,cb);return;
  }
  int pt=-1,red=-1;int codecs=rtcGetTrackPayloadTypesForCodec(tr,"opus",&pt,1);if(codecs<=0)video_payload_diag(tr);console_logf("[rtc] inbound track opus=%d pt=%d",codecs,pt);if(codecs<=0||pt<0||pt>127){int other=-1;if(rtcGetTrackPayloadTypesForCodec(tr,"VP8",&other,1)>0)console_logf("[video] unsupported codec VP8");else if(rtcGetTrackPayloadTypesForCodec(tr,"VP9",&other,1)>0)console_logf("[video] unsupported codec VP9");else if(rtcGetTrackPayloadTypesForCodec(tr,"H265",&other,1)>0)console_logf("[video] unsupported codec H265");else if(rtcGetTrackPayloadTypesForCodec(tr,"AV1",&other,1)>0)console_logf("[video] unsupported codec AV1");return;}
  if(rtcGetTrackPayloadTypesForCodec(tr,"red",&red,1)<=0||red<0||red>127||red==pt)red=-1;
@@ -394,15 +394,15 @@ static void video_pump(call *c,ws_client *w){
    console_logf("[video] unsubscribed selected track");
   }
   c->viewing[0]=0;vf_video_track(NULL,-1,NULL);
-  if(selected[0]&&c->subscribe_permission!=0&&video_subscription(w,selected,1)){snprintf(c->viewing,sizeof c->viewing,"%s",selected);c->video_quality=0;for(unsigned i=0;i<c->remote_n;i++)if(!strcmp(c->remote_tracks[i].sid,selected))c->remote_tracks[i].requested=1;console_logf("[video] subscribed tracks=%u",1u);}
+  if(selected[0]&&c->subscribe_permission!=0&&video_subscription(w,selected,1)){snprintf(c->viewing,sizeof c->viewing,"%s",selected);c->video_quality=c->video_fps=0;for(unsigned i=0;i<c->remote_n;i++)if(!strcmp(c->remote_tracks[i].sid,selected))c->remote_tracks[i].requested=1;console_logf("[video] subscribed tracks=%u",1u);}
  }
  if(c->viewing[0]){
-  unsigned q=vf_video_quality();if(c->video_quality!=(int)q){unsigned char b[256];vf_writer x={b,0,sizeof b,1};vf_put_text(&x,1,c->viewing);vf_put_num(&x,3,0);vf_put_num(&x,4,0);vf_put_num(&x,5,vf_view_width(q));vf_put_num(&x,6,q);vf_put_num(&x,7,VF_VIEW_FPS);vf_put_num(&x,8,1);if(x.ok&&vf_rtc_send_signal(w,7,b,x.n))c->video_quality=(int)q;console_logf("[video] requested height=%u fps=30",q);}
+  unsigned q=vf_video_quality(),fps=vf_video_fps();if(c->video_quality!=(int)q||c->video_fps!=(int)fps){unsigned char b[256];vf_writer x={b,0,sizeof b,1};vf_put_text(&x,1,c->viewing);vf_put_num(&x,3,0);vf_put_num(&x,4,0);vf_put_num(&x,5,vf_view_width(q));vf_put_num(&x,6,q);vf_put_num(&x,7,fps);vf_put_num(&x,8,1);if(x.ok&&vf_rtc_send_signal(w,7,b,x.n)){c->video_quality=(int)q;c->video_fps=(int)fps;console_logf("[video] requested height=%u fps=%u",q,fps);}}
   if(lock(c)){for(unsigned i=0;i<c->nv;i++){if(rtcIsClosed(c->videos[i].id))continue;
    if(now()-c->video_pli>=2000||!c->videos[i].sid[0]){
     char sid[128]="";track_sid(c->videos[i].id,sid,sizeof sid);
     if(*sid){snprintf(c->videos[i].sid,sizeof c->videos[i].sid,"%s",sid);vf_video_pts fresh={0};
-     video_pts(c->videos[i].id,"H264",fresh.h264);video_pts(c->videos[i].id,"VP8",fresh.vp8);c->videos[i].pts=fresh;}
+     video_pts(c->videos[i].id,"H264",fresh.h264);video_pts(c->videos[i].id,"VP8",fresh.vp8);video_pts(c->videos[i].id,"VP9",fresh.vp9);c->videos[i].pts=fresh;}
    }
    if(!strcmp(c->viewing,c->videos[i].sid)){tr=c->videos[i].id;pts=c->videos[i].pts;}
   }unlock(c);}

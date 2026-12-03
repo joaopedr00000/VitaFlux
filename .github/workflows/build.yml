@@ -41,6 +41,7 @@ jobs:
       - run: cc -std=c11 -Wall -Wextra -Werror -Isrc tests/test_voice_opus.c -lopus -o /tmp/test-voice-opus && /tmp/test-voice-opus
       - run: cc -std=c11 -Wall -Wextra -Werror -Isrc tests/test_video_rtp.c -o /tmp/test-video-rtp && /tmp/test-video-rtp
       - run: cc -std=c11 -Wall -Wextra -Werror -Isrc tests/test_video_vp8.c -o /tmp/test-video-vp8 && /tmp/test-video-vp8
+      - run: cc -std=c11 -Wall -Wextra -Werror -Isrc tests/test_video_vp9.c -o /tmp/test-video-vp9 && /tmp/test-video-vp9
       - run: cc -std=c11 -Wall -Wextra -Werror -Isrc tests/test_vp8_decode.c -lvpx -o /tmp/test-vp8-decode && /tmp/test-vp8-decode
       - run: cc -std=c11 -Wall -Wextra -Werror -Isrc tests/test_voice_security.c -o /tmp/test-voice-security && /tmp/test-voice-security
       - run: python3 tests/test_instance_build.py
