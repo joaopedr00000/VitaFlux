@@ -56,13 +56,22 @@ vita_create_vpk(VitaFlux.vpk ${VF_TITLEID} eboot.bin VERSION "${VF_APP_VERSION}"
  FILE ${BASE}/assets/cacert.pem data/cacert.pem
  FILE assets/icons/phosphor.bin data/icons/phosphor.bin
  FILE assets/icons/LICENSE data/licenses/Phosphor-Core.txt
- FILE ${BASE}/assets/sounds/mute.pcm data/sounds/mute.pcm
- FILE ${BASE}/assets/sounds/unmute.pcm data/sounds/unmute.pcm
- FILE ${BASE}/assets/sounds/message.pcm data/sounds/message.pcm
- FILE ${BASE}/assets/sounds/join.pcm data/sounds/join.pcm
- FILE ${BASE}/assets/sounds/leave.pcm data/sounds/leave.pcm
- FILE ${BASE}/assets/sounds/ring.pcm data/sounds/ring.pcm
- FILE ${BASE}/assets/sounds/ringback.pcm data/sounds/ringback.pcm
+ FILE assets/generated/sounds/mute.pcm data/sounds/mute.pcm
+ FILE assets/generated/sounds/unmute.pcm data/sounds/unmute.pcm
+ FILE assets/generated/sounds/message.pcm data/sounds/message.pcm
+ FILE assets/generated/sounds/join.pcm data/sounds/join.pcm
+ FILE assets/generated/sounds/leave.pcm data/sounds/leave.pcm
+ FILE assets/generated/sounds/deaf.pcm data/sounds/deaf.pcm
+ FILE assets/generated/sounds/undeaf.pcm data/sounds/undeaf.pcm
+ FILE assets/generated/sounds/disconnect.pcm data/sounds/disconnect.pcm
+ FILE assets/generated/sounds/camera-on.pcm data/sounds/camera-on.pcm
+ FILE assets/generated/sounds/camera-off.pcm data/sounds/camera-off.pcm
+ FILE assets/generated/sounds/ring.pcm data/sounds/ring.pcm
+ FILE assets/generated/sounds/ringback.pcm data/sounds/ringback.pcm
+ FILE assets/fluxer-sounds/NOTICE.md data/licenses/Fluxer-Sounds-NOTICE.md
+ FILE assets/fluxer-sounds/LICENSE-AGPL.txt data/licenses/Fluxer-Sounds-AGPL.txt
+ FILE assets/fluxer-sounds/LICENSE-Artwork.txt data/licenses/Fluxer-Sounds-Artwork.txt
+ FILE assets/fluxer-sounds/manifest.json data/licenses/Fluxer-Sounds-manifest.json
  FILE ${BASE}/assets/fonts/Inter-Regular.ttf data/fonts/Inter-Regular.ttf
  FILE ${BASE}/assets/fonts/Inter-SemiBold.ttf data/fonts/Inter-SemiBold.ttf
  FILE ${BASE}/assets/emoji_atlas.png data/emoji_atlas.png

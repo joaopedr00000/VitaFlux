@@ -12,3 +12,5 @@ Additional credits: VitaSDK, libvita2d, Phosphor, NanoSVG, LiveKit, libdatachann
 minih264 by lieff and contributors, CC0 1.0; experimental camera encoder.
 
 Fluxer default avatar artwork: Fluxer Platform AB, official assets 0–5 from fluxerapp/fluxer revision 912ae297e8435d40a9e4c16ed5050835212b2aeb; artwork CC BY-SA 4.0. https://github.com/fluxerapp/fluxer
+
+Official Fluxer default notification sounds, unmodified source assets from fluxerapp/fluxer revision 49cb1b2c426559f461caad95a2968044c7f0fe02. See data/licenses/Fluxer-Sounds-NOTICE.md and included upstream licenses; converted to mono PCM for Vita playback.

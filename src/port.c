@@ -924,7 +924,7 @@ done:
 }
 int voice_join_private(const char *cid,const char *t,const char *ca){return vl_start("",cid,1);}
 int voice_accept(const char *cid,const char *t,const char *ca){return vl_start("",cid,0);}
-void voice_leave(void){if(vf_native_voice_ready())sounds_play(SOUND_LEAVE);vf_native_voice_mute(1);vf_native_voice_deafen(1);console_logf("[voice] leave requested");if(gw_commands<0)return;vl_lock();vl_retry_count=0;vl_retry_at=0;vf_switch_cancel(&vl_switch);if(vl_state!=VL_IDLE){vl_pending=2;vl_state=VL_LEAVING;vl_deadline=gw_now()+10000;}vl_unlock();}
+void voice_leave(void){if(vf_native_voice_ready())sounds_play(SOUND_DISCONNECT);vf_native_voice_mute(1);vf_native_voice_deafen(1);console_logf("[voice] leave requested");if(gw_commands<0)return;vl_lock();vl_retry_count=0;vl_retry_at=0;vf_switch_cancel(&vl_switch);if(vl_state!=VL_IDLE){vl_pending=2;vl_state=VL_LEAVING;vl_deadline=gw_now()+10000;}vl_unlock();}
 int voice_active(void){if(gw_commands<0)return 0;vl_lock();int v=vl_state!=VL_IDLE||vl_switch.pending;vl_unlock();return v;}
 int voice_connected(void){if(gw_commands<0)return 0;vl_lock();int ready=vl_state==VL_SIGNAL_OK&&!vl_switch.pending&&vf_native_voice_ready();vl_unlock();return ready;}
 int voice_media_ready(void){return voice_connected();}
@@ -940,7 +940,7 @@ int voice_clock_started(void){if(gw_commands<0)return 0;vl_lock();int yes=vl_clo
 unsigned voice_elapsed_seconds(void){if(gw_commands<0)return 0;vl_lock();unsigned sec=vl_clock&&vl_state==VL_SIGNAL_OK?(unsigned)((gw_now()-vl_clock)/1000):0;vl_unlock();return sec;}
 int voice_ping_ms(void){return vf_native_voice_ping();}
 void voice_set_muted(int muted){if(gw_commands<0)return;vl_lock();int ready=vl_state==VL_SIGNAL_OK&&!vl_switch.pending&&vf_native_voice_ready();if(ready){if(!muted&&vf_native_voice_deafened())vf_native_voice_deafen(0);vf_native_voice_mute(muted);}vl_unlock();console_logf("[rtc] mute control value=%d ready=%d",!!muted,ready);if(ready)sounds_play(muted?SOUND_MUTE:SOUND_UNMUTE);}
-void voice_set_deafened(int deafened){if(gw_commands<0)return;vl_lock();int ready=vl_state==VL_SIGNAL_OK&&!vl_switch.pending&&vf_native_voice_ready();if(ready)vf_native_voice_deafen(deafened);vl_unlock();if(ready)sounds_play(deafened?SOUND_MUTE:SOUND_UNMUTE);}
+void voice_set_deafened(int deafened){if(gw_commands<0)return;vl_lock();int ready=vl_state==VL_SIGNAL_OK&&!vl_switch.pending&&vf_native_voice_ready();if(ready)vf_native_voice_deafen(deafened);vl_unlock();if(ready)sounds_play(deafened?SOUND_DEAF:SOUND_UNDEAF);}
 int voice_deafened(void){return vf_native_voice_deafened();}
 int voice_audio_muted(void){return vf_native_voice_muted();}
 int voice_audio_deafened(void){return vf_native_voice_deafened();}

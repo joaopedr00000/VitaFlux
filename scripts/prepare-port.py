@@ -281,6 +281,25 @@ p=root/'media/sounds.c'
 s=p.read_text().replace('ux0:data/discord','ux0:data/VitaFlux').replace('"discord_sounds"','"vf_sounds"')
 # Prefer a separate port, leaving MAIN available for voice.
 s=s.replace('port=sceAudioOutOpenPort(SCE_AUDIO_OUT_PORT_TYPE_MAIN,GRAIN,48000,SCE_AUDIO_OUT_MODE_MONO);','port=sceAudioOutOpenPort(SCE_AUDIO_OUT_PORT_TYPE_BGM,GRAIN,48000,SCE_AUDIO_OUT_MODE_MONO);')
+# Only load the verified official pack bundled in app0, never stale Discord/user PCM.
+old='''            if(fd<0){
+                snprintf(path,sizeof path,"ux0:data/VitaFlux/media/sounds/%s.pcm",names[event]);
+                fd=sceIoOpen(path,SCE_O_RDONLY,0);
+            }
+'''
+assert old in s
+s=s.replace(old,'')
+old='{"mute","unmute","message","join","leave","ring","ringback"}'
+assert old in s
+s=s.replace(old,'{"mute","unmute","message","join","leave","deaf","undeaf","disconnect","camera-on","camera-off","ring","ringback"}')
+assert 'for(int i=SOUND_LEAVE;i>=0;i--)' in s
+s=s.replace('for(int i=SOUND_LEAVE;i>=0;i--)','for(int i=SOUND_RING-1;i>=0;i--)')
+p.write_text(s)
+p=root/'media/sounds.h'
+s=p.read_text()
+old='SOUND_LEAVE, SOUND_RING'
+assert old in s
+s=s.replace(old,'SOUND_LEAVE, SOUND_DEAF, SOUND_UNDEAF, SOUND_DISCONNECT, SOUND_CAMERA_ON, SOUND_CAMERA_OFF, SOUND_RING')
 p.write_text(s)
 
 # Replace text/emoji approximations with the official Phosphor icon family.

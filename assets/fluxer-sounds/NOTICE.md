@@ -1,0 +1,8 @@
+# Fluxer default sound assets
+
+Source: https://github.com/fluxerapp/fluxer/tree/49cb1b2c426559f461caad95a2968044c7f0fe02/fluxer_app/src/media/sounds
+Copyright/attribution: Fluxer Platform AB and upstream contributors. The original 17 files are preserved unchanged; the manifest records their exact Git blob hashes. No Discord sound is used in the generated pack.
+
+Upstream repository license: AGPL-3.0-or-later. Its Fluxer-owned artwork notice separately specifies CC BY-SA 4.0; no sound-specific license or author notice was found in the sound directory or upstream third-party list. Both upstream license texts are retained for clarity; no assertion is made that the artwork exception specifically covers audio. Sound assets remain separate from the VitaFlux MIT application code. Original source files and conversion recipe are available in the VitaFlux repository, assets/fluxer-sounds and scripts/prepare-fluxer-sounds.py. This is an independent client, not endorsed by Fluxer.
+
+At build time FFmpeg decodes the originals to signed 16-bit 48 kHz mono PCM, pads to 20 ms grains, and CI verifies the packaged files byte-for-byte. No new sound is synthesized. Fluxer exposes no dedicated outgoing ringback asset in this revision, so the existing outgoing-call feedback reuses incoming-ring.mp3. Unwired assets are retained for future event integration but not packaged as PCM. Same-channel notifications, remote move, stream/viewer start/end events are not newly enabled by this change. Camera cues are emitted only after first successful encoded frame and on worker exit. Existing local gain and silence settings are preserved.

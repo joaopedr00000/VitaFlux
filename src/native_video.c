@@ -1,5 +1,6 @@
 #include "native_video.h"
 #include "native_voice.h"
+#include "media/sounds.h"
 #include "video_rtp.h"
 #include "video_vp8.h"
 #include <vpx/vpx_decoder.h>
@@ -149,7 +150,7 @@ static void preview_capture(const unsigned char *raw){
 }
 static int camera_worker(SceSize argc,void *arg){
  (void)argc;(void)arg;
- int tr=L(&cam_track),dev=-1,opened=0,started=0,ep=0,sp=0,force_key=1;
+ int tr=L(&cam_track),dev=-1,opened=0,started=0,ep=0,sp=0,force_key=1,announced=0;
  SceUID mem=sceKernelAllocMemBlock("vf_cam",SCE_KERNEL_MEMBLOCK_TYPE_USER_MAIN_PHYCONT_NC_RW,2*1024*1024,NULL);
  void *raw=NULL;H264E_persist_t *enc=NULL;H264E_scratch_t *scratch=NULL;
  H264E_create_param_t cfg={0};cfg.width=CW;cfg.height=CH;cfg.gop=15;cfg.const_input_flag=1;cfg.enableNEON=1;cfg.vbv_size_bytes=30000;
@@ -177,9 +178,9 @@ static int camera_worker(SceSize argc,void *arg){
   if(rc||len<=0||len>256*1024){console_logf("[video] encode rc=%d",rc);break;}
   if(L(&cam_stop)||!L(&wanted)||!L(&session))break;
   uint32_t ts=start_ts+(uint32_t)((now-base)*90/1000);
-  if(rtcSetTrackRtpTimestamp(tr,ts)>=0&&rtcSendMessage(tr,(const char*)coded,len)>=0){S(&active,1);__atomic_add_fetch(&tx_frames,1,__ATOMIC_RELAXED);force_key=0;}else force_key=1;
+  if(rtcSetTrackRtpTimestamp(tr,ts)>=0&&rtcSendMessage(tr,(const char*)coded,len)>=0){S(&active,1);if(!announced){announced=1;sounds_play(SOUND_CAMERA_ON);}__atomic_add_fetch(&tx_frames,1,__ATOMIC_RELAXED);force_key=0;}else force_key=1;
  }
- done:S(&active,0);S(&wanted,0);if(lock_video()){drop_preview_locked();unlock_video();}if(started)sceCameraStop(dev);if(opened)sceCameraClose(dev);free(enc);free(scratch);if(mem>=0)sceKernelFreeMemBlock(mem);
+ done:S(&active,0);S(&wanted,0);if(announced)sounds_play(SOUND_CAMERA_OFF);if(lock_video()){drop_preview_locked();unlock_video();}if(started)sceCameraStop(dev);if(opened)sceCameraClose(dev);free(enc);free(scratch);if(mem>=0)sceKernelFreeMemBlock(mem);
  console_logf("[video] camera end frames=%u",L(&tx_frames));return 0;
 }
 void vf_video_camera_start(int tr){

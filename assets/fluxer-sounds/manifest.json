@@ -1,0 +1,37 @@
+{
+  "source": "https://github.com/fluxerapp/fluxer/tree/49cb1b2c426559f461caad95a2968044c7f0fe02/fluxer_app/src/media/sounds",
+  "revision": "49cb1b2c426559f461caad95a2968044c7f0fe02",
+  "git_blob_sha1": {
+    "camera-off.mp3": "05e4c48dd235334469fd3bde6d787315e4c23835",
+    "camera-on.mp3": "05b69513c92a699730d8c5bd11fc05d516781de1",
+    "deaf.mp3": "f906a3bedeed3caf6d66bf1ee819de1f9478a4df",
+    "in-channel-notification.ogg": "0a94c6efca27d560fbd8a638a9a6c305558bbd55",
+    "incoming-ring.mp3": "7330d0e178c64d6b3080f6c35bb638a0b430b31c",
+    "message.mp3": "6f9cd28f7132c4c22998dc8e71b9f2df9fec4ead",
+    "mute.mp3": "310a08e7b334575841ccd86abc86c189b599647e",
+    "stream-start.mp3": "073faba8c2b622b401aa77afaffe96d7017883df",
+    "stream-stop.mp3": "bd9629c046a23e6ea49c92039670d12990bc9d5b",
+    "undeaf.mp3": "edb17dc2bd9a06875d46106536ca4b89b61338da",
+    "unmute.mp3": "d674a6ea4e7ba6c67c8e9aa1730113b9f6818d71",
+    "user-join.mp3": "e451db87ae4c16b6711f7f1d4a4f9ada2bd3815e",
+    "user-leave.mp3": "ff23ff02210f19934698ac193265908f9fd12c8b",
+    "user-move.mp3": "6886706e6c2f439b231477ced01b150651faa57c",
+    "viewer-join.mp3": "195f88b699323a0b43e18f31c45c4953564066c9",
+    "viewer-leave.mp3": "3a927ba7bff8d120e2dfdde64b9aaf64bcfeee54",
+    "voice-disconnect.mp3": "ef0ab26f978531235e0b5ff8fafcae0d5c2e3396"
+  },
+  "events": {
+    "mute": "mute.mp3",
+    "unmute": "unmute.mp3",
+    "message": "message.mp3",
+    "join": "user-join.mp3",
+    "leave": "user-leave.mp3",
+    "deaf": "deaf.mp3",
+    "undeaf": "undeaf.mp3",
+    "disconnect": "voice-disconnect.mp3",
+    "camera-on": "camera-on.mp3",
+    "camera-off": "camera-off.mp3",
+    "ring": "incoming-ring.mp3",
+    "ringback": "incoming-ring.mp3"
+  }
+}
