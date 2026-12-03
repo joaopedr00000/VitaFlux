@@ -992,6 +992,42 @@ static int roster_collect(const vf_voice_roster *r,const char *cid,voice_peer *o
  }return n;
 }
 int voice_peers(const char *cid,voice_peer *out,int max){if(gw_commands<0||!out||max<=0||!vf_id(cid))return 0;vl_lock();int n=roster_collect(&gw_roster,cid,out,0,max,0);if(!strcmp(cid,vl_channel))n=roster_collect(&lk_roster,cid,out,n,max,1);vl_unlock();return n;}
+
+/* Private, RAM-only thumbnails. Keys come from active gateway membership,
+ * never from message URLs; credentials stay on the discovered API origin. */
+static int vf_preview_conn(const char *s){return s&&*s&&strlen(s)<129&&strspn(s,"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-")==strlen(s);}
+int vf_stream_preview_key(const char *uid,char *out,size_t cap){
+ if(!out||!cap)return 0;out[0]=0;if(gw_commands<0||!vf_id(uid))return 0;
+ vl_lock();int n=0;const vf_voice_entry *e=NULL;
+ if(vl_state==VL_SIGNAL_OK&&strcmp(uid,vl_me))for(unsigned i=0;i<gw_roster.count;i++){
+  const vf_voice_entry *v=&gw_roster.entries[i];if(!strcmp(v->uid,uid)&&!strcmp(v->channel,vl_channel)&&v->streaming&&vf_preview_conn(v->conn)){e=v;n++;}
+ }
+ int ok=0;if(n==1&&e){int z=snprintf(out,cap,"vf-stream:%d:%s:%s:%s:%llu",vl_epoch,*vl_guild?vl_guild:"dm",vl_channel,e->conn,gw_now()/60000ull);ok=z>0&&(size_t)z<cap;}
+ vl_unlock();if(!ok)out[0]=0;return ok;
+}
+int vf_stream_preview_fetch(const char *key,unsigned char **out,int *outn){
+ *out=NULL;*outn=0;if(gw_commands<0||mux<0||!key||strncmp(key,"vf-stream:",10))return -1;
+ int ep=0,used=0;char gid[24],cid[24],conn[129];unsigned long long bucket=0;
+ if(sscanf(key+10,"%d:%23[A-Za-z0-9]:%23[0-9]:%128[A-Za-z0-9_-]:%llu%n",&ep,gid,cid,conn,&bucket,&used)!=5||key[10+used]||!vf_id(cid)||(!vf_id(gid)&&strcmp(gid,"dm"))||!vf_preview_conn(conn))return -1;
+ vl_lock();int allowed=vl_state==VL_SIGNAL_OK&&ep==vl_epoch&&!strcmp(cid,vl_channel)&&!strcmp(gid,*vl_guild?vl_guild:"dm");int member=0;
+ if(allowed)for(unsigned i=0;i<gw_roster.count;i++){const vf_voice_entry *v=&gw_roster.entries[i];if(!strcmp(v->channel,cid)&&!strcmp(v->conn,conn)&&v->streaming&&strcmp(v->uid,vl_me))member=1;}
+ vl_unlock();if(!member)return -1;
+ char url[1024],auth[540],ca[256];
+ sceKernelLockMutex(mux,1,NULL);
+ int ok=vf_secure_endpoint(session.api,"https://")&&vf_token(session.token);
+ size_t len=strlen(session.api);while(len&&session.api[len-1]=='/')len--;
+ int z=snprintf(url,sizeof url,"%.*s/v1/streams/%s:%s:%s/preview",(int)len,session.api,gid,cid,conn);
+ snprintf(auth,sizeof auth,"Authorization: %s",session.token);cp(ca,sizeof ca,gw_ca);
+ sceKernelUnlockMutex(mux,1);
+ if(!ok||z<=0||z>=(int)sizeof url){vf_clear(auth,sizeof auth);return -1;}
+ const char *headers[]={"User-Agent: VitaFlux/0.1 (PlayStation Vita)","Accept: image/jpeg",auth,NULL};
+ long http=0;net_lock();int rc=https_request("GET",url,ca,headers,NULL,0,out,outn,&http,1010000);net_unlock();vf_clear(auth,sizeof auth);
+ vl_lock();allowed=vl_epoch==ep&&vl_state==VL_SIGNAL_OK;vl_unlock();
+ console_logf("[video] thumbnail HTTP=%ld bytes=%d",http,*outn);
+ if(!allowed||rc||http!=200||*outn<4||*outn>1000000||!(*out)||(*out)[0]!=0xff||(*out)[1]!=0xd8){free(*out);*out=NULL;*outn=0;return -1;}
+ return 0;
+}
+
 static void roster_user(json_t *member){
  json_t *u=json_object_get(member,"user");const char *uid=str(u,"id");if(vf_id(uid))store_user_cache(uid,name(u),str(u,"avatar"));
 }

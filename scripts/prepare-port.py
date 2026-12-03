@@ -1160,3 +1160,32 @@ gp_replace('if(voice_incoming(incoming)){if(pressed&SCE_CTRL_TRIANGLE)',
 gp_replace('call_center_text(480,378,FS_SMALL,COL_TEXT_MUTED,TR("Microphone starts muted","Microfone inicia silenciado"),860);',
            'ui_rounded_rect(710,290,180,60,12,COL_ELEVATED);call_center_text(800,308,FS_SMALL,COL_WHITE,TR("Ignore (Square)","Ignorar (Quadrado)"),168);\n    call_center_text(480,378,FS_SMALL,COL_TEXT_MUTED,TR("Microphone starts muted","Microfone inicia silenciado"),860);')
 p.write_text(s)
+
+
+# Shared paginated participant/stream grid and bounded official thumbnails.
+p=Path("upstream/src/ui/browser.c")
+s=p.read_text()
+s='static void vf_grid_input(unsigned pressed);\nstatic void vf_grid_touch(int x,int y,bool tap);\n'+s
+gp_replace('voice_peer peers[12];int n=voice_peers(cid,peers,12),count=0,remote=0,have_self=0;','voice_peer peers[32];int n=voice_peers(cid,peers,32),count=0,remote=0,have_self=0;')
+a=s.index('static void draw_call_panel(void){')
+b=s.index('\n}',a)+2
+s=s[:a]+Path('src/call_grid.inc').read_text()+s[b:]
+a=s.index('    if(s_call_panel){',s.index('void browser_input(unsigned pressed, unsigned held, int ly)'))
+b=s.index('    if(s_pad_options){',a)
+s=s[:a]+'    if(s_call_panel){vf_grid_input(pressed);return;}\n'+s[b:]
+a=s.index('    if(s_call_panel){',s.index('void browser_touch(int x, int y, int dy, bool tap)'))
+b=s.index('    if(s_pad_options){',a)
+s=s[:a]+'    if(s_call_panel){vf_grid_touch(x,y,tap);return;}\n'+s[b:]
+# Reset control timer on every new expand, even if same channel.
+s=s.replace('s_call_panel=true;', 's_call_panel=true;vf_grid_wake();')
+s='static void vf_grid_wake(void);\n'+s
+p.write_text(s)
+p=Path("upstream/src/ui/imagecache.c")
+s=p.read_text()
+s='extern int vf_stream_preview_fetch(const char *,unsigned char **,int *);\n'+s
+gp_replace('if (!vf_media_url(url)) return NULL;', 'if (!url||strlen(url)>=IMG_URL_CAP||(strncmp(url,"vf-stream:",10)&&!vf_media_url(url))) return NULL;')
+gp_replace('static int fetch(const char *url, unsigned char **out, int *outn)\n{','static int fetch(const char *url, unsigned char **out, int *outn)\n{\n    if(!strncmp(url,"vf-stream:",10))return vf_stream_preview_fetch(url,out,outn);')
+# Limit thumbnail decode to the official 640px dimensions, and downsample RAM.
+gp_replace('    unsigned char *px = stbi_load_from_memory(bytes, nb, &w, &h, &comp, 4);','    int stream=!strncmp(e->url,"vf-stream:",10);if(stream&&(w>640||h>640))return 0;\n    unsigned char *px = stbi_load_from_memory(bytes, nb, &w, &h, &comp, 4);')
+gp_replace('    const int MAXD = 960;','    const int MAXD = stream?320:960;')
+p.write_text(s)

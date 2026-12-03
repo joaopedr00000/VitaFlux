@@ -48,6 +48,7 @@ jobs:
       - run: cc -std=c11 -Wall -Wextra -Werror -Isrc tests/test_video_360.c -o /tmp/test-video-360 && /tmp/test-video-360
       - run: cc -std=c11 -Wall -Wextra -Werror -Isrc tests/test_video_selection.c -o /tmp/test-video-selection && /tmp/test-video-selection
       - run: cc -std=c11 -Wall -Wextra -Werror -Isrc tests/test_video_payload.c -o /tmp/test-video-payload && /tmp/test-video-payload
+      - run: cc -std=c11 -Wall -Wextra -Werror -Isrc tests/test_call_grid.c -o /tmp/test-call-grid && /tmp/test-call-grid
       - run: cc -std=c11 -Wall -Wextra -Werror -Isrc tests/test_expressions.c -o /tmp/test-expressions && /tmp/test-expressions
       - run: cc -std=c11 -Wall -Wextra -Werror -Isrc tests/test_settings_rules.c -o /tmp/test-settings && /tmp/test-settings
       - run: cc -std=c11 -Wall -Wextra -Werror -Isrc tests/test_guild_panel.c -o /tmp/test-guild-panel && /tmp/test-guild-panel
