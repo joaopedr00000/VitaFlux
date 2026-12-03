@@ -1259,7 +1259,7 @@ static int vf_voice_drain(ws_client *w){
   vl_lock();json_t *out=NULL;
   char peer[129]="",uid[24]="";
   if(vl_epoch==epoch&&vl_mesh_granted&&(vl_state==VL_PROBE||vl_state==VL_SIGNAL_OK)&&vl_mesh_no&&vl_mesh_member(peer,uid)==1&&!strcmp(peer,vl_mesh_peer)&&!strcmp(uid,vl_mesh_uid)){out=vl_mesh_out[0];memmove(vl_mesh_out,vl_mesh_out+1,(--vl_mesh_no)*sizeof *vl_mesh_out);}
-  vl_unlock();if(!out)break;if(ws_json(w,out)<0)return -1;
+  vl_unlock();if(!out)break;int sent=ws_json(w,out);console_logf("[p2p] gateway signal send rc=%d",sent);if(sent<0)return -1;
  }}
  if(cmd==2){
   vf_native_voice_mute(1);vf_native_voice_deafen(1);

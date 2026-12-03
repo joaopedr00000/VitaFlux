@@ -45,13 +45,13 @@
 static int watching,wanted,active,device,session,cam_stop,cam_track=-1;
 static unsigned epoch,rx_frames,rx_drops,tx_frames,rx_identity,rx_last_output_ms,rx_decoded,rx_presented,rx_decode_errors,rx_mailbox_replaced;
 static int modal_visible,grid_visible;
-static unsigned quality=240,manual_until_ms;
+static unsigned quality=240,manual_until_ms,avc_fps_limit=30;
 static int cap_core3;
 void vf_video_cap_init(void){cap_core3=vf_cap_probe();console_logf("[cap] cpu3 available=%d",cap_core3);}
 static int rx_codec;
 static int stream_gain=100;
 unsigned vf_video_quality(void){unsigned q=L(&quality);int c=L(&rx_codec);return c!=VF_CODEC_H264&&q>360?360:q;}
-unsigned vf_video_fps(void){unsigned q=L(&quality);return q<=144?5:q<=240?10:q<=360?15:30;}
+unsigned vf_video_fps(void){unsigned q=L(&quality);return q<=144?5:q<=240?10:q<=360?15:L(&avc_fps_limit);}
 int vf_video_stream_gain(void){return L(&stream_gain);}
 static vf_video_list roster;
 static SceUID mux=-1,cam_thread=-1;
@@ -149,7 +149,7 @@ static int select_video(const char *sid){
  stop_rx_locked();
  if(sid&&L(&session)&&vf_video_list_select(&roster,sid)){
   assembler=calloc(1,sizeof *assembler);pending=malloc((size_t)VF_AU_MAX*VF_VIDEO_QUEUE);
-  if(assembler&&pending&&soft_start_locked()){S(&manual_until_ms,0);S(&rx_decoded,0);S(&rx_presented,0);S(&rx_decode_errors,0);S(&rx_mailbox_replaced,0);S(&rx_packets,0);S(&rx_frames,0);S(&rx_drops,0);vp9_queue_overflow=vp9_wait_key=vp9_bad_rtp=vp9_reordered_loss=vp9_rtx=0;avc_overflow=avc_wait_key=avc_bad_rtp=avc_param_missing=0;S(&avc_inputs,0);S(&avc_no_output,0);S(&avc_opens,0);S(&quality,240);S(&watching,1);ok=1;if(preview&&!L(&grid_visible))drop_preview_locked();}
+  if(assembler&&pending&&soft_start_locked()){S(&manual_until_ms,0);S(&avc_fps_limit,30);S(&rx_decoded,0);S(&rx_presented,0);S(&rx_decode_errors,0);S(&rx_mailbox_replaced,0);S(&rx_packets,0);S(&rx_frames,0);S(&rx_drops,0);vp9_queue_overflow=vp9_wait_key=vp9_bad_rtp=vp9_reordered_loss=vp9_rtx=0;avc_overflow=avc_wait_key=avc_bad_rtp=avc_param_missing=0;S(&avc_inputs,0);S(&avc_no_output,0);S(&avc_opens,0);S(&quality,240);S(&watching,1);ok=1;if(preview&&!L(&grid_visible))drop_preview_locked();}
   else stop_rx_locked();
  }
  unlock_video();return ok;
@@ -317,7 +317,7 @@ static void *phys(unsigned size,SceUID *id){
  if(!size||size>64u*1024u*1024u)return NULL;
  size=(size+0xfffffu)&~0xfffffu;*id=sceKernelAllocMemBlock("vf_avc",SCE_KERNEL_MEMBLOCK_TYPE_USER_MAIN_PHYCONT_NC_RW,size,NULL);void *p=NULL;if(*id>=0&&sceKernelGetMemBlockBase(*id,&p)>=0)return p;return NULL;
 }
-typedef struct {SceAvcdecCtrl ctrl;SceUID fb,ob;void *out;int lib,dec;vita2d_texture *tex;int w,h,nv12,bt709,nv12_failed;vf_sps_size source;unsigned long long last_show;vpx_codec_ctx_t vp;int vp_open;vf_vp9_refs vp9_refs;unsigned vp9_frames,vp9_slow;uint64_t vp9_total;vf_cap_worker cap;} decoder;
+typedef struct {SceAvcdecCtrl ctrl;SceUID fb,ob;void *out;int lib,dec;vita2d_texture *tex;int w,h,nv12,bt709,nv12_failed;vf_sps_size source;unsigned long long last_show;unsigned avc_slow_copy,avc_copy_count;vpx_codec_ctx_t vp;int vp_open;vf_vp9_refs vp9_refs;unsigned vp9_frames,vp9_slow;uint64_t vp9_total;vf_cap_worker cap;} decoder;
 static void decoder_free_tex(decoder *d){if(d->tex){if(d->nv12)vf_nv12_free(d->tex);else vita2d_free_texture(d->tex);}d->tex=NULL;d->nv12=0;}
 static void decoder_draw(decoder *d,float x,float y,float scale){if(d->nv12)vf_nv12_draw(d->tex,d->w,d->h,d->bt709,x,y,scale);else vita2d_draw_texture_scale(d->tex,x,y,scale,scale);}
 static void avc_release(decoder *d){
@@ -352,6 +352,7 @@ static int avc_frame(decoder *d,unsigned char *au,size_t n,unsigned g,unsigned i
  SceAvcdecPicture pic={0};pic.size=sizeof pic;pic.frame.pixelType=SCE_AVCDEC_PIXELFORMAT_RGBA8888;pic.frame.framePitch=d->source.coded_w;pic.frame.frameWidth=d->source.coded_w;pic.frame.frameHeight=d->source.coded_h;pic.frame.opt.rgba.alpha=255;pic.frame.pPicture[0]=d->out;
  SceAvcdecPicture *pp=&pic;SceAvcdecArrayPicture arr={0};arr.numOfElm=1;arr.pPicture=&pp;
  if(id==L(&rx_identity))__atomic_add_fetch(&avc_inputs,1,__ATOMIC_RELAXED);
+ uint64_t decode_begin=sceKernelGetProcessTimeWide();
  int rc=sceAvcdecDecode(&d->ctrl,&a,&arr);if(rc<0)return rc;if(!arr.numOfOutput){if(id==L(&rx_identity))__atomic_add_fetch(&avc_no_output,1,__ATOMIC_RELAXED);return 0;}
  __atomic_add_fetch(&rx_decoded,1,__ATOMIC_RELAXED);
  unsigned sw=d->source.w,sh=d->source.h,pitch=pic.frame.framePitch,w,h;
@@ -360,7 +361,17 @@ static int avc_frame(decoder *d,unsigned char *au,size_t n,unsigned g,unsigned i
  if(d->last_show&&now-d->last_show<1000000ull/vf_video_fps())return 0;
  unsigned char *p=malloc((size_t)w*h*4);if(!p)return 0;
  const unsigned char *src=(const unsigned char*)d->out+((size_t)d->source.top*pitch+d->source.left)*4;
- vf_rgba_fit(p,w*4,w,h,src,pitch*4,sw,sh);d->last_show=now;
+ uint64_t copy_begin=sceKernelGetProcessTimeWide();
+ uint8_t scratch[VF_SOURCE_W*4];
+ vf_rgba_fit_cached(p,w*4,w,h,src,pitch*4,sw,sh,scratch,sizeof scratch);
+ unsigned copy_us=(unsigned)(sceKernelGetProcessTimeWide()-copy_begin),total_us=(unsigned)(sceKernelGetProcessTimeWide()-decode_begin);
+ d->avc_copy_count++;
+ if(d->avc_copy_count==1||d->avc_copy_count%60==0)console_logf("[video] AVC stages decode_us=%u scale_us=%u output=%ux%u",(unsigned)(copy_begin-decode_begin),copy_us,w,h);
+ if(id==L(&rx_identity)&&vf_video_quality()==480&&L(&avc_fps_limit)==30){
+  if(total_us>33333)d->avc_slow_copy++;else d->avc_slow_copy=0;
+  if(d->avc_slow_copy>=3){S(&avc_fps_limit,15);console_logf("[video] AVC adaptive fps=15 total_us=%u",total_us);}
+ }else d->avc_slow_copy=0;
+ d->last_show=now;
  return mailbox_put(p,w,h,g,id,VF_CODEC_H264,0,0);
 }
 /* Worker owns codec state; render thread owns textures. */
@@ -583,8 +594,8 @@ static void video_modal(const char *initial_uid,const char *initial_sid){
    select_video(NULL);focus_sid[0]=0;focused=0;decoder_close(&d);blocked=0;memset(&source,0,sizeof source);
   }
   if(focused){
-   if(press&SCE_CTRL_LTRIGGER){S(&quality,L(&quality)>240?240:144);quality_at=sceKernelGetProcessTimeWide();S(&manual_until_ms,(unsigned)(quality_at/1000)+15000);console_logf("[video] manual quality=%u fps=%u",vf_video_quality(),vf_video_fps());drop_sample=L(&rx_drops);}
-   if(press&SCE_CTRL_RTRIGGER){S(&quality,L(&quality)<240?240:L(&rx_codec)==VF_CODEC_H264?480:360);quality_at=sceKernelGetProcessTimeWide();S(&manual_until_ms,(unsigned)(quality_at/1000)+15000);console_logf("[video] manual quality=%u fps=%u",vf_video_quality(),vf_video_fps());drop_sample=L(&rx_drops);}
+   if(press&SCE_CTRL_LTRIGGER){S(&quality,L(&quality)>360?360:L(&quality)>240?240:144);quality_at=sceKernelGetProcessTimeWide();S(&manual_until_ms,(unsigned)(quality_at/1000)+15000);console_logf("[video] manual quality=%u fps=%u",vf_video_quality(),vf_video_fps());drop_sample=L(&rx_drops);}
+   if(press&SCE_CTRL_RTRIGGER){unsigned q=L(&quality);if(q>=360&&L(&rx_codec)==VF_CODEC_H264){S(&avc_fps_limit,30);S(&quality,480);}else S(&quality,q<240?240:360);quality_at=sceKernelGetProcessTimeWide();S(&manual_until_ms,(unsigned)(quality_at/1000)+15000);console_logf("[video] manual quality=%u fps=%u",vf_video_quality(),vf_video_fps());drop_sample=L(&rx_drops);}
    if(press&SCE_CTRL_UP){int v=L(&stream_gain);S(&stream_gain,v<190?v+10:200);}
    if(press&SCE_CTRL_DOWN){int v=L(&stream_gain);S(&stream_gain,v>10?v-10:0);}
    if(sceKernelGetProcessTimeWide()-quality_at>=5000000ull&&(int32_t)((unsigned)(sceKernelGetProcessTimeWide()/1000)-L(&manual_until_ms))>=0){unsigned drops=L(&rx_drops);if(drops>=drop_sample&&drops-drop_sample>=12){unsigned q=L(&quality);S(&quality,q>360?360:q>240?240:144);}drop_sample=drops;quality_at=sceKernelGetProcessTimeWide();}

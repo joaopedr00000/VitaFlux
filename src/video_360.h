@@ -94,3 +94,16 @@ static inline void vf_rgba_fit(uint8_t *dst,unsigned ds,unsigned dw,unsigned dh,
   for(unsigned x=0;x<dw;x++){memcpy(d+x*4,row+sy*4,4);sy+=step;rem+=rest;if(rem>=dw){rem-=dw;sy++;}}
  }
 }
+
+/* The hardware decoder writes uncached physical memory. Read each selected
+ * source row sequentially into cached scratch before gathering pixels. */
+static inline void vf_rgba_fit_cached(uint8_t *dst,unsigned ds,unsigned dw,unsigned dh,const uint8_t *src,unsigned ss,unsigned sw,unsigned sh,uint8_t *scratch,size_t capacity){
+ if(!dw||!dh||!sw||!sh)return;
+ if(dw==sw||!scratch||capacity<(size_t)sw*4){vf_rgba_fit(dst,ds,dw,dh,src,ss,sw,sh);return;}
+ unsigned step=sw/dw,rest=sw%dw;
+ for(unsigned y=0;y<dh;y++){
+  memcpy(scratch,src+(size_t)(y*sh/dh)*ss,(size_t)sw*4);
+  uint8_t *d=dst+(size_t)y*ds;unsigned sx=0,rem=0;
+  for(unsigned x=0;x<dw;x++){memcpy(d+x*4,scratch+sx*4,4);sx+=step;rem+=rest;if(rem>=dw){rem-=dw;sx++;}}
+ }
+}

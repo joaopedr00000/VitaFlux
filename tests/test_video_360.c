@@ -30,5 +30,10 @@ int main(void){
  uint8_t odd[7*5*4],scaled[3*3*4];for(unsigned i=0;i<sizeof odd;i++)odd[i]=(uint8_t)i;
  vf_rgba_fit(scaled,12,3,3,odd,28,7,5);
  for(unsigned y=0;y<3;y++)for(unsigned x=0;x<3;x++)assert(!memcmp(scaled+(y*3+x)*4,odd+((y*5/3)*7+x*7/3)*4,4));
+ uint8_t cached[3*3*4],scratch[7*4];
+ vf_rgba_fit_cached(cached,12,3,3,odd,28,7,5,scratch,sizeof scratch);
+ assert(!memcmp(cached,scaled,sizeof cached));
+ vf_rgba_fit_cached(cached,12,3,3,odd,28,7,5,scratch,1);
+ assert(!memcmp(cached,scaled,sizeof cached));
  return 0;
 }

@@ -42,7 +42,7 @@ int vf_native_mesh_run(const vf_mesh_io *io,const char *self,const char *peer,co
  call *c=calloc(1,sizeof *c);if(!c)return -1;
  int tr[4]={-1,-1,-1,-1},result=-6,offer=vf_mesh_offerer(self,peer),remote=0,requested=0;
  json_int_t gen=0,version=1,want_version=0,tracks_version=0,remote_want_version=0,remote_ice_gen[EVENT_MAX]={0};
- char *local_offer=NULL;int resend=0;unsigned ice_sent=0,ice_received=0;int pair_reported=0;
+ char *local_offer=NULL;int resend=0;unsigned long long retry_at=0;unsigned ice_sent=0,ice_received=0;int pair_reported=0;
  char remote_sid[160],local_sid[160];snprintf(remote_sid,sizeof remote_sid,"TR_%s_microphone",peer);snprintf(local_sid,sizeof local_sid,"TR_%s_microphone",self);
  c->mesh=1;SAVE(&c->mesh_want,0);c->pc[0]=c->pc[1]=c->track=c->tx=c->rx=c->video_track=-1;c->mux=sceKernelCreateMutex("vf_mesh",0,0,NULL);if(c->mux<0){free(c);return -1;}
  SAVE(&media_ready,0);SAVE(&muted,1);SAVE(&deafened,1);SAVE(&ptt,0);SAVE(&received,0);SAVE(&signal_rtt,-1);peer_reset();rtcInitLogger(RTC_LOG_NONE,NULL);
@@ -89,7 +89,7 @@ int vf_native_mesh_run(const vf_mesh_io *io,const char *self,const char *peer,co
      }
     }
    }else if(!strcmp(t,"need-offer")&&offer&&!remote&&!json_is_true(json_object_get(j,"restart"))){
-    if(local_offer&&resend<2){resend++;ok=mesh_send(io,json_pack("{s:s,s:I,s:s}","t","offer","g",gen,"sdp",local_offer));}
+    if(local_offer&&resend<3){retry_at=now();}
    }else if(!strcmp(t,"tracks")){
     json_int_t v=json_integer_value(json_object_get(j,"v"));if(v>tracks_version){tracks_version=v;int wanted=0;size_t q;json_t *track;
      json_array_foreach(json_object_get(j,"tracks"),q,track){const char *sid=json_string_value(json_object_get(track,"sid")),*src=json_string_value(json_object_get(track,"src"));if(sid&&src&&!strcmp(sid,remote_sid)&&!strcmp(src,"microphone"))wanted=1;}
@@ -106,6 +106,17 @@ int vf_native_mesh_run(const vf_mesh_io *io,const char *self,const char *peer,co
    if(e.field==1&&!local_offer){size_t bytes=strlen(e.sdp)+1;local_offer=malloc(bytes);if(local_offer)memcpy(local_offer,e.sdp,bytes);}
    json_t *out=e.field==3?json_pack("{s:s,s:I,s:{s:s,s:s}}","t","ice","g",gen,"c","candidate",e.cand,"sdpMid",e.mid):json_pack("{s:s,s:I,s:s}","t",e.field==1?"offer":"answer","g",gen,"sdp",e.sdp);
    int ok=mesh_send(io,out);if(ok&&e.field==3)ice_sent++;clear_event(&e);if(!ok){SAVE(&c->overflow,1);break;}
+  }
+  /* A need-offer can arrive before the initial local SDP callback. Retry
+   * the same generation at bounded intervals; do not create glare. */
+  if(!remote&&resend<3&&now()>=retry_at){
+   if(offer&&local_offer){
+    if(!retry_at)retry_at=now()+2500;
+    else {resend++;retry_at=now()+2500;if(!mesh_send(io,json_pack("{s:s,s:I,s:s}","t","offer","g",gen,"sdp",local_offer))){SAVE(&c->overflow,1);break;}console_logf("[p2p] SDP retry role=%d attempt=%d",offer,resend);}
+   }else if(!offer){
+    if(!retry_at)retry_at=now()+2500;
+    else{resend++;retry_at=now()+2500;if(!mesh_send(io,json_pack("{s:s,s:i}","t","need-offer","g",0))){SAVE(&c->overflow,1);break;}console_logf("[p2p] SDP retry role=%d attempt=%d",offer,resend);}
+   }
   }
   if(remote&&!pair_reported){
    char local[512]={0},other[512]={0};

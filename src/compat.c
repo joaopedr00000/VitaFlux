@@ -105,6 +105,7 @@ static void append_locked(const char *line,unsigned n){
 static void emit(const char *fmt,va_list ap){
  if(vf_log_health()<0)return;
  static const char *const safe[]={
+ "[video] AVC stages decode_us=%u scale_us=%u output=%ux%u","[video] AVC adaptive fps=15 total_us=%u","[p2p] SDP retry role=%d attempt=%d","[p2p] gateway signal send rc=%d",
  "[video] AVC inputs=%u no_output=%u opens=%u","[p2p] signal tx type=%d ok=%d","[p2p] role offerer=%d stun_count=%u","[p2p] signal rx type=%d","[p2p] candidate apply rc=%d","[p2p] selected ICE pair present=1","[p2p] negotiation remote_sdp=%d ice_tx=%u ice_rx=%u selected_pair=%d",
  "[p2p] refusal consent=%d unavailable=%d","[p2p] incoming consent choice restored","[video] AVC recovery bad_rtp=%u overflow=%u waiting_key=%u missing_params=%u","[video] camera affinity=%u",
  "[video] VP9 row_mt=%d loop_filter_opt=%d","[video] REMB requested_bps=%u rc=%d",
