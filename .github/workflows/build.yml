@@ -132,6 +132,7 @@ jobs:
           (cd build && sha256sum VitaFlux.vpk > VitaFlux.vpk.sha256)
       - name: Validate VP9 Lab
         run: |
+          python3 scripts/validate-vpk-pair.py
           unzip -t build/VitaFlux-VP9-Lab.vpk
           for p in motion360.ivf detail360.ivf fallback240.ivf SHA256SUMS; do unzip -p build/VitaFlux-VP9-Lab.vpk "data/lab/$p" | cmp - "assets/generated/vp9-lab/$p"; done
           (cd build && sha256sum VitaFlux-VP9-Lab.vpk > VitaFlux-VP9-Lab.vpk.sha256)

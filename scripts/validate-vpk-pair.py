@@ -1,0 +1,43 @@
+#!/usr/bin/env python3
+"""Validate independent package identities and payloads after VitaSDK packaging."""
+import struct
+from pathlib import Path
+from zipfile import ZipFile
+
+def check(condition, message):
+    if not condition:
+        raise SystemExit(message)
+
+def sfo_strings(blob):
+    check(len(blob) >= 20 and blob[:4] == b"\0PSF", "Invalid SFO header")
+    keys, data, count = struct.unpack_from("<III", blob, 8)
+    check(20 + count * 16 <= keys <= data <= len(blob), "Invalid SFO offsets")
+    result = {}
+    for i in range(count):
+        ko, fmt, length, maximum, off = struct.unpack_from("<HHIII", blob, 20 + i * 16)
+        check(keys + ko < data and data + off + length <= len(blob) and length <= maximum, "Invalid SFO entry")
+        end = blob.find(b"\0", keys + ko, data)
+        check(end >= 0, "Invalid SFO key")
+        if fmt == 0x0204:
+            result[blob[keys + ko:end].decode()] = blob[data + off:data + off + length].rstrip(b"\0").decode()
+    return result
+
+def validate(path, titleid, version, eboot, lab):
+    with ZipFile(path) as z:
+        names = z.namelist()
+        check(len(names) == len(set(names)), f"{path}: duplicate paths")
+        check(z.testzip() is None, f"{path}: CRC failure")
+        meta = sfo_strings(z.read("sce_sys/param.sfo"))
+        check(meta.get("TITLE_ID") == titleid, f"{path}: wrong TITLE_ID {meta.get('TITLE_ID')}")
+        check(meta.get("APP_VER") == version, f"{path}: wrong APP_VER {meta.get('APP_VER')}")
+        check(z.read("eboot.bin") == eboot.read_bytes(), f"{path}: wrong executable")
+        for license_file in ("libvpx-LICENSE.txt", "libvpx-PATENTS.txt"):
+            check(z.read("data/licenses/" + license_file) == Path("assets/licenses", license_file).read_bytes(), f"{path}: missing or wrong license")
+        clips = {"data/lab/" + x for x in ("motion360.ivf", "detail360.ivf", "fallback240.ivf", "SHA256SUMS")}
+        check((clips <= set(names)) if lab else not (clips & set(names)), f"{path}: wrong lab resources")
+        if lab:
+            check("data/icons/phosphor.bin" not in names and "data/cacert.pem" not in names, f"{path}: unexpected client resources")
+        print(f"{path}: {titleid} {version}; {len(names)} unique entries; executable verified")
+
+validate(Path("build/VitaFlux.vpk"), "VFLX00001", "01.41", Path("build/eboot.bin"), False)
+validate(Path("build/VitaFlux-VP9-Lab.vpk"), "VFLABVP09", "00.01", Path("build/vp9_lab_eboot.bin"), True)

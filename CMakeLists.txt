@@ -35,8 +35,17 @@ target_compile_options(vitaflux PRIVATE -O2 -Wall -fno-pic -fno-pie)
 target_link_options(vitaflux PRIVATE "-Wl,--defsym=__sce_headroom=0x4000" "-Wl,--wrap=pthread_create" "-Wl,-u,pthread_cancel" "-Wl,-u,pthread_once")
 set_target_properties(vitaflux PROPERTIES LINKER_LANGUAGE CXX)
 target_link_libraries(vitaflux PRIVATE -Wl,--start-group jansson datachannel-static usrsctp juice-static srtp2 mbedtls mbedx509 mbedcrypto vita2d freetype png jpeg webpdemux webp opus vpx z bz2 SceNet_stub SceNetCtl_stub SceLibKernel_stub SceKernelThreadMgr_stub SceKernelModulemgr_stub SceSysmodule_stub SceProcessmgr_stub SceIofilemgr_stub SceRtc_stub SceCommonDialog_stub SceIme_stub SceDisplay_stub SceGxm_stub SceCtrl_stub ScePgf_stub ScePvf_stub SceAppMgr_stub SceAppUtil_stub SceSysmem_stub SceTouch_stub SceClipboard_stub SceKernelDmacMgr_stub SceVideodec_stub SceCodecEngine_stub SceAudiodec_stub SceAudio_stub SceAudioIn_stub SceCamera_stub ScePower_stub m -Wl,--whole-archive pthread -Wl,--no-whole-archive -Wl,--end-group)
+# VitaSDK's vita_create_vpk is a macro: its flags and resource list persist
+# in the caller's scope. Give each package a clean function scope to avoid
+# duplicate files and accumulated TITLE_ID / APP_VER arguments.
+function(vf_create_vpk target titleid eboot)
+ set(resources "")
+ set(VITA_PACK_VPK_FLAGS "")
+ set(VITA_MKSFOEX_FLAGS "")
+ vita_create_vpk(${target} ${titleid} ${eboot} ${ARGN})
+endfunction()
 vita_create_self(eboot.bin vitaflux)
-vita_create_vpk(VitaFlux.vpk ${VF_TITLEID} eboot.bin VERSION "${VF_APP_VERSION}" NAME "${VF_PACKAGE_NAME}"
+vf_create_vpk(VitaFlux.vpk ${VF_TITLEID} eboot.bin VERSION "${VF_APP_VERSION}" NAME "${VF_PACKAGE_NAME}"
  FILE sce_sys/icon0.png sce_sys/icon0.png
  FILE sce_sys/pic0.png sce_sys/pic0.png
  FILE sce_sys/livearea/contents/bg.png sce_sys/livearea/contents/bg.png
@@ -107,7 +116,7 @@ if(EXISTS "${VP9_LAB_ASSETS}/motion360.ivf" AND EXISTS "${VP9_LAB_ASSETS}/detail
  target_link_options(vp9_lab PRIVATE "-Wl,--defsym=__sce_headroom=0x4000")
  target_link_libraries(vp9_lab PRIVATE -Wl,--start-group vpx vita2d freetype png jpeg z m SceLibKernel_stub SceKernelThreadMgr_stub SceSysmem_stub SceIofilemgr_stub SceDisplay_stub SceCtrl_stub SceGxm_stub ScePgf_stub ScePvf_stub SceRtc_stub SceProcessmgr_stub ScePower_stub SceSysmodule_stub SceAppMgr_stub SceCommonDialog_stub -Wl,--whole-archive pthread -Wl,--no-whole-archive -Wl,--end-group)
  vita_create_self(vp9_lab_eboot.bin vp9_lab)
- vita_create_vpk(VitaFlux-VP9-Lab.vpk VFLABVP09 vp9_lab_eboot.bin VERSION "00.01" NAME "VitaFlux VP9 Lab"
+ vf_create_vpk(VitaFlux-VP9-Lab.vpk VFLABVP09 vp9_lab_eboot.bin VERSION "00.01" NAME "VitaFlux VP9 Lab"
   FILE ${VP9_LAB_ASSETS}/motion360.ivf data/lab/motion360.ivf
   FILE ${VP9_LAB_ASSETS}/detail360.ivf data/lab/detail360.ivf
   FILE ${VP9_LAB_ASSETS}/fallback240.ivf data/lab/fallback240.ivf
