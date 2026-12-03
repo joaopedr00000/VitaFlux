@@ -134,12 +134,13 @@ jobs:
       - name: Validate VP9 Lab
         run: |
           python3 scripts/validate-vpk-pair.py
+          strings build/vp9_lab | grep -F "VitaFlux VP9 Lab 0.3 build=${GITHUB_SHA:0:12}"
           unzip -t build/VitaFlux-VP9-Lab.vpk
           for p in motion360.ivf detail360.ivf fallback240.ivf SHA256SUMS; do unzip -p build/VitaFlux-VP9-Lab.vpk "data/lab/$p" | cmp - "assets/generated/vp9-lab/$p"; done
           (cd build && sha256sum VitaFlux-VP9-Lab.vpk > VitaFlux-VP9-Lab.vpk.sha256)
       - uses: actions/upload-artifact@v4
         with:
-          name: VitaFlux-VP9-Lab-0.2-${{ github.run_number }}
+          name: VitaFlux-VP9-Lab-0.3-${{ github.run_number }}
           path: |
             build/VitaFlux-VP9-Lab.vpk
             build/VitaFlux-VP9-Lab.vpk.sha256

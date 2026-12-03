@@ -15,17 +15,41 @@
 #include <psp2/kernel/threadmgr.h>
 #include <psp2/ctrl.h>
 #include <psp2/io/stat.h>
+#include <psp2/io/fcntl.h>
 #include <psp2/power.h>
 #include <vita2d.h>
 #include "cap_cpu.h"
 #include "video_nv12_vita.h"
+#ifndef VF_BUILD_ID
+#define VF_BUILD_ID "unknown"
+#endif
+#define LAB_ID "VitaFlux VP9 Lab 0.3"
 static vita2d_pgf *font;
+static char report_path[96];
+static const char *report_root="ux0:data/VFVP9-03";
+/* Reserve a new directory, never truncate an earlier run. */
+static int reserve_report(void){
+ sceIoMkdir("ux0:data",0777);sceIoMkdir(report_root,0777);
+ for(unsigned i=1;i<=9999;i++){
+  char dir[64];SceIoStat st={0};snprintf(dir,sizeof dir,"%s/run-%04u",report_root,i);
+  if(sceIoMkdir(dir,0777)>=0){snprintf(report_path,sizeof report_path,"%s/vp9-03-%04u.txt",dir,i);return 1;}
+  if(sceIoGetstat(dir,&st)<0)return 0;
+ }
+ return 0;
+}
+static int verify_report(const char *footer){
+ FILE *f=fopen(report_path,"r");if(!f)return 0;
+ char line[1024];int ok=fgets(line,sizeof line,f)!=NULL&&strstr(line,LAB_ID " build=" VF_BUILD_ID)!=NULL;
+ if(footer&&ok){int found=0;while(fgets(line,sizeof line,f))if(!strcmp(line,footer))found=1;ok=found&&!ferror(f);}
+ if(fclose(f)!=0)ok=0;return ok;
+}
 static uint64_t tick(void){return sceKernelGetProcessTimeWide();}
 static int cancel(void){SceCtrlData p={0};sceCtrlPeekBufferPositive(0,&p,1);return !!(p.buttons&SCE_CTRL_CIRCLE);}
 static int free_user(void){SceKernelFreeMemorySizeInfo i={.size=sizeof i};return sceKernelGetFreeMemorySize(&i)<0?-1:i.size_user;}
 static void screen(const char *a,const char *b,const char *c){
  vita2d_start_drawing();vita2d_clear_screen();
- if(font){vita2d_pgf_draw_text(font,32,70,RGBA8(255,255,255,255),1.4f,"VitaFlux VP9 Lab 0.2");vita2d_pgf_draw_text(font,32,150,RGBA8(230,230,230,255),1.0f,a);vita2d_pgf_draw_text(font,32,215,RGBA8(230,230,230,255),1.0f,b);vita2d_pgf_draw_text(font,32,280,RGBA8(230,230,230,255),1.0f,c);}
+ if(font){vita2d_pgf_draw_text(font,32,70,RGBA8(255,255,255,255),1.4f,LAB_ID " | " VF_BUILD_ID);vita2d_pgf_draw_text(font,32,150,RGBA8(230,230,230,255),1.0f,a);vita2d_pgf_draw_text(font,32,215,RGBA8(230,230,230,255),1.0f,b);vita2d_pgf_draw_text(font,32,280,RGBA8(230,230,230,255),1.0f,c);}
+ if(font&&report_path[0])vita2d_pgf_draw_text(font,32,365,RGBA8(170,220,255,255),0.95f,report_path);
  vita2d_end_drawing();vita2d_swap_buffers();
 }
 #else
@@ -34,6 +58,14 @@ static uint64_t tick(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);r
 static int cancel(void){return 0;}
 static int free_user(void){return -1;}
 #endif
+/* Check stdio AND storage sync; stop rather than silently losing a run. */
+static int log_sync(FILE *log){
+ if(fflush(log)!=0||ferror(log))return 0;
+#ifdef VF_LAB_VITA
+ if(sceIoSync("ux0:",0)<0)return 0;
+#endif
+ return 1;
+}
 #define COUNT 120
 static unsigned le16(const uint8_t *p){return p[0]|((unsigned)p[1]<<8);}
 static uint32_t le32(const uint8_t *p){return p[0]|((uint32_t)p[1]<<8)|((uint32_t)p[2]<<16)|((uint32_t)p[3]<<24);}
@@ -77,6 +109,8 @@ static void rgb565(uint8_t *out,const vpx_image_t *im){
 /* Read one IVF frame outside the timed interval. Includes guard, decode,
  * output validation and optional conversion. Does not claim GPU FPS. */
 static int trial(FILE *log,const char *path,const char *name,unsigned threads,unsigned mode,int mhz,int core3){
+ fprintf(log,"begin clip=%s threads=%u mode=%s clock=%d cpu3_worker=%d\n",name,threads,modes[mode],mhz,core3);
+ if(!log_sync(log))return -2;
  FILE *in=fopen(path,"rb");uint8_t head[32],fh[12];
  unsigned char *buf=NULL,*rgba=NULL;vf_h264_au *au=NULL;vf_reorder *reorder=NULL;uint16_t seq=65520;vpx_codec_ctx_t dec={0};int opened=0,errors=0,aborted=0;
  unsigned w=0,h=0,frames=0,output=0,slow=0;uint64_t dt[COUNT],sum=0,decode_sum=0,conv_sum=0,max=0;uint32_t hash=0;int free_start=free_user(),min_free=free_start;vf_vp9_refs refs={0};
@@ -147,53 +181,65 @@ done:
  double fps=sum?(double)output*1000000.0/(double)sum:0;
  const char *status=aborted?"ABORT":errors||frames!=COUNT||output!=COUNT?"FAIL":p95<=66667&&fps>=15?"PASS":"SLOW";
  fprintf(log,"clip=%s res=%ux%u threads=%u mode=%s clock=%d cpu3_worker=%d frames=%u output=%u errors=%d mean_us=%" PRIu64 " decode_us=%" PRIu64 " convert_us=%" PRIu64 " p95_us=%u max_us=%" PRIu64 " over_budget=%u fps=%.2f free_start=%d free_min=%d checksum=%08x result=%s\n",name,w,h,threads,modes[mode],mhz,core3,frames,output,errors,frames?sum/frames:0,frames?decode_sum/frames:0,frames?conv_sum/frames:0,p95,max,slow,fps,free_start,min_free,hash,status);
- fflush(log);
+ if(!log_sync(log))return -2;
  return aborted?-1:errors||frames!=COUNT||output!=COUNT?1:0;
 }
 #ifdef VF_LAB_VITA
 int main(void){
- const char *dir="ux0:data/VitaFlux-VP9-Lab",*report="ux0:data/VitaFlux-VP9-Lab/report.txt";
- sceIoMkdir("ux0:data",0777);sceIoMkdir(dir,0777);
  sceKernelChangeThreadCpuAffinityMask(sceKernelGetThreadId(),SCE_KERNEL_CPU_MASK_USER_0);
  int cap=vf_cap_probe();
  vita2d_init();vita2d_set_clear_color(RGBA8(9,10,12,255));font=vita2d_load_default_pgf();
- screen("X: benchmark | Triangle: add 333/444 MHz","Square: 30-minute NV12 + RTP stress loop",cap?"CPU3 detected: extra matched tests. Circle: exit.":"CPU3 unavailable. Circle: exit.");
- int extra=0,stress=0;for(;;){SceCtrlData p={0};sceCtrlPeekBufferPositive(0,&p,1);if(p.buttons&SCE_CTRL_CIRCLE)goto exit;if(p.buttons&(SCE_CTRL_CROSS|SCE_CTRL_TRIANGLE|SCE_CTRL_SQUARE)){extra=!!(p.buttons&SCE_CTRL_TRIANGLE);stress=!!(p.buttons&SCE_CTRL_SQUARE);break;}sceKernelDelayThread(20000);}
- FILE *log=fopen(report,"w");
- if(!log){screen("Cannot open report.txt","Check free storage","Circle: exit");while(!cancel())sceKernelDelayThread(20000);goto exit;}
- int orig=scePowerGetArmClockFrequency(),abort=0,fail=0;
- fprintf(log,"VitaFlux VP9 Lab 0.2 | libvpx=%s | target=360p15 budget_us=66667 | original_clock=%d cpu3_available=%d\n",vpx_codec_version_str(),orig,cap);fprintf(log,"neon_conversion=%d libvpx_config=%s\n",VF_YUV_NEON,vpx_codec_build_config());fflush(log);
+ screen("START: quick check | X: full benchmark","Triangle: extra clocks | Square: stress", "New report per run. Circle: exit.");
+ int extra=0,stress=0,quick=0;for(;;){SceCtrlData p={0};sceCtrlPeekBufferPositive(0,&p,1);if(p.buttons&SCE_CTRL_CIRCLE)goto exit;if(p.buttons&(SCE_CTRL_CROSS|SCE_CTRL_TRIANGLE|SCE_CTRL_SQUARE|SCE_CTRL_START)){extra=!!(p.buttons&SCE_CTRL_TRIANGLE);stress=!!(p.buttons&SCE_CTRL_SQUARE);quick=!!(p.buttons&SCE_CTRL_START);break;}sceKernelDelayThread(20000);}
+ if(!reserve_report()){screen("Cannot reserve a new report","Check ux0:data/VFVP9-03 and storage","No benchmark started. Circle: exit.");while(!cancel())sceKernelDelayThread(20000);goto exit;}
+ FILE *log=fopen(report_path,"w");
+ if(!log){screen("Cannot open new report","Check free storage","No benchmark started. Circle: exit.");while(!cancel())sceKernelDelayThread(20000);goto exit;}
+ int orig=scePowerGetArmClockFrequency(),abort=0,fail=0,io_fail=0;
+ fprintf(log,LAB_ID " build=" VF_BUILD_ID " | libvpx=%s | target=360p15 budget_us=66667 | original_clock=%d cpu3_available=%d\n",vpx_codec_version_str(),orig,cap);
+ fprintf(log,"report=%s mode=%s neon_conversion=%d libvpx_config=%s\n",report_path,stress?"stress":quick?"quick":extra?"clocks":"full",VF_YUV_NEON,vpx_codec_build_config());
+ if(!log_sync(log)||!verify_report(NULL)){fclose(log);screen("Report write/read verification FAILED","No benchmark started. Check storage.","Circle: exit.");while(!cancel())sceKernelDelayThread(20000);goto exit;}
  const char *clips[]={"motion360","detail360","fallback240"};
  int clocks[3]={orig,333,444};unsigned passes=extra&&orig>0?3:1,total=passes*(9*MODE_COUNT+(cap?3*MODE_COUNT:0)),step=0;
- if(stress){
+ if(quick&&!stress){
+  const unsigned qm[]={MODE_PAIR,MODE_NEON,MODE_NV12,MODE_RTP,MODE_GPU};
+  for(unsigned i=0;i<5&&!abort&&!io_fail;i++){
+   char status[96];snprintf(status,sizeof status,"Quick check %u / 5: %s",i+1,modes[qm[i]]);
+   screen(status,"360p, two decoder threads","Circle: stop and save");
+   int rc=trial(log,"app0:data/lab/motion360.ivf","motion360",2,qm[i],orig,0);step++;
+   if(rc==-2)io_fail=1;else if(rc<0)abort=1;else if(rc>0)fail++;
+  }
+ }else if(stress){
   const uint64_t started=tick();
-  unsigned cycle=0;fprintf(log,"stress duration_target_s=1800 threads=2\n");fflush(log);
-  while(!abort&&tick()-started<1800000000ull){
+  unsigned cycle=0;fprintf(log,"stress duration_target_s=1800 threads=2\n");if(!log_sync(log))io_fail=1;
+  while(!abort&&!io_fail&&tick()-started<1800000000ull){
    const char *clip=clips[cycle%3];unsigned mode=cycle%2?MODE_RTP:MODE_GPU;
-   char path[128];snprintf(path,sizeof path,"app0:data/lab/%s.ivf",clip);
+   char path[128],status[96];snprintf(path,sizeof path,"app0:data/lab/%s.ivf",clip);
+   snprintf(status,sizeof status,"Stress cycle %u: %s",cycle+1,modes[mode]);screen(status,clip,"Circle: stop and save");
    int rc=trial(log,path,clip,2,mode,orig,0);cycle++;step++;
-   if(rc<0)abort=1;else if(rc>0){fail++;break;}
+   if(rc==-2)io_fail=1;else if(rc<0)abort=1;else if(rc>0){fail++;break;}
   }
   fprintf(log,"stress cycles=%u elapsed_s=%u failures=%d aborted=%d\n",cycle,(unsigned)((tick()-started)/1000000ull),fail,abort);
- }else for(unsigned pass=0;pass<passes&&!abort;pass++){
-  if(pass){int rc=scePowerSetArmClockFrequency(clocks[pass]);fprintf(log,"clock request=%d rc=%d actual=%d\n",clocks[pass],rc,scePowerGetArmClockFrequency());fflush(log);if(rc<0||scePowerGetArmClockFrequency()!=clocks[pass])continue;}
+ }else for(unsigned pass=0;pass<passes&&!abort&&!io_fail;pass++){
+  if(pass){int rc=scePowerSetArmClockFrequency(clocks[pass]);fprintf(log,"clock request=%d rc=%d actual=%d\n",clocks[pass],rc,scePowerGetArmClockFrequency());if(!log_sync(log)){io_fail=1;break;}if(rc<0||scePowerGetArmClockFrequency()!=clocks[pass])continue;}
   int mhz=scePowerGetArmClockFrequency();
-  for(unsigned c=0;c<3&&!abort;c++)for(unsigned th=1;th<=3&&!abort;th++)for(unsigned m=0;m<MODE_COUNT&&!abort;m++){
+  for(unsigned c=0;c<3&&!abort&&!io_fail;c++)for(unsigned th=1;th<=3&&!abort&&!io_fail;th++)for(unsigned m=0;m<MODE_COUNT&&!abort&&!io_fail;m++){
    char path[128],status[128],detail[128];snprintf(path,sizeof path,"app0:data/lab/%s.ivf",clips[c]);
    snprintf(status,sizeof status,"Test %u / %u : %s | %u threads",++step,total,clips[c],th);
    snprintf(detail,sizeof detail,"Mode: %s | CPU %d MHz",modes[m],mhz);screen(status,detail,"Circle: stop and save partial results");
-   int rc=trial(log,path,clips[c],th,m,mhz,0);if(rc<0)abort=1;else if(rc>0)fail++;
+   int rc=trial(log,path,clips[c],th,m,mhz,0);if(rc==-2)io_fail=1;else if(rc<0)abort=1;else if(rc>0)fail++;
   }
-  if(cap)for(unsigned c=0;c<3&&!abort;c++)for(unsigned m=0;m<MODE_COUNT&&!abort;m++){
+  if(cap)for(unsigned c=0;c<3&&!abort&&!io_fail;c++)for(unsigned m=0;m<MODE_COUNT&&!abort&&!io_fail;m++){
    char path[128],status[128],detail[128];snprintf(path,sizeof path,"app0:data/lab/%s.ivf",clips[c]);
    snprintf(status,sizeof status,"Test %u / %u : %s | CPU3 worker",++step,total,clips[c]);
    snprintf(detail,sizeof detail,"Mode: %s | CPU %d MHz",modes[m],mhz);screen(status,detail,"Circle: stop and save partial results");
-   int rc=trial(log,path,clips[c],1,m,mhz,1);if(rc<0)abort=1;else if(rc>0)fail++;
+   int rc=trial(log,path,clips[c],1,m,mhz,1);if(rc==-2)io_fail=1;else if(rc<0)abort=1;else if(rc>0)fail++;
   }
  }
  if(orig>0&&scePowerGetArmClockFrequency()!=orig){int rc=scePowerSetArmClockFrequency(orig);fprintf(log,"restore clock=%d rc=%d actual=%d\n",orig,rc,scePowerGetArmClockFrequency());}
- fprintf(log,"completed=%u failures=%d aborted=%d\n",step,fail,abort);fclose(log);
- screen(abort?"Stopped: partial report saved":"Benchmark finished",report,"Send report.txt to the developer. Circle: exit.");
+ char footer[128];snprintf(footer,sizeof footer,"completed=%u failures=%d aborted=%d io_error=%d\n",step,fail,abort,io_fail);
+ fputs(footer,log);if(!log_sync(log))io_fail=1;if(fclose(log)!=0)io_fail=1;
+ if(!io_fail&&!verify_report(footer))io_fail=1;
+ screen(io_fail?"LOG ERROR: report not verified":abort?"Stopped: partial report verified":"Benchmark finished: report verified",io_fail?"Keep the partial file if present":"Send the exact file shown below", "Circle: exit.");
  while(cancel())sceKernelDelayThread(20000);
  while(!cancel())sceKernelDelayThread(20000);
 exit:
