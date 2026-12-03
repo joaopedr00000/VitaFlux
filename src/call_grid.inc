@@ -29,7 +29,7 @@ static void vf_grid_open(unsigned i){
  if(i>=vf_grid_n)return;
  vf_grid_entry *e=&vf_grid_entries[i];
  if(e->media&&voice_media_ready()){char sid[128];snprintf(sid,sizeof sid,"%s",e->video.sid);vf_video_modal_sid(sid);}
- else if(!e->media&&!e->person.self&&e->person.joined)voice_peer_set_muted(e->person.id,!voice_peer_is_muted(e->person.id));
+ else if(!e->media&&!e->person.self&&e->person.joined)voice_peer_toggle_mute(e->person.id);
  vf_grid_at=sceKernelGetProcessTimeWide();
 }
 static void vf_grid_action(unsigned i){
@@ -52,6 +52,11 @@ static void vf_grid_input(unsigned pressed){
  if(pressed&SCE_CTRL_TRIANGLE){vf_grid_action(1);return;}
  if(pressed&SCE_CTRL_SELECT&&!g_settings.push_to_talk){call_screen_lock_request();return;}
  if(vf_grid_menu){
+  if(vf_grid_focus<vf_grid_n&&!vf_grid_entries[vf_grid_focus].media&&!vf_grid_entries[vf_grid_focus].person.self){
+   const char *id=vf_grid_entries[vf_grid_focus].person.id;int gain=voice_peer_volume(id);
+   if(pressed&SCE_CTRL_LTRIGGER)voice_peer_set_volume(id,gain>5?gain-5:0);
+   if(pressed&SCE_CTRL_RTRIGGER)voice_peer_set_volume(id,gain<195?gain+5:200);
+  }
   if(pressed&SCE_CTRL_CROSS){vf_grid_menu=0;vf_video_modal();vf_grid_at=sceKernelGetProcessTimeWide();}
   return;
  }
@@ -74,9 +79,9 @@ static void vf_grid_input(unsigned pressed){
 static void vf_grid_touch(int x,int y,bool tap){
  if(!tap)return;int visible=vf_grid_is_visible();vf_grid_at=sceKernelGetProcessTimeWide();
  /* First touch on hidden controls wakes them, never accidentally hangs up. */
- if(!visible)return;
+ if(!visible&&y>=430)return;
  if(x>=888&&y<60){s_call_panel=false;vf_grid_cid[0]=0;return;}
- if(vf_grid_menu&&y>=410&&y<460&&x>=280&&x<680){vf_grid_menu=0;vf_video_modal();vf_grid_at=sceKernelGetProcessTimeWide();return;}
+ if(vf_grid_menu&&y>=390&&y<460&&x>=260&&x<700){vf_grid_menu=0;vf_video_modal();vf_grid_at=sceKernelGetProcessTimeWide();return;}
  if(y>=474&&y<536&&x>=300&&x<660){vf_grid_action((unsigned)(x-300)/72);return;}
  if(y>=430&&y<465){if(x<100)vf_grid_page_step(-1);else if(x>860)vf_grid_page_step(1);return;}
  unsigned n=vf_grid_page_count(vf_grid_n,vf_grid_page);
@@ -121,7 +126,7 @@ static void draw_call_panel(void){
    if(i==3){for(int j=0;j<3;j++)vita2d_draw_fill_circle(x+24+j*12,500,3,COL_WHITE);}else pi_draw(icons[i],x+36,500,25,COL_WHITE);
    if(vf_grid_controls&&(unsigned)i==vf_grid_control){int r[4]={x+4,474,64,52};focus_outline(r);}
   }
-  if(vf_grid_menu){ui_rounded_rect(280,410,400,50,8,COL_ELEVATED);call_center_text(480,425,FS_SMALL,COL_WHITE,TR("Cameras / streams / quality (X)","Câmeras / transmissões / qualidade (X)"),390);}
+  if(vf_grid_menu){ui_rounded_rect(260,390,440,70,8,COL_ELEVATED);call_center_text(480,402,FS_SMALL,COL_WHITE,TR("Cameras / streams (X)","Câmeras / transmissões (X)"),420);if(vf_grid_focus<vf_grid_n&&!vf_grid_entries[vf_grid_focus].media&&!vf_grid_entries[vf_grid_focus].person.self){char gain[80];snprintf(gain,sizeof gain,"L/R: %s %d%%",TR("User volume","Volume do usuário"),voice_peer_volume(vf_grid_entries[vf_grid_focus].person.id));call_center_text(480,430,FS_TINY,COL_TEXT_MUTED,gain,420);}}
  }
  draw_toast();
 }

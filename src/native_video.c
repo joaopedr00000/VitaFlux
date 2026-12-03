@@ -300,6 +300,7 @@ static void video_modal(const char *initial_uid,const char *initial_sid){
  if(initial_sid&&first<0){S(&modal_visible,0);return;}
  uint64_t controls_at=sceKernelGetProcessTimeWide();int options=0,exit_view=0;
  if(first>=0&&select_video(list.items[first].sid)){snprintf(focus_sid,sizeof focus_sid,"%s",list.items[first].sid);sel=first;}
+ else if(initial_sid){S(&modal_visible,0);console_logf("[video] selected track unavailable or allocation failed");return;}
  SceCtrlData pad={0};sceCtrlPeekBufferPositive(0,&pad,1);unsigned prev=pad.buttons;int prev_touch=1;
  while(!exit_view&&L(&session)&&vf_native_voice_ready()){
   vf_video_snapshot(&list);int focused=focus_sid[0]&&L(&watching)&&!strcmp(focus_sid,list.selected);

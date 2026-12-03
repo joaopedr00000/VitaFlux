@@ -1165,7 +1165,7 @@ p.write_text(s)
 # Shared paginated participant/stream grid and bounded official thumbnails.
 p=Path("upstream/src/ui/browser.c")
 s=p.read_text()
-s='static void vf_grid_input(unsigned pressed);\nstatic void vf_grid_touch(int x,int y,bool tap);\n'+s
+s='#include <stdbool.h>\nstatic void vf_grid_input(unsigned pressed);\nstatic void vf_grid_touch(int x,int y,bool tap);\n'+s
 gp_replace('voice_peer peers[12];int n=voice_peers(cid,peers,12),count=0,remote=0,have_self=0;','voice_peer peers[32];int n=voice_peers(cid,peers,32),count=0,remote=0,have_self=0;')
 a=s.index('static void draw_call_panel(void){')
 b=s.index('\n}',a)+2
