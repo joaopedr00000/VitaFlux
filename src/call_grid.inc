@@ -54,10 +54,11 @@ static void vf_grid_input(unsigned pressed){
  vf_grid_at=sceKernelGetProcessTimeWide();vf_grid_refresh();
  if(pressed&SCE_CTRL_CIRCLE){if(vf_grid_menu)vf_grid_menu=0;else if(vf_grid_zoom[0])vf_grid_zoom[0]=0;else{s_call_panel=false;vf_grid_cid[0]=0;}return;}
  if(pressed&SCE_CTRL_START){vf_grid_controls=!vf_grid_controls;return;}
- if(pressed&SCE_CTRL_SQUARE){vf_grid_action(0);return;}
+ if((pressed&SCE_CTRL_SQUARE)&&!vf_grid_menu){vf_grid_action(0);return;}
  if(pressed&SCE_CTRL_TRIANGLE){vf_grid_action(1);return;}
  if(pressed&SCE_CTRL_SELECT&&!g_settings.push_to_talk){call_screen_lock_request();return;}
  if(vf_grid_menu){
+  if((pressed&SCE_CTRL_SQUARE)&&vf_grid_focus<vf_grid_n&&!vf_grid_entries[vf_grid_focus].media&&!vf_grid_entries[vf_grid_focus].person.self){voice_peer_toggle_mute(vf_grid_entries[vf_grid_focus].person.id);return;}
   if(vf_grid_focus<vf_grid_n&&!vf_grid_entries[vf_grid_focus].media&&!vf_grid_entries[vf_grid_focus].person.self){
    const char *id=vf_grid_entries[vf_grid_focus].person.id;int gain=voice_peer_volume(id);
    if(pressed&SCE_CTRL_LTRIGGER)voice_peer_set_volume(id,gain>5?gain-5:0);
@@ -152,7 +153,7 @@ static void draw_call_panel(void){
    if(i==3){for(int j=0;j<3;j++)vita2d_draw_fill_circle(x+24+j*12,500,3,COL_WHITE);}else pi_draw(icons[i],x+36,500,25,COL_WHITE);
    if(vf_grid_controls&&(unsigned)i==vf_grid_control){int r[4]={x+4,474,64,52};focus_outline(r);}
   }
-  if(vf_grid_menu){ui_rounded_rect(260,390,440,70,8,COL_ELEVATED);call_center_text(480,402,FS_SMALL,COL_WHITE,TR("Cameras / streams (X)","Câmeras / transmissões (X)"),420);if(vf_grid_focus<vf_grid_n&&!vf_grid_entries[vf_grid_focus].media&&!vf_grid_entries[vf_grid_focus].person.self){char gain[80];snprintf(gain,sizeof gain,"L/R: %s %d%%",TR("User volume","Volume do usuário"),voice_peer_volume(vf_grid_entries[vf_grid_focus].person.id));call_center_text(480,430,FS_TINY,COL_TEXT_MUTED,gain,420);}}
+  if(vf_grid_menu){ui_rounded_rect(260,390,440,70,8,COL_ELEVATED);call_center_text(480,402,FS_SMALL,COL_WHITE,TR("Cameras / streams (X)","Câmeras / transmissões (X)"),420);if(vf_grid_focus<vf_grid_n&&!vf_grid_entries[vf_grid_focus].media&&!vf_grid_entries[vf_grid_focus].person.self){char gain[80];snprintf(gain,sizeof gain,"L/R: %s %d%% | %s",TR("User volume","Volume do usuário"),voice_peer_volume(vf_grid_entries[vf_grid_focus].person.id),TR("Square: mute","Quadrado: silenciar"));call_center_text(480,430,FS_TINY,COL_TEXT_MUTED,gain,420);}}
  }
  draw_toast();
 }
