@@ -1,6 +1,7 @@
 #pragma once
 #include <stdint.h>
 #include <stddef.h>
+#include <string.h>
 #define VF_VIEW_W 640u
 #define VF_VIEW_H 360u
 #define VF_VIEW_FPS 30u
@@ -85,10 +86,10 @@ static inline int vf_au_has_idr(const uint8_t *p,size_t n){
 /* Nearest-neighbour downscale: no allocation, no unaligned word reads. */
 static inline void vf_rgba_fit(uint8_t *dst,unsigned ds,unsigned dw,unsigned dh,const uint8_t *src,unsigned ss,unsigned sw,unsigned sh){
  if(!dw||!dh||!sw||!sh)return;
- if(dw==sw&&dh==sh){for(unsigned y=0;y<dh;y++)for(unsigned x=0;x<dw*4;x++)dst[y*ds+x]=src[y*ss+x];return;}
+ if(dw==sw&&dh==sh){for(unsigned y=0;y<dh;y++)memcpy(dst+(size_t)y*ds,src+(size_t)y*ss,(size_t)dw*4);return;}
  for(unsigned y=0;y<dh;y++){
   const uint8_t *row=src+(size_t)(y*sh/dh)*ss;uint8_t *d=dst+(size_t)y*ds;
-  unsigned sy=0,rem=0;
-  for(unsigned x=0;x<dw;x++){const uint8_t *s=row+sy*4;d[x*4]=s[0];d[x*4+1]=s[1];d[x*4+2]=s[2];d[x*4+3]=s[3];rem+=sw;sy+=rem/dw;rem%=dw;}
+  unsigned sy=0,rem=0,step=sw/dw,rest=sw%dw;
+  for(unsigned x=0;x<dw;x++){memcpy(d+x*4,row+sy*4,4);sy+=step;rem+=rest;if(rem>=dw){rem-=dw;sy++;}}
  }
 }

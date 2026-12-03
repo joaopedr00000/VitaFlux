@@ -849,6 +849,7 @@ static char vl_guild[24],vl_channel[24],vl_conn[129],vl_incoming[24],vl_decline[
 static char vl_me[24],vl_ignored[24];
 static int vl_ring_answered;
 static int vl_p2p,vl_mesh_granted;
+static char vl_consent_cid[24];
 static json_t *vl_mesh_in[VF_MESH_QUEUE],*vl_mesh_out[VF_MESH_QUEUE];
 static unsigned vl_mesh_ni,vl_mesh_no;
 static char vl_mesh_peer[129],vl_mesh_uid[24];
@@ -865,6 +866,7 @@ static void vl_begin(const vf_call_target *t){
  vl_clock=0;
  cp(vl_me,sizeof vl_me,t->me);cp(vl_channel,sizeof vl_channel,t->channel);cp(vl_guild,sizeof vl_guild,t->guild);vl_conn[0]=0;
  if(!strcmp(vl_incoming,t->channel))vl_incoming[0]=0;
+ if(!strcmp(vl_consent_cid,t->channel))vl_consent_cid[0]=0;
  if(!strcmp(vl_ignored,t->channel))vl_ignored[0]=0;
  vf_roster_clear(&lk_roster);vl_outgoing=t->outgoing;vl_p2p=t->p2p;vl_ring_sent=vl_ring_answered=0;vl_error=0;vl_flags_dirty=0;vl_last_mute=vl_last_deaf=1;
  vl_epoch++;vl_state=VL_QUEUED;vl_pending=1;vl_deadline=gw_now()+35000;
@@ -968,7 +970,7 @@ const char *voice_status(void){if(gw_commands<0)return "Gateway unavailable";vl_
  if(retrying)return TR("Reconnecting (mic muted)...","Reconectando (microfone mudo)...");
  if(switching)return TR("Switching call...","Trocando de chamada...");
  if(blocked)return TR("Restart required: voice cleanup failed","Reinicie: falha ao liberar chamada");
- switch(state){case VL_QUEUED:return "LAB: preparing call (no audio)";case VL_JOINING:return "LAB: waiting for voice grant";case VL_PROBE:return p2p?"P2P lab: waiting for peer / ICE":"Connecting WebRTC audio...";case VL_SIGNAL_OK:return p2p?"P2P audio - experimental":"Voice connected - experimental";case VL_FAILED:return error==1?"LAB: voice permission denied":error==2?"LAB: channel full":error==3?"LAB: P2P unavailable or consent required; use standard call manually":error==4?"LAB: encryption required":error==5?"LAB: voice grant failed":"LAB: failed - see log.txt";case VL_LEAVING:return "LAB: disconnecting";default:return "Voice lab inactive";}
+ switch(state){case VL_QUEUED:return "LAB: preparing call (no audio)";case VL_JOINING:return "LAB: waiting for voice grant";case VL_PROBE:return p2p?"P2P lab: waiting for peer / ICE":"Connecting WebRTC audio...";case VL_SIGNAL_OK:return p2p?"P2P audio - experimental":"Voice connected - experimental";case VL_FAILED:return error==1?"LAB: voice permission denied":error==2?"LAB: channel full":error==3?TR("P2P unavailable or explicit consent required","P2P indisponível ou exige consentimento"):error==4?"LAB: encryption required":error==5?"LAB: voice grant failed":"LAB: failed - see log.txt";case VL_LEAVING:return "LAB: disconnecting";default:return "Voice lab inactive";}
 }
 int voice_clock_started(void){if(gw_commands<0)return 0;vl_lock();int yes=vl_clock!=0&&vl_state==VL_SIGNAL_OK;vl_unlock();return yes;}
 unsigned voice_elapsed_seconds(void){if(gw_commands<0)return 0;vl_lock();unsigned sec=vl_clock&&vl_state==VL_SIGNAL_OK?(unsigned)((gw_now()-vl_clock)/1000):0;vl_unlock();return sec;}
@@ -978,6 +980,16 @@ void voice_set_deafened(int deafened){if(gw_commands<0)return;vl_lock();int read
 int voice_deafened(void){return vf_native_voice_deafened();}
 int voice_audio_muted(void){return vf_native_voice_muted();}
 int voice_audio_deafened(void){return vf_native_voice_deafened();}
+/* Only a hint from authenticated gateway roster or an explicit consent refusal.
+ * Never joins a peer connection automatically. */
+int vf_incoming_p2p(const char *cid){
+ if(gw_commands<0||!vf_id(cid))return 0;vl_lock();int on=0;
+ if(!strcmp(cid,vl_incoming)&&gw_now()<vl_incoming_until){
+  on=!strcmp(cid,vl_consent_cid);
+  for(unsigned i=0;i<gw_roster.count&&!on;i++){const vf_voice_entry *e=&gw_roster.entries[i];if(!strcmp(e->channel,cid)&&!*e->guild&&e->p2p)on=1;}
+ }
+ vl_unlock();return on;
+}
 int voice_incoming(char *cid){if(gw_commands<0)return 0;vl_lock();int on=vl_state==VL_IDLE&&vl_incoming[0]&&strcmp(vl_incoming,vl_ignored)&&gw_now()<vl_incoming_until;if(on&&cid)cp(cid,24,vl_incoming);vl_unlock();return on;}
 void voice_incoming_update(const char *cid,int ringing){if(gw_commands<0||!vf_id(cid))return;vl_lock();if(ringing){cp(vl_incoming,24,cid);vl_incoming_until=gw_now()+30000;}else if(!strcmp(cid,vl_incoming)){cp(vl_decline,24,cid);cp(vl_ignored,24,cid);vl_incoming[0]=0;}vl_unlock();}
 /* Retain gateway voice states outside calls and supplement them with an
@@ -1173,6 +1185,7 @@ static void vf_voice_event(const char *event,json_t *d){
    
   }
  }else if(!strcmp(event,"CALL_DELETE")){
+  if(!strcmp(vl_consent_cid,cid))vl_consent_cid[0]=0;
   if(!strcmp(vl_ignored,cid))vl_ignored[0]=0;
   if(!strcmp(vl_incoming,cid))vl_incoming[0]=0;
   if(vl_state!=VL_IDLE&&!strcmp(cid,vl_channel)){vl_pending=2;vl_state=VL_LEAVING;}
@@ -1265,7 +1278,7 @@ static void vf_voice_disconnect(void){vf_native_voice_mute(1);vf_native_voice_de
   vf_call_target target={0};cp(target.channel,24,vl_channel);cp(target.guild,24,vl_guild);cp(target.me,24,vl_me);
   if(vf_switch_queue(&vl_switch,&target)){vl_retry_at=gw_now()+(2000ull<<vl_retry_count++);console_logf("[voice] reconnect queued attempt=%u",vl_retry_count);}
  }else if(!vl_retry_count)vf_switch_cancel(&vl_switch);
- vl_reset();vf_roster_clear(&gw_roster);vl_incoming[0]=vl_decline[0]=vl_ignored[0]=0;vl_unlock();}
+ vl_reset();vf_roster_clear(&gw_roster);vl_incoming[0]=vl_decline[0]=vl_ignored[0]=vl_consent_cid[0]=0;vl_unlock();}
 
 static void vf_voice_error(json_t *d){
  const char *code=str(d,"code");int e=6;
@@ -1274,8 +1287,18 @@ static void vf_voice_error(json_t *d){
  else if(!strcmp(code,"VOICE_P2P_CONSENT_REQUIRED")||!strcmp(code,"VOICE_P2P_UNAVAILABLE"))e=3;
  else if(!strcmp(code,"VOICE_E2EE_REQUIRED"))e=4;
  else if(!strcmp(code,"VOICE_TOKEN_FAILED"))e=5;
+ int consent=!strcmp(code,"VOICE_P2P_CONSENT_REQUIRED"),unavailable=!strcmp(code,"VOICE_P2P_UNAVAILABLE");
  console_logf("[voice] gateway refusal class=%d",e);
- vl_lock();if(vl_state==VL_JOINING){vl_error=e;vl_state=VL_FAILED;vl_deadline=gw_now()+8000;}vl_unlock();
+ if(e==3)console_logf("[p2p] refusal consent=%d unavailable=%d",consent,unavailable);
+ vl_lock();if(vl_state==VL_JOINING){
+  vl_error=e;vl_state=VL_FAILED;vl_deadline=gw_now()+8000;
+  /* Restore the incoming choice after leaving the refused normal join.
+   * User must still confirm the direct IP disclosure prompt. */
+  if(consent&&!vl_p2p&&!vl_outgoing&&!*vl_guild&&vf_id(vl_channel)){
+   cp(vl_incoming,24,vl_channel);cp(vl_consent_cid,24,vl_channel);vl_incoming_until=gw_now()+45000;
+   vl_deadline=gw_now()+1000;console_logf("[p2p] incoming consent choice restored");
+  }
+ }vl_unlock();
 }
 
 typedef struct {SceUID fd;int index,count;discord_download_progress progress;} attachment_sink;

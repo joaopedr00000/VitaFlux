@@ -1012,6 +1012,7 @@ p.write_text(s)
 p=Path("upstream/src/ui/browser.c")
 s=p.read_text()
 gp_replace('static bool pad_has_call_option(void){',r'''extern int vf_voice_private_p2p(const char *cid,int outgoing);
+extern int vf_incoming_p2p(const char *cid);
 static int vf_p2p_prompt;
 static char vf_p2p_cid[24];
 static int vf_p2p_outgoing;
@@ -1085,7 +1086,7 @@ static bool call_compact_touch(int x,int y,bool tap){
         int *r=s_call_compact_buttons[i];
         if(r[2]<=0||x<r[0]||x>=r[0]+r[2]||y<r[1]||y>=r[1]+r[3])continue;
         if(state==1||state==2){
-            if(i==0){if(voice_accept(s_open_ch.id,s_token,s_cacert)<0)set_toast(TR("Could not join call","Não foi possível entrar na chamada"));}
+            if(i==0){if(vf_incoming_p2p(s_open_ch.id)){vf_p2p_ask(s_open_ch.id,0);}else if(voice_accept(s_open_ch.id,s_token,s_cacert)<0)set_toast(TR("Could not join call","Não foi possível entrar na chamada"));}
             else if(state==1&&i==1)voice_incoming_update(s_open_ch.id,0);
             else if(state==1&&i==2)vf_voice_ignore(s_open_ch.id);
         }else if(i==0){if(voice_media_ready())voice_set_muted(!voice_audio_muted());}
@@ -1134,7 +1135,7 @@ static void draw_call_compact(int x,int w){
     if(n>shown){char extra[24];snprintf(extra,sizeof extra,"+%d",n-shown);ui_text_clip(x+w-35,y+27,FS_TINY,COL_TEXT_MUTED,extra,30);}
     if(state==1){
         int bw=(w-24)/3;if(bw>122)bw=122;int start=cx-(3*bw+12)/2;
-        vf_call_label_button(s_call_compact_buttons[0],start,y+125,bw,TR("Accept","Atender"),COL_BLURPLE);
+        vf_call_label_button(s_call_compact_buttons[0],start,y+125,bw,vf_incoming_p2p(s_open_ch.id)?TR("P2P","P2P"):TR("Accept","Atender"),COL_BLURPLE);
         vf_call_label_button(s_call_compact_buttons[1],start+bw+6,y+125,bw,TR("Reject","Rejeitar"),COL_RED);
         vf_call_label_button(s_call_compact_buttons[2],start+2*(bw+6),y+125,bw,TR("Ignore","Ignorar"),COL_ELEVATED);
     }else if(state==2){
@@ -1152,11 +1153,11 @@ static void draw_call_compact(int x,int w){
 # When the conversation is visible, keep chat/history on screen instead of
 # replacing the entire UI. Outside that DM, retain the global incoming overlay.
 gp_replace('char incoming[24];if(voice_incoming(incoming)){audio_player_close();if(voice_mic_test_active())voice_mic_test_stop();draw_incoming_call(incoming);return;}',
-           'char incoming[24];if(voice_incoming(incoming)){audio_player_close();if(voice_mic_test_active())voice_mic_test_stop();if(!(vf_dm_panel_state()==1&&!strcmp(incoming,s_open_ch.id))){draw_incoming_call(incoming);return;}}')
+           'char incoming[24];if(voice_incoming(incoming)){audio_player_close();if(voice_mic_test_active())voice_mic_test_stop();if(vf_incoming_p2p(incoming)||!(vf_dm_panel_state()==1&&!strcmp(incoming,s_open_ch.id))){draw_incoming_call(incoming);return;}}')
 gp_replace('if(voice_incoming(incoming)){if(tap&&y>=410&&y<470)',
-           'if(voice_incoming(incoming)&&!(vf_dm_panel_state()==1&&!strcmp(incoming,s_open_ch.id))){if(tap&&y>=290&&y<350&&x>=710&&x<890){vf_voice_ignore(incoming);return;}if(tap&&y>=410&&y<470)')
+           'if(voice_incoming(incoming)&&(vf_incoming_p2p(incoming)||!(vf_dm_panel_state()==1&&!strcmp(incoming,s_open_ch.id)))){if(tap&&y>=290&&y<350&&x>=710&&x<890){vf_voice_ignore(incoming);return;}if(tap&&y>=290&&y<350&&x>=280&&x<480&&vf_incoming_p2p(incoming)){vf_p2p_ask(incoming,0);return;}if(tap&&y>=410&&y<470)')
 gp_replace('if(voice_incoming(incoming)){if(pressed&SCE_CTRL_TRIANGLE)',
-           'if(voice_incoming(incoming)){if(pressed&SCE_CTRL_SQUARE){vf_voice_ignore(incoming);return;}if(pressed&SCE_CTRL_TRIANGLE)')
+           'if(voice_incoming(incoming)){if(pressed&SCE_CTRL_SQUARE){vf_voice_ignore(incoming);return;}if((pressed&SCE_CTRL_CROSS)&&vf_incoming_p2p(incoming)){vf_p2p_ask(incoming,0);return;}if(pressed&SCE_CTRL_TRIANGLE)')
 gp_replace('call_center_text(480,378,FS_SMALL,COL_TEXT_MUTED,TR("Microphone starts muted","Microfone inicia silenciado"),860);',
            'ui_rounded_rect(710,290,180,60,12,COL_ELEVATED);call_center_text(800,308,FS_SMALL,COL_WHITE,TR("Ignore (Square)","Ignorar (Quadrado)"),168);\n    call_center_text(480,378,FS_SMALL,COL_TEXT_MUTED,TR("Microphone starts muted","Microfone inicia silenciado"),860);')
 p.write_text(s)

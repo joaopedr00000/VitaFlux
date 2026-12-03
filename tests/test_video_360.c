@@ -26,5 +26,8 @@ int main(void){
  uint8_t src[4*4*4],dst[2*2*4];for(unsigned i=0;i<sizeof src;i++)src[i]=(uint8_t)i;
  vf_rgba_fit(dst,8,2,2,src,16,4,4);
  assert(dst[0]==0&&dst[4]==8&&dst[8]==32&&dst[12]==40);
+ uint8_t odd[7*5*4],scaled[3*3*4];for(unsigned i=0;i<sizeof odd;i++)odd[i]=(uint8_t)i;
+ vf_rgba_fit(scaled,12,3,3,odd,28,7,5);
+ for(unsigned y=0;y<3;y++)for(unsigned x=0;x<3;x++)assert(!memcmp(scaled+(y*3+x)*4,odd+((y*5/3)*7+x*7/3)*4,4));
  return 0;
 }
