@@ -870,14 +870,14 @@ static void vl_begin(const vf_call_target *t){
  vl_epoch++;vl_state=VL_QUEUED;vl_pending=1;vl_deadline=gw_now()+35000;
 }
 static int vl_start_mode(const char *gid,const char *cid,int outgoing,int p2p){
- console_logf("[voice] start request outgoing=%d",outgoing);
+ console_logf("[voice] start request outgoing=%d",outgoing);console_logf("[p2p] requested=%d outgoing=%d",p2p,outgoing);
  if(voice_mic_test_active()){console_logf("[voice] start rejected reason=%d",4);return -1;}
  if(!vl_is_ready()||!vf_id(cid)||(gid&&*gid&&!vf_id(gid))){console_logf("[voice] start rejected reason=%d",1);return -1;}
  vf_call_target t={0};store_lock();cp(t.me,sizeof t.me,store_me_id());store_unlock();
  if(!vf_id(t.me)){console_logf("[voice] start rejected reason=%d",2);return -1;}
  cp(t.channel,sizeof t.channel,cid);cp(t.guild,sizeof t.guild,gid?gid:"");t.outgoing=outgoing;t.p2p=p2p;
  vl_lock();
- if(p2p&&vl_state!=VL_IDLE){vl_unlock();return -1;}
+ if(p2p&&vl_state!=VL_IDLE){console_logf("[p2p] rejected reason=%d",1);vl_unlock();return -1;}
  vl_retry_count=0;vl_retry_at=0;
  if(vl_switch.blocked){vl_unlock();console_logf("[voice] switch blocked by cleanup");return -1;}
  if(vl_state!=VL_IDLE&&vl_state!=VL_LEAVING&&vl_state!=VL_FAILED&&!vl_switch.pending&&!strcmp(vl_channel,cid)&&!strcmp(vl_guild,t.guild)){vl_unlock();return 0;}
@@ -892,8 +892,8 @@ static int vl_start_mode(const char *gid,const char *cid,int outgoing,int p2p){
 static int vl_start(const char *gid,const char *cid,int outgoing){return vl_start_mode(gid,cid,outgoing,0);}
 int vf_voice_private_p2p(const char *cid,int outgoing){
  store_lock();channel *ch=store_find_channel(cid);int ok=ch&&ch->type==CH_DM;store_unlock();
- if(!outgoing){vl_lock();int ringing=!strcmp(vl_incoming,cid)&&gw_now()<vl_incoming_until;vl_unlock();if(!ringing)return -1;}
- return ok?vl_start_mode("",cid,outgoing,1):-1;
+ if(!outgoing){vl_lock();int ringing=!strcmp(vl_incoming,cid)&&gw_now()<vl_incoming_until;vl_unlock();if(!ringing){console_logf("[p2p] rejected reason=%d",2);return -1;}}
+ if(!ok)console_logf("[p2p] rejected reason=%d",3);return ok?vl_start_mode("",cid,outgoing,1):-1;
 }
 /* Called on the UI's join worker. Authoritative REST data, never the icon.
  * Do not queue a voice state change or disconnect another call until allowed. */
@@ -1127,8 +1127,9 @@ static void *vl_mesh_worker(void *arg){
   vl_lock();int alive=vl_epoch==j->epoch&&vl_p2p&&vl_mesh_granted&&vl_state==VL_PROBE;
   int count=alive?vl_mesh_member(peer,uid):-1;
   if(count==1){cp(self,129,vl_conn);cp(vl_mesh_peer,129,peer);cp(vl_mesh_uid,24,uid);}
-  vl_unlock();if(!alive||count<0)break;
-  if(count==1){vf_mesh_io io={.opaque=j,.alive=vl_mesh_alive,.ready=vl_native_ready,.send=vl_mesh_send,.recv=vl_mesh_recv};result=vf_native_mesh_run(&io,self,peer,uid,j->ice);break;}
+  vl_unlock();if(!alive)break; /* peer may still be accepting explicit consent */
+  if(count<0){sceKernelDelayThread(100000);continue;}
+  if(count==1){console_logf("[p2p] peer consent confirmed");vf_mesh_io io={.opaque=j,.alive=vl_mesh_alive,.ready=vl_native_ready,.send=vl_mesh_send,.recv=vl_mesh_recv};result=vf_native_mesh_run(&io,self,peer,uid,j->ice);break;}
   sceKernelDelayThread(50000);
  }
  vl_lock();vl_probe_busy=0;
@@ -1190,11 +1191,11 @@ static void vf_voice_event(const char *event,json_t *d){
   /* Current wire schema: only the explicit LiveKit grant may enter this backend.
      Future QUIC/DAVE grants must go to a separate adapter and never be downgraded. */
   int has_key=json_object_get(d,"e2ee_key")&&!json_is_null(json_object_get(d,"e2ee_key"))&&(!json_is_string(json_object_get(d,"e2ee_key"))||*str(d,"e2ee_key"));
-  int granted=json_is_true(json_object_get(d,"p2p"));
+  int granted=json_is_true(json_object_get(d,"p2p"));console_logf("[p2p] grant requested=%d granted=%d ice=%d",vl_p2p,granted,json_is_array(json_object_get(d,"ice_servers")));
   if(vl_p2p){
    /* Never automatically fall back to server voice or expose IP without
       an explicit per-call choice. */
-   if(!granted||has_key||*vl_guild||!vf_mesh_conn_ok(vl_conn)||vl_probe_busy||!json_is_array(json_object_get(d,"ice_servers"))){vl_error=has_key?4:3;vl_state=VL_FAILED;vl_deadline=gw_now()+5000;vl_unlock();return;}
+   if(!granted||has_key||*vl_guild||!vf_mesh_conn_ok(vl_conn)||vl_probe_busy||!json_is_array(json_object_get(d,"ice_servers"))){console_logf("[p2p] grant rejected reason=%d",has_key?4:!granted?3:5);vl_error=has_key?4:3;vl_state=VL_FAILED;vl_deadline=gw_now()+5000;vl_unlock();return;}
    vl_probe_job *j=calloc(1,sizeof *j);if(j){
     j->epoch=vl_epoch;j->ice=json_incref(json_object_get(d,"ice_servers"));vl_mesh_granted=1;vl_state=VL_PROBE;vl_deadline=gw_now()+115000;vl_probe_busy=1;
     pthread_t t;pthread_attr_t a;int rc=vf_rtc_pthread_ready()?pthread_attr_init(&a):-1;
@@ -1237,7 +1238,7 @@ static int vf_voice_drain(ws_client *w){
   if(ring){int rc=vl_ring(cid,0,0);console_logf("[voice] ring HTTP=%d",rc);vl_lock();if(vl_epoch==epoch){vl_ring_sent=rc>=200&&rc<300;if(!vl_ring_sent&&vl_state!=VL_LEAVING){vl_state=VL_FAILED;vl_deadline=gw_now()+5000;}}int valid=vl_epoch==epoch&&vl_state==VL_QUEUED;vl_unlock();if(!valid)return 0;}
   vl_lock();if(vl_epoch!=epoch||vl_state!=VL_QUEUED){vl_unlock();return 0;}vl_state=VL_JOINING;vl_deadline=gw_now()+25000;vl_unlock();
   json_t *d=json_pack("{s:o,s:s,s:b,s:b,s:b,s:b,s:b}","guild_id",*gid?json_string(gid):json_null(),"channel_id",cid,"self_mute",1,"self_deaf",0,"self_video",0,"self_stream",0,"p2p",p2p);
-  console_logf("[voice] join command");return ws_json(w,json_pack("{s:i,s:o}","op",4,"d",d));
+  console_logf("[p2p] join requested=%d",p2p);console_logf("[voice] join command");return ws_json(w,json_pack("{s:i,s:o}","op",4,"d",d));
  }
  if(flags&&!cmd&&*conn){json_t *f=json_pack("{s:o,s:s,s:s,s:b,s:b,s:b,s:b,s:b}","guild_id",*gid?json_string(gid):json_null(),"channel_id",cid,"connection_id",conn,"self_mute",m,"self_deaf",d,"self_video",v,"self_stream",0,"p2p",p2p);if(!f)return -1;json_t *keys=json_array();if(!keys){json_decref(f);return -1;}if(*watch)json_array_append_new(keys,json_string(watch));json_object_set_new(f,"viewer_stream_keys",keys);
  if(ws_json(w,json_pack("{s:i,s:o}","op",4,"d",f))<0)return -1;console_logf("[voice] flags mute=%d deaf=%d",m,d);console_logf("[video] gateway viewer intent=%d",!!*watch);}

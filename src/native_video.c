@@ -43,15 +43,15 @@
 #define L(p) __atomic_load_n((p),__ATOMIC_ACQUIRE)
 #define S(p,v) __atomic_store_n((p),(v),__ATOMIC_RELEASE)
 static int watching,wanted,active,device,session,cam_stop,cam_track=-1;
-static unsigned epoch,rx_frames,rx_drops,tx_frames,rx_identity,rx_last_output_ms;
+static unsigned epoch,rx_frames,rx_drops,tx_frames,rx_identity,rx_last_output_ms,rx_decoded,rx_presented,rx_decode_errors,rx_mailbox_replaced;
 static int modal_visible,grid_visible;
-static unsigned quality=240;
+static unsigned quality=240,manual_until_ms;
 static int cap_core3;
 void vf_video_cap_init(void){cap_core3=vf_cap_probe();console_logf("[cap] cpu3 available=%d",cap_core3);}
 static int rx_codec;
 static int stream_gain=100;
 unsigned vf_video_quality(void){unsigned q=L(&quality);int c=L(&rx_codec);return c!=VF_CODEC_H264&&q>360?360:q;}
-unsigned vf_video_fps(void){int c=L(&rx_codec);return c==VF_CODEC_VP9||c==VF_CODEC_NONE?(L(&quality)<=144?5:L(&quality)<=240?10:15):30;}
+unsigned vf_video_fps(void){unsigned q=L(&quality);return q<=144?5:q<=240?10:q<=360?15:30;}
 int vf_video_stream_gain(void){return L(&stream_gain);}
 static vf_video_list roster;
 static SceUID mux=-1,cam_thread=-1;
@@ -95,6 +95,7 @@ int vf_video_needs_keyframe(void){
  int needed=1;if(lock_video()){unsigned last=L(&rx_last_output_ms),now=(unsigned)(sceKernelGetProcessTimeWide()/1000);needed=!last||now-last>=2000||(L(&rx_codec)!=VF_CODEC_H264&&rx_need_key);unlock_video();}return needed;
 }
 static void stop_rx_locked(void){
+ if(L(&watching))console_logf("[video] pipeline decoded=%u presented=%u errors=%u replaced=%u",L(&rx_decoded),L(&rx_presented),L(&rx_decode_errors),L(&rx_mailbox_replaced));
  if(L(&watching))console_logf("[video] track summary packets=%u access_units=%u drops=%u bad_rtp=%u queue_overflow=%u waiting_key=%u reorder_loss=%u rtx=%u",L(&rx_packets),L(&rx_frames),L(&rx_drops),vp9_bad_rtp,vp9_queue_overflow,vp9_wait_key,vp9_reordered_loss,vp9_rtx);
  S(&watching,0);__atomic_add_fetch(&rx_identity,1,__ATOMIC_RELEASE);S(&rx_last_output_ms,0);free(mailbox.data);memset(&mailbox,0,sizeof mailbox);roster.selected[0]=0;rx_track=-1;vf_reorder_reset(&vp9_reorder);vp9_ssrc=0;memset(&rx_pts,0,sizeof rx_pts);S(&rx_codec,VF_CODEC_NONE);rx_need_key=1;pending_n=0;pending_head=0;
  free(assembler);assembler=NULL;free(pending);pending=NULL;
@@ -125,7 +126,7 @@ static int select_video(const char *sid){
  stop_rx_locked();
  if(sid&&L(&session)&&vf_video_list_select(&roster,sid)){
   assembler=calloc(1,sizeof *assembler);pending=malloc((size_t)VF_AU_MAX*VF_VIDEO_QUEUE);
-  if(assembler&&pending&&soft_start_locked()){S(&rx_packets,0);S(&rx_frames,0);S(&rx_drops,0);vp9_queue_overflow=vp9_wait_key=vp9_bad_rtp=vp9_reordered_loss=vp9_rtx=0;S(&quality,240);S(&watching,1);ok=1;if(preview&&!L(&grid_visible))drop_preview_locked();}
+  if(assembler&&pending&&soft_start_locked()){S(&manual_until_ms,0);S(&rx_decoded,0);S(&rx_presented,0);S(&rx_decode_errors,0);S(&rx_mailbox_replaced,0);S(&rx_packets,0);S(&rx_frames,0);S(&rx_drops,0);vp9_queue_overflow=vp9_wait_key=vp9_bad_rtp=vp9_reordered_loss=vp9_rtx=0;S(&quality,240);S(&watching,1);ok=1;if(preview&&!L(&grid_visible))drop_preview_locked();}
   else stop_rx_locked();
  }
  unlock_video();return ok;
@@ -153,14 +154,16 @@ void vf_video_begin(void){
  if(lock_video()){stop_rx_locked();drop_preview_locked();memset(&roster,0,sizeof roster);unlock_video();}S(&session,1);
 }
 static void receive_au_locked(int codec,const uint8_t *payload,size_t len,uint16_t seq,uint32_t ts,int marker){
-   int rc=codec==VF_CODEC_VP9?vf_vp9_push(assembler,payload,len,seq,ts,marker):codec==VF_CODEC_VP8?vf_vp8_push(assembler,payload,len,seq,ts,marker):vf_h264_push(assembler,payload,len,seq,ts,marker);
-   if(codec==VF_CODEC_VP9&&rc>0){int key=vf_vp9_key(assembler->data,assembler->n);if(key<0)rc=-1;else if(rx_need_key&&!key){vp9_wait_key++;rc=0;}else if(key)rx_need_key=0;}
+   int keyframe=0;int rc=codec==VF_CODEC_VP9?vf_vp9_push(assembler,payload,len,seq,ts,marker):codec==VF_CODEC_VP8?vf_vp8_push(assembler,payload,len,seq,ts,marker):vf_h264_push(assembler,payload,len,seq,ts,marker);
+   if(codec==VF_CODEC_VP9&&rc>0){int key=vf_vp9_key(assembler->data,assembler->n);if(key<0)rc=-1;else if(rx_need_key&&!key){vp9_wait_key++;rc=0;}else if(key){rx_need_key=0;keyframe=1;}}
    if(codec==VF_CODEC_VP8&&rc>0){
     unsigned w=0,h=0;int key=vf_vp8_key_size(assembler->data,assembler->n,&w,&h);
     if(key<0)rc=-1;
     else if(rx_need_key&&key==0)rc=0;
-    else if(key>0)rx_need_key=0;
+    else if(key>0){rx_need_key=0;keyframe=1;}
    }
+   /* Fresh independent frame supersedes stale compressed backlog. */
+   if(rc>0&&keyframe&&pending_n==VF_VIDEO_QUEUE){pending_n=0;pending_head=0;vp9_queue_overflow++;__atomic_add_fetch(&epoch,1,__ATOMIC_RELEASE);__atomic_add_fetch(&rx_drops,1,__ATOMIC_RELAXED);}
    if(rc>0&&pending_n<VF_VIDEO_QUEUE){unsigned slot=(pending_head+pending_n)%VF_VIDEO_QUEUE;pending_sizes[slot]=assembler->n;pending_codecs[slot]=codec;memcpy(pending+(size_t)slot*VF_AU_MAX,assembler->data,assembler->n);pending_n++;__atomic_add_fetch(&rx_frames,1,__ATOMIC_RELAXED);}
    else if(rc<0||(rc>0&&pending_n==VF_VIDEO_QUEUE)){
      if(codec==VF_CODEC_VP9){if(rc<0)vp9_bad_rtp++;else vp9_queue_overflow++;if((vp9_bad_rtp+vp9_queue_overflow)%60==1)console_logf("[video] VP9 recovery bad_rtp=%u overflow=%u waiting_key=%u",vp9_bad_rtp,vp9_queue_overflow,vp9_wait_key);}
@@ -198,7 +201,7 @@ void vf_video_packet(int tr,const char *p,int n,void *arg){
  packet_done:unlock_video();
 }
 static size_t take_au(unsigned char *dst,unsigned *generation,int *codec,int software,unsigned *id){
- size_t n=0;if(lock_video()){*generation=L(&epoch);*id=L(&rx_identity);if(pending&&pending_n&&((pending_codecs[pending_head]!=VF_CODEC_H264)==software)){n=pending_sizes[pending_head];memcpy(dst,pending+(size_t)pending_head*VF_AU_MAX,n);*codec=pending_codecs[pending_head];pending_head=(pending_head+1)%VF_VIDEO_QUEUE;pending_n--;}unlock_video();}return n;
+ size_t n=0;(void)software;if(lock_video()){*generation=L(&epoch);*id=L(&rx_identity);if(pending&&pending_n){n=pending_sizes[pending_head];memcpy(dst,pending+(size_t)pending_head*VF_AU_MAX,n);*codec=pending_codecs[pending_head];pending_head=(pending_head+1)%VF_VIDEO_QUEUE;pending_n--;}unlock_video();}return n;
 }
 #define CW 320
 #define CH 240
@@ -265,16 +268,16 @@ static void *phys(unsigned size,SceUID *id){
 typedef struct {SceAvcdecCtrl ctrl;SceUID fb,ob;void *out;int lib,dec;vita2d_texture *tex;int w,h,nv12,bt709,nv12_failed;vf_sps_size source;unsigned long long last_show;vpx_codec_ctx_t vp;int vp_open;vf_vp9_refs vp9_refs;unsigned vp9_frames,vp9_slow;uint64_t vp9_total;vf_cap_worker cap;} decoder;
 static void decoder_free_tex(decoder *d){if(d->tex){if(d->nv12)vf_nv12_free(d->tex);else vita2d_free_texture(d->tex);}d->tex=NULL;d->nv12=0;}
 static void decoder_draw(decoder *d,float x,float y,float scale){if(d->nv12)vf_nv12_draw(d->tex,d->w,d->h,d->bt709,x,y,scale);else vita2d_draw_texture_scale(d->tex,x,y,scale,scale);}
+static void avc_release(decoder *d){
+ if(d->dec)sceAvcdecDeleteDecoder(&d->ctrl);if(d->lib)sceVideodecTermLibrary(SCE_VIDEODEC_TYPE_HW_AVCDEC);
+ if(d->fb>=0)sceKernelFreeMemBlock(d->fb);if(d->ob>=0)sceKernelFreeMemBlock(d->ob);
+ memset(d,0,sizeof *d);d->fb=d->ob=-1;
+}
 static void decoder_close(decoder *d){
  vf_cap_worker_stop(&d->cap);
  if(d->vp_open)vpx_codec_destroy(&d->vp);
  if(d->dec)sceAvcdecDeleteDecoder(&d->ctrl);if(d->lib)sceVideodecTermLibrary(SCE_VIDEODEC_TYPE_HW_AVCDEC);
  vita2d_wait_rendering_done();decoder_free_tex(d);if(d->fb>=0)sceKernelFreeMemBlock(d->fb);if(d->ob>=0)sceKernelFreeMemBlock(d->ob);memset(d,0,sizeof *d);d->fb=d->ob=-1;
-}
-static void decoder_recover(decoder *d){
- if(!d->dec&&!d->lib&&!d->vp_open&&d->fb<0&&d->ob<0)return;
- vita2d_texture *tex=d->tex;int w=d->w,h=d->h,nv12=d->nv12,bt709=d->bt709,failed=d->nv12_failed;
- d->tex=NULL;decoder_close(d);d->tex=tex;d->w=w;d->h=h;d->nv12=nv12;d->bt709=bt709;d->nv12_failed=failed;
 }
 static int decoder_open(decoder *d,const vf_sps_size *s){
  d->source=*s;
@@ -284,110 +287,6 @@ static int decoder_open(decoder *d,const vf_sps_size *s){
  if(sceAvcdecQueryDecoderMemSize(SCE_VIDEODEC_TYPE_HW_AVCDEC,&q,&di)<0||!di.frameMemSize)return 0;
  d->ctrl.frameBuf.pBuf=phys(di.frameMemSize,&d->fb);d->ctrl.frameBuf.size=di.frameMemSize;if(!d->ctrl.frameBuf.pBuf)return 0;
  if(sceAvcdecCreateDecoder(SCE_VIDEODEC_TYPE_HW_AVCDEC,&d->ctrl,&q)<0)return 0;d->dec=1;d->out=phys(s->coded_w*s->coded_h*4,&d->ob);return d->out!=NULL;
-}
-static int decode(decoder *d,unsigned char *au,size_t n){
- SceAvcdecAu a={0};a.es.pBuf=au;a.es.size=n;a.pts.upper=a.pts.lower=a.dts.upper=a.dts.lower=0xffffffffu;
- SceAvcdecPicture pic={0};pic.size=sizeof pic;pic.frame.pixelType=SCE_AVCDEC_PIXELFORMAT_RGBA8888;pic.frame.framePitch=d->source.coded_w;pic.frame.frameWidth=d->source.coded_w;pic.frame.frameHeight=d->source.coded_h;pic.frame.opt.rgba.alpha=255;pic.frame.pPicture[0]=d->out;
- SceAvcdecPicture *pp=&pic;SceAvcdecArrayPicture arr={0};arr.numOfElm=1;arr.pPicture=&pp;
- int rc=sceAvcdecDecode(&d->ctrl,&a,&arr);if(rc<0||!arr.numOfOutput)return rc<0?rc:0;
- unsigned sw=d->source.w,sh=d->source.h,pitch=pic.frame.framePitch;
- unsigned w,h;if(!vf_video_fit_at(sw,sh,vf_video_quality(),&w,&h)||pitch!=d->source.coded_w||d->source.left+sw>pitch||d->source.top+sh>d->source.coded_h)return -1;
- unsigned long long now=sceKernelGetProcessTimeWide();
- /* Decode all reference frames; throttle presentation rather than dropping
-    compressed P-frames merely to limit the display frame rate. */
- if(d->last_show&&now-d->last_show<33333ull)return 0;
- if(!d->tex||d->nv12||d->w!=(int)w||d->h!=(int)h){vita2d_texture *next=vita2d_create_empty_texture(w,h);if(!next)return 0;vita2d_wait_rendering_done();decoder_free_tex(d);d->tex=next;d->w=w;d->h=h;}
- if(!d->tex)return -1;vita2d_wait_rendering_done();
- unsigned char *dst=vita2d_texture_get_datap(d->tex);unsigned stride=vita2d_texture_get_stride(d->tex);
- const unsigned char *src=(const unsigned char*)d->out+((size_t)d->source.top*pitch+d->source.left)*4;
- vf_rgba_fit(dst,stride,w,h,src,pitch*4,sw,sh);d->last_show=now;S(&rx_last_output_ms,(unsigned)(now/1000));
- return 1;
-}
-/* Worker owns codec state; render thread owns textures. */
-static void soft_reset(vpx_codec_ctx_t *ctx,int *opened,vf_vp9_refs *refs){
- if(*opened)vpx_codec_destroy(ctx);
- memset(ctx,0,sizeof *ctx);memset(refs,0,sizeof *refs);*opened=0;
-}
-static void soft_publish(const vpx_image_t *im,int codec,unsigned g,unsigned id){
- unsigned w=im->d_w,h=im->d_h,cw=(w+1)/2,ch=(h+1)/2;size_t ybytes=(size_t)w*h,cbytes=(size_t)cw*ch;
- unsigned char *p=malloc(ybytes+2*cbytes);if(!p)return;
- for(unsigned y=0;y<h;y++)memcpy(p+(size_t)y*w,im->planes[0]+(size_t)y*im->stride[0],w);
- for(unsigned y=0;y<ch;y++){memcpy(p+ybytes+(size_t)y*cw,im->planes[1]+(size_t)y*im->stride[1],cw);memcpy(p+ybytes+cbytes+(size_t)y*cw,im->planes[2]+(size_t)y*im->stride[2],cw);}
- if(lock_video()){
-  if(L(&watching)&&id==L(&rx_identity)){free(mailbox.data);mailbox=(soft_frame){p,w,h,g,id,codec,im->cs==VPX_CS_BT_709,im->range==VPX_CR_FULL_RANGE};p=NULL;}
-  unlock_video();
- }
- free(p);
-}
-static int soft_worker(SceSize n,void *arg){
- (void)n;(void)arg;unsigned char *au=NULL;unsigned gen=~0u,frames=0,slow=0;uint64_t total=0,last=0;
- vpx_codec_ctx_t ctx={0};vf_vp9_refs refs={0};int opened=0,active_codec=0;
- console_logf("[video] async decoder worker started");
- for(;;){
-  if(!L(&watching)){if(opened)soft_reset(&ctx,&opened,&refs);free(au);au=NULL;gen=~0u;sceKernelDelayThread(10000);continue;}
-  if(!au){au=malloc(VF_AU_MAX);if(!au){sceKernelDelayThread(50000);continue;}}
-  unsigned g=gen,id=0;int codec=0;size_t len=take_au(au,&g,&codec,1,&id);
-  if(g!=gen){soft_reset(&ctx,&opened,&refs);gen=g;active_codec=0;frames=slow=0;total=last=0;}
-  if(!len){sceKernelDelayThread(2000);continue;}
-  if(g!=L(&epoch)||id!=L(&rx_identity))continue;
-  int is9=codec==VF_CODEC_VP9;unsigned w=0,h=0;uint64_t begin=sceKernelGetProcessTimeWide();
-  if(active_codec!=codec){soft_reset(&ctx,&opened,&refs);active_codec=codec;}
-  vf_vp9_refs next=refs;int key=is9?vf_vp9_guard(au,len,&next,&w,&h):vf_vp8_key_size(au,len,&w,&h);
-  if(key<0){console_logf("[video] async guard reject codec=%d bytes=%u epoch=%u",codec,(unsigned)len,g);goto recover;}
-  if(!opened){
-   if(!key)continue;
-   vpx_codec_dec_cfg_t cfg={.threads=is9?2:1,.w=w,.h=h};
-   if(vpx_codec_dec_init(&ctx,is9?vpx_codec_vp9_dx():vpx_codec_vp8_dx(),&cfg,0)!=VPX_CODEC_OK){
-    memset(&ctx,0,sizeof ctx);cfg.threads=1;
-    if(vpx_codec_dec_init(&ctx,is9?vpx_codec_vp9_dx():vpx_codec_vp8_dx(),&cfg,0)!=VPX_CODEC_OK)goto recover;
-   }
-   opened=1;console_logf("[video] async decoder ready codec=%d %ux%u threads=%u epoch=%u",codec,w,h,cfg.threads,g);
-  }
-  if(vpx_codec_decode(&ctx,au,(unsigned)len,NULL,0)!=VPX_CODEC_OK){console_logf("[video] async decode error=%s",vpx_codec_error(&ctx));goto recover;}
-  refs=next;
-  {unsigned us=(unsigned)(sceKernelGetProcessTimeWide()-begin);frames++;total+=us;slow+=us>66667;
-   if(frames==1||frames%60==0)console_logf("[video] async decoded=%u mean_us=%u slow=%u source=%ux%u epoch=%u",frames,(unsigned)(total/frames),slow,w,h,g);}
-  if(is9&&w*h>640u*360u&&L(&quality)>144&&id==L(&rx_identity)){S(&quality,144);console_logf("[video] large VP9 source %ux%u; requesting 144p5",w,h);}
-  {vpx_codec_iter_t iter=NULL;vpx_image_t *im;
-   while((im=vpx_codec_get_frame(&ctx,&iter))){
-    if(im->fmt!=VPX_IMG_FMT_I420||!(is9?vf_vp9_size_ok(im->d_w,im->d_h):vf_vp8_size_ok(im->d_w,im->d_h))||!im->planes[0]||!im->planes[1]||!im->planes[2]||im->stride[0]<(int)im->d_w||im->stride[1]<(int)((im->d_w+1)/2)||im->stride[2]<(int)((im->d_w+1)/2))goto recover;
-    if(id!=L(&rx_identity)||!L(&watching))break;
-    uint64_t t=sceKernelGetProcessTimeWide();
-    if(last&&t-last<1000000ull/(is9?vf_video_fps():30u))continue;
-    soft_publish(im,codec,g,id);last=t;
-   }
-  }
-  continue;
- recover:
-  soft_reset(&ctx,&opened,&refs);
-  if(lock_video()){if(g==L(&epoch)&&id==L(&rx_identity)&&L(&watching)){rx_need_key=1;pending_n=0;pending_head=0;__atomic_add_fetch(&rx_drops,1,__ATOMIC_RELAXED);__atomic_add_fetch(&epoch,1,__ATOMIC_RELEASE);}unlock_video();}
- }
- return 0;
-}
-static int soft_present(decoder *d,vf_sps_size *source,unsigned id){
- soft_frame f={0};
- if(lock_video()){if(mailbox.data&&mailbox.id==id&&id==L(&rx_identity)&&L(&watching)){f=mailbox;memset(&mailbox,0,sizeof mailbox);}unlock_video();}
- if(!f.data)return 0;
- unsigned sw=f.w,sh=f.h,cw=(sw+1)/2,ch=(sh+1)/2;unsigned w=sw,h=sh;size_t ybytes=(size_t)sw*sh,cbytes=(size_t)cw*ch;
- const uint8_t *yp=f.data,*up=yp+ybytes,*vp=up+cbytes;
- int use_nv12=f.codec==VF_CODEC_VP9&&L(&prefer_nv12)&&!d->nv12_failed&&!f.full&&!(sw&1)&&!(sh&1);
- vita2d_wait_rendering_done();
- if(use_nv12){
-  if(!d->tex||!d->nv12||d->w!=(int)sw||d->h!=(int)sh||d->bt709!=f.bt709){
-   vita2d_texture *next=vf_nv12_create(sw,sh,f.bt709);
-   if(next){decoder_free_tex(d);d->tex=next;d->nv12=1;d->w=sw;d->h=sh;d->bt709=f.bt709;console_logf("[video] async NV12 active %ux%u",sw,sh);}
-   else {d->nv12_failed=1;use_nv12=0;console_logf("[video] async NV12 allocation failed; RGBA fallback");}
-  }
-  if(use_nv12&&d->tex){vf_yuv_nv12(vita2d_texture_get_datap(d->tex),(sw+15)&~15u,yp,sw,up,cw,vp,cw,sw,sh);goto presented;}
- }
- {unsigned q=vf_video_quality();if(q>360)q=360;
-  if(!vf_video_fit_at(sw,sh,q,&w,&h)){free(f.data);return 0;}
-  if(!d->tex||d->nv12||d->w!=(int)w||d->h!=(int)h){vita2d_texture *next=vita2d_create_empty_texture(w,h);if(!next){free(f.data);return 0;}decoder_free_tex(d);d->tex=next;d->w=w;d->h=h;}
-  uint8_t *dst=vita2d_texture_get_datap(d->tex);unsigned stride=vita2d_texture_get_stride(d->tex);
-  if(w==sw&&h==sh)vf_yuv_rgba_neon(dst,stride,yp,sw,up,cw,vp,cw,w,h);
-  else for(unsigned y=0;y<h;y++)for(unsigned x=0;x<w;x++){unsigned sy=y*sh/h,sx=x*sw/w;int u=up[(sy/2)*cw+sx/2]-128,v=vp[(sy/2)*cw+sx/2]-128;vf_yuv_pixel(dst+y*stride+x*4,yp[sy*sw+sx],409*v,-100*u-208*v,516*u);}
- }
- presented:if(!d->last_show)console_logf("[video] first picture presented codec=%d %ux%u nv12=%d epoch=%u",f.codec,sw,sh,d->nv12,f.gen);source->w=sw;source->h=sh;d->last_show=sceKernelGetProcessTimeWide();if(id==L(&rx_identity))S(&rx_last_output_ms,(unsigned)(d->last_show/1000));free(f.data);return 1;
 }
 /* Parameter sets may arrive in separate RTP access units before the IDR.
  * Keep only the last bounded SPS and PPS for the selected generation. */
@@ -407,27 +306,145 @@ static size_t avc_params_prepend(const vf_avc_params *ps,unsigned char *au,size_
  return n+ps->sn+ps->pn;
 }
 
+static int mailbox_put(unsigned char *p,unsigned w,unsigned h,unsigned g,unsigned id,int codec,int bt709,int full){
+ int accepted=0;if(lock_video()){if(L(&watching)&&id==L(&rx_identity)){
+  if(mailbox.data)__atomic_add_fetch(&rx_mailbox_replaced,1,__ATOMIC_RELAXED);
+  free(mailbox.data);mailbox=(soft_frame){p,w,h,g,id,codec,bt709,full};p=NULL;accepted=1;
+ }unlock_video();}free(p);return accepted;
+}
+static int avc_frame(decoder *d,unsigned char *au,size_t n,unsigned g,unsigned id){
+ SceAvcdecAu a={0};a.es.pBuf=au;a.es.size=n;a.pts.upper=a.pts.lower=a.dts.upper=a.dts.lower=0xffffffffu;
+ SceAvcdecPicture pic={0};pic.size=sizeof pic;pic.frame.pixelType=SCE_AVCDEC_PIXELFORMAT_RGBA8888;pic.frame.framePitch=d->source.coded_w;pic.frame.frameWidth=d->source.coded_w;pic.frame.frameHeight=d->source.coded_h;pic.frame.opt.rgba.alpha=255;pic.frame.pPicture[0]=d->out;
+ SceAvcdecPicture *pp=&pic;SceAvcdecArrayPicture arr={0};arr.numOfElm=1;arr.pPicture=&pp;
+ int rc=sceAvcdecDecode(&d->ctrl,&a,&arr);if(rc<0||!arr.numOfOutput)return rc<0?rc:0;
+ __atomic_add_fetch(&rx_decoded,1,__ATOMIC_RELAXED);
+ unsigned sw=d->source.w,sh=d->source.h,pitch=pic.frame.framePitch,w,h;
+ if(!vf_video_fit_at(sw,sh,vf_video_quality(),&w,&h)||pitch!=d->source.coded_w||d->source.left+sw>pitch||d->source.top+sh>d->source.coded_h)return -1;
+ uint64_t now=sceKernelGetProcessTimeWide();
+ if(d->last_show&&now-d->last_show<1000000ull/vf_video_fps())return 0;
+ unsigned char *p=malloc((size_t)w*h*4);if(!p)return 0;
+ const unsigned char *src=(const unsigned char*)d->out+((size_t)d->source.top*pitch+d->source.left)*4;
+ vf_rgba_fit(p,w*4,w,h,src,pitch*4,sw,sh);d->last_show=now;
+ return mailbox_put(p,w,h,g,id,VF_CODEC_H264,0,0);
+}
+/* Worker owns codec state; render thread owns textures. */
+static void soft_reset(vpx_codec_ctx_t *ctx,int *opened,vf_vp9_refs *refs){
+ if(*opened)vpx_codec_destroy(ctx);
+ memset(ctx,0,sizeof *ctx);memset(refs,0,sizeof *refs);*opened=0;
+}
+static void soft_publish(const vpx_image_t *im,int codec,unsigned g,unsigned id){
+ unsigned w=im->d_w,h=im->d_h,cw=(w+1)/2,ch=(h+1)/2;size_t ybytes=(size_t)w*h,cbytes=(size_t)cw*ch;
+ unsigned char *p=malloc(ybytes+2*cbytes);if(!p)return;
+ for(unsigned y=0;y<h;y++)memcpy(p+(size_t)y*w,im->planes[0]+(size_t)y*im->stride[0],w);
+ for(unsigned y=0;y<ch;y++){memcpy(p+ybytes+(size_t)y*cw,im->planes[1]+(size_t)y*im->stride[1],cw);memcpy(p+ybytes+cbytes+(size_t)y*cw,im->planes[2]+(size_t)y*im->stride[2],cw);}
+ mailbox_put(p,w,h,g,id,codec,im->cs==VPX_CS_BT_709,im->range==VPX_CR_FULL_RANGE);
+}
+static int soft_worker(SceSize n,void *arg){
+ (void)n;(void)arg;unsigned char *au=NULL;unsigned gen=~0u,frames=0,slow=0;uint64_t total=0,last=0;
+ vpx_codec_ctx_t ctx={0};vf_vp9_refs refs={0};int opened=0,active_codec=0;decoder avc={.fb=-1,.ob=-1};vf_avc_params ps={0};vf_sps_size src={0};
+ console_logf("[video] async decoder worker started");
+ for(;;){
+  if(!L(&watching)){if(opened)soft_reset(&ctx,&opened,&refs);if(avc.lib||avc.dec||avc.fb>=0||avc.ob>=0)avc_release(&avc);free(au);au=NULL;gen=~0u;sceKernelDelayThread(10000);continue;}
+  if(!au){au=malloc(VF_AU_MAX);if(!au){sceKernelDelayThread(50000);continue;}}
+  unsigned g=gen,id=0;int codec=0;size_t len=take_au(au,&g,&codec,1,&id);
+  if(g!=gen){soft_reset(&ctx,&opened,&refs);avc_release(&avc);memset(&ps,0,sizeof ps);memset(&src,0,sizeof src);gen=g;active_codec=0;frames=slow=0;total=last=0;}
+  if(!len){sceKernelDelayThread(2000);continue;}
+  if(g!=L(&epoch)||id!=L(&rx_identity))continue;
+  if(codec==VF_CODEC_H264){
+   vf_sps_size incoming={0};int sp=vf_au_sps(au,len,&incoming);
+   if(sp<0){avc_release(&avc);memset(&ps,0,sizeof ps);memset(&src,0,sizeof src);continue;}
+   if(sp>0&&(incoming.w<16||incoming.h<16))continue;
+   avc_params_take(&ps,au,len);
+   if(sp>0&&memcmp(&incoming,&src,sizeof src)){avc_release(&avc);src=incoming;console_logf("[video] source width=%u height=%u",src.w,src.h);}
+   if(!avc.dec&&src.w&&vf_au_has_idr(au,len)){len=avc_params_prepend(&ps,au,len);if(!len)continue;if(!decoder_open(&avc,&src)){avc_release(&avc);__atomic_add_fetch(&rx_decode_errors,1,__ATOMIC_RELAXED);console_logf("[video] decoder init failed");continue;}}
+   if(avc.dec&&avc.out){uint64_t t=sceKernelGetProcessTimeWide();int rc=avc_frame(&avc,au,len,g,id);unsigned us=(unsigned)(sceKernelGetProcessTimeWide()-t);frames++;if(rc<0){__atomic_add_fetch(&rx_decode_errors,1,__ATOMIC_RELAXED);console_logf("[video] decode rc=%d",rc);}if(frames==1||frames%60==0)console_logf("[video] AVC worker frames=%u us=%u",frames,us);}
+   continue;
+  }
+  int is9=codec==VF_CODEC_VP9;unsigned w=0,h=0;uint64_t begin=sceKernelGetProcessTimeWide();
+  if(active_codec!=codec){soft_reset(&ctx,&opened,&refs);active_codec=codec;}
+  vf_vp9_refs next=refs;int key=is9?vf_vp9_guard(au,len,&next,&w,&h):vf_vp8_key_size(au,len,&w,&h);
+  if(key<0){console_logf("[video] async guard reject codec=%d bytes=%u epoch=%u",codec,(unsigned)len,g);goto recover;}
+  if(!opened){
+   if(!key)continue;
+   vpx_codec_dec_cfg_t cfg={.threads=is9?2:1,.w=w,.h=h};
+   if(vpx_codec_dec_init(&ctx,is9?vpx_codec_vp9_dx():vpx_codec_vp8_dx(),&cfg,0)!=VPX_CODEC_OK){
+    memset(&ctx,0,sizeof ctx);cfg.threads=1;
+    if(vpx_codec_dec_init(&ctx,is9?vpx_codec_vp9_dx():vpx_codec_vp8_dx(),&cfg,0)!=VPX_CODEC_OK)goto recover;
+   }
+   opened=1;console_logf("[video] async decoder ready codec=%d %ux%u threads=%u epoch=%u",codec,w,h,cfg.threads,g);
+  }
+  {int rc=vpx_codec_decode(&ctx,au,(unsigned)len,NULL,0);if(rc!=VPX_CODEC_OK){console_logf("[video] async decode error=%d",rc);goto recover;}}
+  __atomic_add_fetch(&rx_decoded,1,__ATOMIC_RELAXED);
+  refs=next;
+  {unsigned us=(unsigned)(sceKernelGetProcessTimeWide()-begin);frames++;total+=us;slow+=us>66667;
+   if(frames==1||frames%60==0)console_logf("[video] async decoded=%u mean_us=%u slow=%u source=%ux%u epoch=%u",frames,(unsigned)(total/frames),slow,w,h,g);}
+  if(is9&&w*h>640u*360u&&L(&quality)>144&&id==L(&rx_identity)&&((int32_t)((unsigned)(sceKernelGetProcessTimeWide()/1000)-L(&manual_until_ms))>=0)){S(&quality,144);console_logf("[video] large VP9 source %ux%u; requesting 144p5",w,h);}
+  {vpx_codec_iter_t iter=NULL;vpx_image_t *im;
+   while((im=vpx_codec_get_frame(&ctx,&iter))){
+    if(im->fmt!=VPX_IMG_FMT_I420||!(is9?vf_vp9_size_ok(im->d_w,im->d_h):vf_vp8_size_ok(im->d_w,im->d_h))||!im->planes[0]||!im->planes[1]||!im->planes[2]||im->stride[0]<(int)im->d_w||im->stride[1]<(int)((im->d_w+1)/2)||im->stride[2]<(int)((im->d_w+1)/2))goto recover;
+    if(id!=L(&rx_identity)||!L(&watching))break;
+    uint64_t t=sceKernelGetProcessTimeWide();
+    if(last&&t-last<1000000ull/vf_video_fps())continue;
+    soft_publish(im,codec,g,id);last=t;
+   }
+  }
+  continue;
+ recover:
+  __atomic_add_fetch(&rx_decode_errors,1,__ATOMIC_RELAXED);
+  soft_reset(&ctx,&opened,&refs);
+  if(lock_video()){if(g==L(&epoch)&&id==L(&rx_identity)&&L(&watching)){rx_need_key=1;pending_n=0;pending_head=0;__atomic_add_fetch(&rx_drops,1,__ATOMIC_RELAXED);__atomic_add_fetch(&epoch,1,__ATOMIC_RELEASE);}unlock_video();}
+ }
+ return 0;
+}
+static int soft_present(decoder *d,vf_sps_size *source,unsigned id){
+ soft_frame f={0};
+ if(lock_video()){if(mailbox.data&&mailbox.id==id&&id==L(&rx_identity)&&L(&watching)){f=mailbox;memset(&mailbox,0,sizeof mailbox);}unlock_video();}
+ if(!f.data)return 0;
+ unsigned sw=f.w,sh=f.h,cw=(sw+1)/2,ch=(sh+1)/2;unsigned w=sw,h=sh;size_t ybytes=(size_t)sw*sh,cbytes=(size_t)cw*ch;
+ const uint8_t *yp=f.data,*up=yp+ybytes,*vp=up+cbytes;
+ int use_nv12=f.codec==VF_CODEC_VP9&&L(&prefer_nv12)&&!d->nv12_failed&&!f.full&&!(sw&1)&&!(sh&1);
+ vita2d_wait_rendering_done();
+ if(f.codec==VF_CODEC_H264){
+  if(!d->tex||d->nv12||d->w!=(int)w||d->h!=(int)h){vita2d_texture *next=vita2d_create_empty_texture(w,h);if(!next){free(f.data);return 0;}decoder_free_tex(d);d->tex=next;d->w=w;d->h=h;}
+  uint8_t *dst=vita2d_texture_get_datap(d->tex);unsigned stride=vita2d_texture_get_stride(d->tex);
+  for(unsigned y=0;y<h;y++)memcpy(dst+(size_t)y*stride,f.data+(size_t)y*w*4,w*4);
+  goto presented;
+ }
+ if(use_nv12){
+  if(!d->tex||!d->nv12||d->w!=(int)sw||d->h!=(int)sh||d->bt709!=f.bt709){
+   vita2d_texture *next=vf_nv12_create(sw,sh,f.bt709);
+   if(next){decoder_free_tex(d);d->tex=next;d->nv12=1;d->w=sw;d->h=sh;d->bt709=f.bt709;console_logf("[video] async NV12 active %ux%u",sw,sh);}
+   else {d->nv12_failed=1;use_nv12=0;console_logf("[video] async NV12 allocation failed; RGBA fallback");}
+  }
+  if(use_nv12&&d->tex){vf_yuv_nv12(vita2d_texture_get_datap(d->tex),(sw+15)&~15u,yp,sw,up,cw,vp,cw,sw,sh);goto presented;}
+ }
+ {unsigned q=vf_video_quality();if(q>360)q=360;
+  if(!vf_video_fit_at(sw,sh,q,&w,&h)){free(f.data);return 0;}
+  if(!d->tex||d->nv12||d->w!=(int)w||d->h!=(int)h){vita2d_texture *next=vita2d_create_empty_texture(w,h);if(!next){free(f.data);return 0;}decoder_free_tex(d);d->tex=next;d->w=w;d->h=h;}
+  uint8_t *dst=vita2d_texture_get_datap(d->tex);unsigned stride=vita2d_texture_get_stride(d->tex);
+  if(w==sw&&h==sh)vf_yuv_rgba_neon(dst,stride,yp,sw,up,cw,vp,cw,w,h);
+  else for(unsigned y=0;y<h;y++)for(unsigned x=0;x<w;x++){unsigned sy=y*sh/h,sx=x*sw/w;int u=up[(sy/2)*cw+sx/2]-128,v=vp[(sy/2)*cw+sx/2]-128;vf_yuv_pixel(dst+y*stride+x*4,yp[sy*sw+sx],409*v,-100*u-208*v,516*u);}
+ }
+ presented:__atomic_add_fetch(&rx_presented,1,__ATOMIC_RELAXED);if(!d->last_show)console_logf("[video] first picture presented codec=%d %ux%u nv12=%d epoch=%u",f.codec,sw,sh,d->nv12,f.gen);source->w=sw;source->h=sh;d->last_show=sceKernelGetProcessTimeWide();if(id==L(&rx_identity))S(&rx_last_output_ms,(unsigned)(d->last_show/1000));free(f.data);return 1;
+}
 /* Render-thread-owned grid decoder and one 160x120 local preview. The modal
  * always releases these first, so hardware AVC is never opened twice. */
 static decoder grid_dec={.fb=-1,.ob=-1};
-static vf_avc_params grid_params;
 static vf_sps_size grid_source;
-static unsigned grid_gen=~0u,grid_serial=~0u,grid_identity=~0u;
-static int grid_blocked;
+static unsigned grid_serial=~0u,grid_identity=~0u;
 static char grid_sid[128];
-static unsigned char *grid_au;
 static vita2d_texture *grid_local;
 static unsigned char grid_yuv[PREVIEW_BYTES];
 static uint64_t grid_retry,grid_quality_at;
 static unsigned grid_drop_sample;
 static void grid_reset_decoder(void){
- decoder_close(&grid_dec);free(grid_au);grid_au=NULL;grid_gen=~0u;grid_identity=~0u;grid_blocked=0;grid_quality_at=0;grid_drop_sample=0;memset(&grid_params,0,sizeof grid_params);memset(&grid_source,0,sizeof grid_source);
+ decoder_close(&grid_dec);grid_identity=~0u;grid_quality_at=0;grid_drop_sample=0;memset(&grid_source,0,sizeof grid_source);
 }
 void vf_video_grid_prepare(const char *sid,int visible){
  visible=visible&&L(&session)&&vf_native_voice_ready()&&!L(&modal_visible);
  if(!visible){
   int was=L(&grid_visible);S(&grid_visible,0);
-  if(was||grid_sid[0]||grid_au||grid_local){
+  if(was||grid_sid[0]||grid_local){
    if(was)select_video(NULL);
    grid_sid[0]=0;grid_reset_decoder();if(grid_local){vita2d_wait_rendering_done();vita2d_free_texture(grid_local);grid_local=NULL;}grid_serial=~0u;grid_retry=0;
    if(lock_video()){drop_preview_locked();unlock_video();}
@@ -440,24 +457,15 @@ void vf_video_grid_prepare(const char *sid,int visible){
  if(strcmp(grid_sid,sid)||strcmp(current,sid)){
   if(strcmp(grid_sid,sid)||t>=grid_retry){
    snprintf(grid_sid,sizeof grid_sid,"%s",sid);grid_reset_decoder();grid_retry=t+2000000ull;
-   if(*sid){S(&quality,360);if(select_video(sid))grid_au=malloc(VF_AU_MAX);if(!grid_au)select_video(NULL);}
+   if(*sid){S(&quality,360);if(!select_video(sid))grid_sid[0]=0;}
    else select_video(NULL);
   }
  }
- if(grid_au&&grid_sid[0]&&L(&watching)){
+ if(grid_sid[0]&&L(&watching)){
    if(!grid_quality_at)grid_quality_at=t;
    if(t-grid_quality_at>=5000000ull){unsigned drops=L(&rx_drops);if(drops>=grid_drop_sample&&drops-grid_drop_sample>=12&&L(&rx_codec)==VF_CODEC_VP9)S(&quality,144);grid_drop_sample=drops;grid_quality_at=t;}
-  int codec=0;unsigned g=grid_gen,id=grid_identity;size_t n=take_au(grid_au,&g,&codec,0,&id);
-  if(id!=grid_identity){decoder_close(&grid_dec);grid_identity=id;}
-  if(g!=grid_gen){decoder_recover(&grid_dec);grid_gen=g;grid_blocked=0;memset(&grid_params,0,sizeof grid_params);memset(&grid_source,0,sizeof grid_source);}
+  unsigned id=L(&rx_identity);if(id!=grid_identity){decoder_close(&grid_dec);grid_identity=id;memset(&grid_source,0,sizeof grid_source);}
   soft_present(&grid_dec,&grid_source,grid_identity);
-  if(n&&codec==VF_CODEC_H264){
-   vf_sps_size incoming={0};int sp=vf_au_sps(grid_au,n,&incoming);
-   if(sp>=0)avc_params_take(&grid_params,grid_au,n);else{grid_blocked=1;decoder_recover(&grid_dec);}
-   if(sp>0&&incoming.w>=16&&incoming.h>=16&&(grid_blocked||memcmp(&incoming,&grid_source,sizeof incoming))){decoder_recover(&grid_dec);grid_source=incoming;grid_blocked=0;}
-   if(!grid_blocked&&!grid_dec.dec&&grid_source.w&&vf_au_has_idr(grid_au,n)){n=avc_params_prepend(&grid_params,grid_au,n);if(n&&!decoder_open(&grid_dec,&grid_source)){decoder_recover(&grid_dec);grid_blocked=1;console_logf("[video] decoder init failed");}}
-   if(n&&!grid_blocked&&grid_dec.dec&&decode(&grid_dec,grid_au,n)<0)console_logf("[video] grid decode error codec=%d",codec);
-  }
  }
  if(!L(&active)){if(grid_local){vita2d_wait_rendering_done();vita2d_free_texture(grid_local);grid_local=NULL;}grid_serial=~0u;return;}
  int changed=0;if(lock_video()){if(preview&&preview_serial!=grid_serial){memcpy(grid_yuv,preview,PREVIEW_BYTES);grid_serial=preview_serial;changed=1;}unlock_video();}
@@ -481,8 +489,8 @@ int vf_video_grid_draw(int self,const char *sid,int x,int y,int w,int h){
 static void video_modal(const char *initial_uid,const char *initial_sid){
  vf_video_grid_prepare(NULL,0);S(&quality,360);
  if(!vf_native_voice_ready()||!L(&session))return;
- unsigned char *au=NULL,*local=NULL;vita2d_texture *self_tex=NULL;
- decoder d={.fb=-1,.ob=-1};unsigned gen=~0u,identity=~0u,shown=0,errors=0,last_shown=0,fps=0,local_serial=~0u;uint64_t sample=sceKernelGetProcessTimeWide();int blocked=0,sel=0,offset=0;vf_sps_size source={0};vf_avc_params params={0};
+ unsigned char *local=NULL;vita2d_texture *self_tex=NULL;
+ decoder d={.fb=-1,.ob=-1};unsigned identity=~0u,shown=0,errors=0,last_shown=0,fps=0,local_serial=~0u;uint64_t sample=sceKernelGetProcessTimeWide();int blocked=0,sel=0,offset=0;vf_sps_size source={0};
  vf_video_list list;char focus_sid[128]="",name[80]="",av[40]="";unsigned drop_sample=L(&rx_drops);unsigned long long quality_at=sceKernelGetProcessTimeWide();
  S(&modal_visible,1);select_video(NULL);vf_video_snapshot(&list);
  int first=initial_sid?vf_video_find(&list,initial_sid):vf_video_find_user(&list,initial_uid);
@@ -493,7 +501,7 @@ static void video_modal(const char *initial_uid,const char *initial_sid){
  SceCtrlData pad={0};sceCtrlPeekBufferPositive(0,&pad,1);unsigned prev=pad.buttons;int prev_touch=1;
  while(!exit_view&&L(&session)&&vf_native_voice_ready()){
   vf_video_snapshot(&list);int focused=focus_sid[0]&&L(&watching)&&!strcmp(focus_sid,list.selected);
-  if(!focused&&focus_sid[0]){if(initial_sid)break;focus_sid[0]=0;decoder_close(&d);free(au);au=NULL;gen=~0u;blocked=0;memset(&source,0,sizeof source);}
+  if(!focused&&focus_sid[0]){if(initial_sid)break;focus_sid[0]=0;decoder_close(&d);blocked=0;memset(&source,0,sizeof source);}
   if(sel>=(int)list.count)sel=list.count?(int)list.count-1:0;
   if(sel<0)sel=0;if(offset>sel)offset=sel;if(sel>=offset+6)offset=sel-5;
   SceCtrlData cur={0};sceCtrlPeekBufferPositive(0,&cur,1);unsigned press=cur.buttons&~prev;prev=cur.buttons;
@@ -523,14 +531,14 @@ static void video_modal(const char *initial_uid,const char *initial_sid){
   if(press&SCE_CTRL_CIRCLE){
    if(options){options=0;continue;}
    if(!focused||initial_sid)break;
-   select_video(NULL);focus_sid[0]=0;focused=0;decoder_close(&d);free(au);au=NULL;gen=~0u;blocked=0;memset(&source,0,sizeof source);
+   select_video(NULL);focus_sid[0]=0;focused=0;decoder_close(&d);blocked=0;memset(&source,0,sizeof source);
   }
   if(focused){
-   if(press&SCE_CTRL_LTRIGGER){S(&quality,L(&quality)>240?240:144);quality_at=sceKernelGetProcessTimeWide();drop_sample=L(&rx_drops);}
-   if(press&SCE_CTRL_RTRIGGER){S(&quality,L(&quality)<240?240:L(&rx_codec)==VF_CODEC_H264?480:360);quality_at=sceKernelGetProcessTimeWide();drop_sample=L(&rx_drops);}
+   if(press&SCE_CTRL_LTRIGGER){S(&quality,L(&quality)>240?240:144);quality_at=sceKernelGetProcessTimeWide();S(&manual_until_ms,(unsigned)(quality_at/1000)+15000);console_logf("[video] manual quality=%u fps=%u",vf_video_quality(),vf_video_fps());drop_sample=L(&rx_drops);}
+   if(press&SCE_CTRL_RTRIGGER){S(&quality,L(&quality)<240?240:L(&rx_codec)==VF_CODEC_H264?480:360);quality_at=sceKernelGetProcessTimeWide();S(&manual_until_ms,(unsigned)(quality_at/1000)+15000);console_logf("[video] manual quality=%u fps=%u",vf_video_quality(),vf_video_fps());drop_sample=L(&rx_drops);}
    if(press&SCE_CTRL_UP){int v=L(&stream_gain);S(&stream_gain,v<190?v+10:200);}
    if(press&SCE_CTRL_DOWN){int v=L(&stream_gain);S(&stream_gain,v>10?v-10:0);}
-   if(sceKernelGetProcessTimeWide()-quality_at>=5000000ull){unsigned drops=L(&rx_drops);if(drops>=drop_sample&&drops-drop_sample>=12){unsigned q=L(&quality);S(&quality,q>360?360:q>240?240:144);}drop_sample=drops;quality_at=sceKernelGetProcessTimeWide();}
+   if(sceKernelGetProcessTimeWide()-quality_at>=5000000ull&&(int32_t)((unsigned)(sceKernelGetProcessTimeWide()/1000)-L(&manual_until_ms))>=0){unsigned drops=L(&rx_drops);if(drops>=drop_sample&&drops-drop_sample>=12){unsigned q=L(&quality);S(&quality,q>360?360:q>240?240:144);}drop_sample=drops;quality_at=sceKernelGetProcessTimeWide();}
   }
   if(press&SCE_CTRL_SQUARE)vf_video_camera_toggle();
   if(press&SCE_CTRL_TRIANGLE){S(&device,!L(&device));if(lock_video()){drop_preview_locked();unlock_video();}}
@@ -538,26 +546,11 @@ static void video_modal(const char *initial_uid,const char *initial_sid){
    if((press&SCE_CTRL_UP)&&sel>0)sel--;
    if((press&SCE_CTRL_DOWN)&&sel+1<(int)list.count)sel++;
    if(sel<offset)offset=sel;if(sel>=offset+6)offset=sel-5;
-   if((press&SCE_CTRL_CROSS)&&list.count&&select_video(list.items[sel].sid)){snprintf(focus_sid,sizeof focus_sid,"%s",list.items[sel].sid);focused=1;gen=~0u;blocked=0;}
+   if((press&SCE_CTRL_CROSS)&&list.count&&select_video(list.items[sel].sid)){snprintf(focus_sid,sizeof focus_sid,"%s",list.items[sel].sid);focused=1;blocked=0;}
   }
-  if(focused&&!au){au=malloc(VF_AU_MAX);if(!au){select_video(NULL);focus_sid[0]=0;focused=0;}}
-  if(focused&&au){
-   unsigned g=gen,id=identity;int codec=VF_CODEC_NONE;size_t n=take_au(au,&g,&codec,0,&id);
-    if(id!=identity){decoder_close(&d);identity=id;}
-   if(g!=gen){decoder_recover(&d);gen=g;blocked=0;memset(&params,0,sizeof params);memset(&source,0,sizeof source);fps=0;last_shown=shown;sample=sceKernelGetProcessTimeWide();}
-    if(soft_present(&d,&source,identity))shown++;
-   if(n&&codec==VF_CODEC_H264){
-    vf_sps_size incoming={0};int sp=vf_au_sps(au,n,&incoming);
-    if(sp>=0)avc_params_take(&params,au,n);else memset(&params,0,sizeof params);
-    if(sp<0){if(!blocked){errors++;console_logf("[video] unsupported source SPS");}decoder_recover(&d);blocked=1;memset(&source,0,sizeof source);}
-    else if(sp>0&&incoming.w>=16&&incoming.h>=16){if(memcmp(&incoming,&source,sizeof source)||blocked){decoder_recover(&d);source=incoming;blocked=0;console_logf("[video] source width=%u height=%u",source.w,source.h);}}
-    if(!blocked&&!d.dec&&source.w&&vf_au_has_idr(au,n)){
-     size_t with_params=avc_params_prepend(&params,au,n);
-     if(!with_params){n=0;console_logf("[video] waiting for AVC parameter sets");}
-     else{n=with_params;if(!decoder_open(&d,&source)){decoder_recover(&d);blocked=1;errors++;console_logf("[video] decoder init failed");}}
-    }
-   }
-   if(n&&codec==VF_CODEC_H264&&d.dec&&d.out){int rc=decode(&d,au,n);if(rc>0)shown++;else if(rc<0){errors++;if(errors==1||errors%60==0)console_logf("[video] decode rc=%d",rc);}}
+  if(focused){
+   unsigned id=L(&rx_identity);if(id!=identity){decoder_close(&d);identity=id;memset(&source,0,sizeof source);}
+   if(soft_present(&d,&source,identity))shown++;
   }
   /* Never retain a local texture when any remote camera/stream is advertised.
      Keep the physical camera and its encoder running independently. */
@@ -625,8 +618,8 @@ static void video_modal(const char *initial_uid,const char *initial_sid){
   vita2d_end_drawing();vita2d_swap_buffers();sceDisplayWaitVblankStart();
  }
  S(&modal_visible,0);select_video(NULL);if(lock_video()){drop_preview_locked();unlock_video();}
- decoder_close(&d);vita2d_wait_rendering_done();if(self_tex)vita2d_free_texture(self_tex);free(local);free(au);
- console_logf("[video] viewer end frames=%u drops=%u errors=%u packets=%u access_units=%u",shown,L(&rx_drops),errors,L(&rx_packets),L(&rx_frames));
+ decoder_close(&d);vita2d_wait_rendering_done();if(self_tex)vita2d_free_texture(self_tex);free(local);
+ console_logf("[video] viewer end frames=%u drops=%u errors=%u packets=%u access_units=%u",shown,L(&rx_drops),errors+L(&rx_decode_errors),L(&rx_packets),L(&rx_frames));
 }
 void vf_video_modal(void){video_modal(NULL,NULL);}
 void vf_video_modal_user(const char *uid){char copy[24]={0};if(uid)snprintf(copy,sizeof copy,"%s",uid);video_modal(copy,NULL);}
