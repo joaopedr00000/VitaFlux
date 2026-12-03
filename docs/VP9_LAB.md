@@ -17,3 +17,6 @@ Square starts an optional 30-minute offline repeated decode/reopen stress loop a
 
 ## Lab 0.3 — report integrity
 New separate title ID VFLABVP03 (does not replace 0.1/0.2). New directory ux0:data/VFVP9-03/run-NNNN/vp9-03-NNNN.txt, never overwrite. Build SHA is visible on screen and in report. Header must be flushed, storage synced and read back before tests start; begin and result records synced individually outside timed intervals. On storage failure stop, display error; at exit reopen and verify footer. START runs five 360p two-thread comparison trials (paired, NEON, NV12 pack, RTP, GPU); X retains full benchmark, Triangle additional clocks, Square stress. Use START first, send the exact path shown on screen; no need to rerun a full benchmark to verify logging. Client code unchanged. Hardware storage behavior remains to be verified.
+
+## Live stability build after Lab 0.3
+96 cases, 11520 outputs, zero errors at 500 MHz. Two decoder threads, NV12 preferred. Independent VP9/VP8 CPU worker, bounded single-frame I420 mailbox, render thread owns textures. Retain last picture on same selection recovery, clear on selection identity change. PLI only on recovery or stall. Request 144p if received VP9 exceeds 360p. H264 stays hardware on render thread. New concurrent path needs hardware testing; 480p30 is a future target.

@@ -414,7 +414,7 @@ static void video_pump(call *c,ws_client *w){
    if(!strcmp(c->viewing,c->videos[i].sid)){tr=c->videos[i].id;pts=c->videos[i].pts;}
   }unlock(c);}
   char current[128];vf_video_selected(current);if(!strcmp(current,c->viewing))vf_video_track(c->viewing,tr,&pts);
-  if(!strcmp(current,c->viewing)&&now()-c->video_pli>=2000){c->video_pli=now();int rc=tr>=0?rtcRequestKeyframe(tr):-1;console_logf("[video] selected track bound=%d keyframe rc=%d",tr>=0,rc);}
+  if(!strcmp(current,c->viewing)&&now()-c->video_pli>=2000){c->video_pli=now();if(vf_video_needs_keyframe()){int rc=tr>=0?rtcRequestKeyframe(tr):-1;console_logf("[video] selected track bound=%d keyframe rc=%d",tr>=0,rc);}}
  }
  int want=vf_video_camera_wanted();
  if(want&&!c->video_requested&&c->remote[0]){
