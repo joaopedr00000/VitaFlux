@@ -144,6 +144,13 @@ static void receive_au_locked(int codec,const uint8_t *payload,size_t len,uint16
     if(key<0)rc=-1;
     else if(rx_need_key&&key==0)rc=0;
     else if(key>0)rx_need_key=0;
+   }
+   if(rc>0&&pending_n<VF_VIDEO_QUEUE){unsigned slot=(pending_head+pending_n)%VF_VIDEO_QUEUE;pending_sizes[slot]=assembler->n;pending_codecs[slot]=codec;memcpy(pending+(size_t)slot*VF_AU_MAX,assembler->data,assembler->n);pending_n++;__atomic_add_fetch(&rx_frames,1,__ATOMIC_RELAXED);}
+   else if(rc<0||(rc>0&&pending_n==VF_VIDEO_QUEUE)){
+     if(codec==VF_CODEC_VP9){if(rc<0)vp9_bad_rtp++;else vp9_queue_overflow++;if((vp9_bad_rtp+vp9_queue_overflow)%60==1)console_logf("[video] VP9 recovery bad_rtp=%u overflow=%u waiting_key=%u",vp9_bad_rtp,vp9_queue_overflow,vp9_wait_key);}
+    __atomic_add_fetch(&rx_drops,1,__ATOMIC_RELAXED);
+    if(codec==VF_CODEC_VP8||codec==VF_CODEC_VP9){rx_need_key=1;pending_n=0;pending_head=0;__atomic_add_fetch(&epoch,1,__ATOMIC_RELEASE);}
+   }
 }
 void vf_video_packet(int tr,const char *p,int n,void *arg){
  (void)arg;if(n<12||!L(&session)||!L(&watching)||!lock_video())return;
@@ -170,13 +177,6 @@ void vf_video_packet(int tr,const char *p,int n,void *arg){
     if(rr<0){vp9_reordered_loss++;vf_au_reset(assembler);rx_need_key=1;pending_n=0;pending_head=0;__atomic_add_fetch(&epoch,1,__ATOMIC_RELEASE);__atomic_add_fetch(&rx_drops,1,__ATOMIC_RELAXED);}
     vf_reorder_packet q;while(vf_reorder_pop(&vp9_reorder,&q))receive_au_locked(codec,q.data,q.n,q.seq,q.ts,q.marker);
    }else receive_au_locked(codec,b.p,b.n,seq,ts,!!(raw[1]&128));
-   }
-   if(rc>0&&pending_n<VF_VIDEO_QUEUE){unsigned slot=(pending_head+pending_n)%VF_VIDEO_QUEUE;pending_sizes[slot]=assembler->n;pending_codecs[slot]=codec;memcpy(pending+(size_t)slot*VF_AU_MAX,assembler->data,assembler->n);pending_n++;__atomic_add_fetch(&rx_frames,1,__ATOMIC_RELAXED);}
-   else if(rc<0||(rc>0&&pending_n==VF_VIDEO_QUEUE)){
-     if(codec==VF_CODEC_VP9){if(rc<0)vp9_bad_rtp++;else vp9_queue_overflow++;if((vp9_bad_rtp+vp9_queue_overflow)%60==1)console_logf("[video] VP9 recovery bad_rtp=%u overflow=%u waiting_key=%u",vp9_bad_rtp,vp9_queue_overflow,vp9_wait_key);}
-    __atomic_add_fetch(&rx_drops,1,__ATOMIC_RELAXED);
-    if(codec==VF_CODEC_VP8||codec==VF_CODEC_VP9){rx_need_key=1;pending_n=0;pending_head=0;__atomic_add_fetch(&epoch,1,__ATOMIC_RELEASE);}
-   }
   }
  }
  packet_done:unlock_video();
