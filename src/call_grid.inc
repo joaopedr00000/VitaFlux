@@ -2,6 +2,7 @@
 /* Shared expanded call grid. One page of six tiles; stream identities use
  * exact track SIDs and only the selected track opens a decoder. */
 #include "call_grid.h"
+#include <psp2/kernel/processmgr.h>
 extern int vf_stream_preview_key(const char *,char *,size_t);
 typedef struct {int media;call_tile person;vf_video_item video;} vf_grid_entry;
 static vf_grid_entry vf_grid_entries[VF_GRID_MAX];
