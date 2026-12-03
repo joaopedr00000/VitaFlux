@@ -1,0 +1,118 @@
+/* One-peer, audio-only mesh experiment. No media is enabled until DTLS/SRTP,
+ * roster validation and local explicit consent. Gateway owns signal transport. */
+#include "mesh_signal.h"
+static json_t *mesh_track_info(const char *self,int mute,json_int_t version){
+ char sid[160];snprintf(sid,sizeof sid,"TR_%s_microphone",self);
+ return json_pack("{s:s,s:I,s:[{s:s,s:s,s:b}]}","t","tracks","v",version,"tracks","src","microphone","sid",sid,"m",mute);
+}
+static int mesh_send(const vf_mesh_io *io,json_t *j){
+ if(!j)return 0;int ok=io->send(io->opaque,j);json_decref(j);return ok;
+}
+static int mesh_add(call *c,const vf_mesh_line lines[4],int offer,int tr[4],const char *uid){
+ for(int i=0;i<4;i++){
+  rtcTrackInit t={0};t.direction=i==0?RTC_DIRECTION_SENDRECV:RTC_DIRECTION_INACTIVE;
+  /* For the offerer, provide a VP8 placeholder. In answers mirror the
+     remote selected video codec through its full media description below. */
+  t.codec=(i==0||i==3)?RTC_CODEC_OPUS:RTC_CODEC_VP8;t.payloadType=lines[i].pt;
+  uint32_t seed[3];if(!rng(seed,sizeof seed))return 0;
+  t.ssrc=seed[0]?seed[0]:1;t.mid=lines[i].mid;t.name="vita";t.msid="vita";t.trackId=i==0?"microphone":"unused";
+  tr[i]=rtcAddTrackEx(c->pc[0],&t);if(tr[i]<0)return 0;
+  if(i==0){
+   c->track=tr[i];c->ssrc=t.ssrc;
+   rtcPacketizerInit p={0};p.ssrc=t.ssrc;p.cname="vita";p.payloadType=t.payloadType;p.clockRate=48000;p.sequenceNumber=(uint16_t)seed[1];p.timestamp=seed[2];
+   rtcSetUserPointer(c->track,c);
+   if(rtcSetOpusPacketizer(c->track,&p)<0||rtcChainRtcpSrReporter(c->track)<0||rtcChainRtcpReceivingSession(c->track)<0||rtcSetMessageCallback(c->track,on_rtp)<0)return 0;
+   speaker *sp=&c->sp[0];memset(sp,0,sizeof *sp);sp->id=c->track;sp->pt=t.payloadType;sp->red_pt=-1;snprintf(sp->uid,24,"%s",uid);c->nsp=1;
+  }
+ }
+ (void)offer;return 1;
+}
+static void mesh_description(int pc,const char *sdp,const char *type,void *ptr){
+ call *c=ptr;if(!c||LOAD(&c->stop)||pc!=c->pc[0])return;
+ size_t n=strlen(sdp);if(n>=VF_MESH_SDP_MAX||!n||(strcmp(type,"offer")&&strcmp(type,"answer"))){SAVE(&c->overflow,1);return;}
+ event e={.field=!strcmp(type,"offer")?1:2};e.sdp=malloc(n+1);if(!e.sdp){SAVE(&c->overflow,1);return;}memcpy(e.sdp,sdp,n+1);if(!push(c,&e))clear_event(&e);
+}
+int vf_native_mesh_run(const vf_mesh_io *io,const char *self,const char *peer,const char *uid,json_t *ice){
+ if(!io||!vf_mesh_conn_ok(self)||!vf_mesh_conn_ok(peer)||!vf_id(uid)||quarantined)return quarantined?-9:-1;
+ call *c=calloc(1,sizeof *c);if(!c)return -1;
+ int tr[4]={-1,-1,-1,-1},result=-6,offer=vf_mesh_offerer(self,peer),remote=0,requested=0;
+ json_int_t gen=0,version=1,want_version=0,tracks_version=0,remote_want_version=0;
+ char remote_sid[160],local_sid[160];snprintf(remote_sid,sizeof remote_sid,"TR_%s_microphone",peer);snprintf(local_sid,sizeof local_sid,"TR_%s_microphone",self);
+ c->mesh=1;SAVE(&c->mesh_want,0);c->pc[0]=c->pc[1]=c->track=c->tx=c->rx=c->video_track=-1;c->mux=sceKernelCreateMutex("vf_mesh",0,0,NULL);if(c->mux<0){free(c);return -1;}
+ SAVE(&media_ready,0);SAVE(&muted,1);SAVE(&deafened,1);SAVE(&ptt,0);SAVE(&received,0);SAVE(&signal_rtt,-1);peer_reset();rtcInitLogger(RTC_LOG_NONE,NULL);
+ size_t i,k;json_t *server,*url;json_array_foreach(ice,i,server)json_array_foreach(json_object_get(server,"urls"),k,url){
+  const char *u=json_string_value(url);if(!u||strncmp(u,"stun:",5)||strlen(u)>=sizeof c->ice[0]||c->ice_n>=8)continue;
+  snprintf(c->ice[c->ice_n],sizeof c->ice[0],"%s",u);c->ice_ptr[c->ice_n]=c->ice[c->ice_n];c->ice_n++;
+ }
+ if(vf_rtc_runtime_selftest()<0)goto cleanup;
+ c->rtc_started=1;int init=rtc_preloaded?0:vf_rtc_preload_checked();if(init<0)goto cleanup;c->rtc_init_ok=1;rtc_preloaded=1;
+ rtcConfiguration cfg={0};cfg.iceServers=c->ice_ptr;cfg.iceServersCount=c->ice_n;cfg.certificateType=RTC_CERTIFICATE_ECDSA;cfg.disableAutoNegotiation=true;cfg.forceMediaTransport=true;cfg.mtu=1200;cfg.bindAddress="0.0.0.0";
+ c->pc[0]=rtcCreatePeerConnection(&cfg);if(c->pc[0]<0)goto cleanup;rtcSetUserPointer(c->pc[0],c);
+ if(rtcSetLocalDescriptionCallback(c->pc[0],mesh_description)<0||rtcSetLocalCandidateCallback(c->pc[0],on_candidate)<0||rtcSetStateChangeCallback(c->pc[0],on_state)<0||rtcSetIceStateChangeCallback(c->pc[0],on_ice_state)<0)goto cleanup;
+ unsigned long long deadline=now()+45000,last=now();int last_mute=1;
+ if(offer){
+  vf_mesh_line lines[4]={{"0",111},{"1",96},{"2",96},{"3",111}};
+  gen=(json_int_t)(now()+1);if(!mesh_add(c,lines,1,tr,uid)||rtcSetLocalDescription(c->pc[0],"offer")<0)goto cleanup;
+ }else if(!mesh_send(io,json_pack("{s:s,s:i}","t","need-offer","g",0)))goto cleanup;
+ if(!mesh_send(io,mesh_track_info(self,1,version)))goto cleanup;
+ while(io->alive(io->opaque)&&!LOAD(&c->overflow)){
+  if(!c->media&&now()>deadline){result=-3;break;}
+  int st=LOAD(&c->st[0]);if(st==RTC_FAILED||st==RTC_CLOSED||(c->media&&st==RTC_DISCONNECTED)){result=-4;break;}
+  json_t *j;unsigned steps=0;
+  while(steps++<VF_MESH_QUEUE&&(j=io->recv(io->opaque))!=NULL){
+   int ok=1;const char *t=json_string_value(json_object_get(j,"t"));json_int_t g=json_integer_value(json_object_get(j,"g"));
+   if(!vf_mesh_signal_ok(j)){json_decref(j);continue;}
+   if(!strcmp(t,"offer")&&!offer&&!remote&&g>0){
+    vf_mesh_line lines[4];const char *sdp=json_string_value(json_object_get(j,"sdp"));
+    /* Only the exact four sections, with Opus and compatible video placeholder
+       codecs, are supported by the first lab. */
+    ok=vf_mesh_layout(sdp,lines);
+    if(ok){gen=g;ok=mesh_add(c,lines,0,tr,uid)&&rtcSetRemoteDescription(c->pc[0],sdp,"offer")>=0&&rtcSetLocalDescription(c->pc[0],"answer")>=0;remote=ok;}
+   }else if(!strcmp(t,"answer")&&offer&&!remote&&g==gen){
+    vf_mesh_line lines[4];const char *sdp=json_string_value(json_object_get(j,"sdp"));
+    ok=vf_mesh_layout(sdp,lines)&&lines[0].pt==111&&rtcSetRemoteDescription(c->pc[0],sdp,"answer")>=0;remote=ok;
+   }else if(!strcmp(t,"ice")&&g>0){
+    json_t *ice=json_object_get(j,"c");
+    if(!json_is_null(ice)){
+     const char *cand=json_string_value(json_object_get(ice,"candidate")),*mid=json_string_value(json_object_get(ice,"sdpMid"));
+     if(cand&&*cand&&mid){
+      if(remote&&g==gen)rtcAddRemoteCandidate(c->pc[0],cand,mid);
+      else if(!remote&&c->remote_count<EVENT_MAX){event *e=&c->remote_q[c->remote_count++];e->sdp_id=(uint32_t)g;snprintf(e->cand,sizeof e->cand,"%s",cand);snprintf(e->mid,sizeof e->mid,"%s",mid);}
+     }
+    }
+   }else if(!strcmp(t,"tracks")){
+    json_int_t v=json_integer_value(json_object_get(j,"v"));if(v>tracks_version){tracks_version=v;int wanted=0;size_t q;json_t *track;
+     json_array_foreach(json_object_get(j,"tracks"),q,track){const char *sid=json_string_value(json_object_get(track,"sid")),*src=json_string_value(json_object_get(track,"src"));if(sid&&src&&!strcmp(sid,remote_sid)&&!strcmp(src,"microphone"))wanted=1;}
+     if(wanted!=requested||!want_version){requested=wanted;json_t *list=wanted?json_pack("[s]",remote_sid):json_array();ok=mesh_send(io,json_pack("{s:s,s:I,s:o}","t","want","v",++want_version,"sids",list));}
+    }
+   }else if(!strcmp(t,"want")){
+    json_int_t v=json_integer_value(json_object_get(j,"v"));if(v>remote_want_version){remote_want_version=v;int wants=0;size_t q;json_t *x;json_array_foreach(json_object_get(j,"sids"),q,x){const char *sid=json_string_value(x);if(sid&&!strcmp(sid,local_sid))wants=1;}SAVE(&c->mesh_want,wants);}
+   }
+   json_decref(j);if(!ok){SAVE(&c->overflow,1);break;}
+  }
+  if(remote&&c->remote_count){for(int k=0;k<c->remote_count;k++){event *e=&c->remote_q[k];if(e->sdp_id==(uint32_t)gen)rtcAddRemoteCandidate(c->pc[0],e->cand,e->mid);}c->remote_count=0;}
+  event e;steps=0;
+  while(steps++<EVENT_MAX&&pop(c,&e)){
+   json_t *out=e.field==3?json_pack("{s:s,s:I,s:{s:s,s:s}}","t","ice","g",gen,"c","candidate",e.cand,"sdpMid",e.mid):json_pack("{s:s,s:I,s:s}","t",e.field==1?"offer":"answer","g",gen,"sdp",e.sdp);
+   int ok=mesh_send(io,out);clear_event(&e);if(!ok){SAVE(&c->overflow,1);break;}
+  }
+  if(remote&&!c->workers_started&&st==RTC_CONNECTED&&c->track>=0&&rtcIsOpen(c->track)){
+   if(!spawn(c,&c->rx,"vf_mesh_rx",rx_worker)||!spawn(c,&c->tx,"vf_mesh_tx",tx_worker)){result=-7;break;}c->workers_started=1;
+  }
+  if(c->workers_started&&!c->media&&LOAD(&c->rx_port)){c->media=1;SAVE(&media_ready,1);SAVE(&deafened,0);io->ready(io->opaque);console_logf("[p2p] DTLS/SRTP audio ready");}
+  int m=LOAD(&muted)||LOAD(&deafened);if(m!=last_mute){last_mute=m;if(!mesh_send(io,mesh_track_info(self,m,++version)))break;}
+  if(now()-last>=5000){last=now();console_logf("[p2p] state=%d tx=%u rx=%u capture=%u want=%d",st,LOAD(&c->sent),LOAD(&received),LOAD(&c->captured),LOAD(&c->mesh_want));}
+  sceKernelDelayThread(10000);
+ }
+ if(!io->alive(io->opaque))result=0;
+cleanup:
+ SAVE(&media_ready,0);SAVE(&muted,1);SAVE(&deafened,1);SAVE(&c->stop,1);stop_thread(c->tx);stop_thread(c->rx);
+ if(c->pc[0]>=0){rtcSetLocalDescriptionCallback(c->pc[0],NULL);rtcSetLocalCandidateCallback(c->pc[0],NULL);rtcSetStateChangeCallback(c->pc[0],NULL);rtcSetIceStateChangeCallback(c->pc[0],NULL);}
+ for(int i=0;i<4;i++)if(tr[i]>=0){rtcSetMessageCallback(tr[i],NULL);rtcDeleteTrack(tr[i]);}
+ if(c->pc[0]>=0)rtcDeletePeerConnection(c->pc[0]);
+ int done=c->rtc_init_ok?vf_rtc_close_session_checked():(c->rtc_started?-6:0);
+ console_logf("[p2p] result=%d cleanup=%d tx=%u rx=%u",result,done,LOAD(&c->sent),LOAD(&received));
+ if(done<0){quarantined=1;return -9;}
+ for(unsigned i=0;i<c->nsp;i++)if(c->sp[i].dec)opus_decoder_destroy(c->sp[i].dec);
+ event e;while(pop(c,&e))clear_event(&e);sceKernelDeleteMutex(c->mux);vf_clear(c,sizeof *c);free(c);return result;
+}

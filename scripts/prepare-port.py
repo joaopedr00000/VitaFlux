@@ -988,3 +988,45 @@ p=Path("upstream/src/model/store.c")
 s=p.read_text()
 s+='\n/* Called with store_lock held; publish both order and membership together. */\nvoid vf_store_folder_layout(const guild_folder_entry *rows,int n,const char (*ids)[24],int count){\n    if(n<0||n>MAX_GUILDS||count<0||count>MAX_GUILDS)return;\n    memcpy(S->guild_folders,rows,(size_t)n*sizeof *rows);S->guild_folders_n=n;\n    memcpy(S->guild_order,ids,(size_t)count*24);S->guild_order_n=count;\n}\n'
 p.write_text(s)
+
+# Explicit single-call P2P consent; standard calling remains unchanged.
+p=Path("upstream/src/ui/browser.c")
+s=p.read_text()
+gp_replace('static bool pad_has_call_option(void){',r'''extern int vf_voice_private_p2p(const char *cid,int outgoing);
+static int vf_p2p_prompt;
+static char vf_p2p_cid[24];
+static int vf_p2p_outgoing;
+static void vf_p2p_ask(const char *cid,int outgoing){
+    channel *ch;store_lock();ch=store_find_channel(cid);int ok=ch&&ch->type==CH_DM;store_unlock();
+    if(!ok||voice_active()){set_toast(TR("P2P lab is only for one friend with no active call","P2P experimental apenas com um amigo, sem chamada ativa"));return;}
+    snprintf(vf_p2p_cid,24,"%s",cid);vf_p2p_outgoing=outgoing;vf_p2p_prompt=1;s_pad_options=false;
+}
+static void vf_p2p_confirm(void){
+    vf_p2p_prompt=0;
+    if(vf_voice_private_p2p(vf_p2p_cid,vf_p2p_outgoing)<0)set_toast(TR("P2P lab unavailable","P2P experimental indisponível"));
+    else{s_call_panel=false;s_call_controls=false;s_call_hang_armed=0;}
+}
+static void vf_p2p_draw(void){
+    ui_rect(0,0,SCREEN_W,SCREEN_H,COL_CHAT);ui_rounded_rect(180,100,600,330,12,COL_ELEVATED);
+    ui_text_bold_clip(206,125,FS_TITLE,COL_TEXT_BRIGHT,TR("Experimental P2P call","Chamada P2P experimental"),550);
+    ui_text_wrapped(206,180,FS_BODY,COL_TEXT_BRIGHT,TR("Direct audio with one friend. Your IP address may be visible to the other participant. No video or automatic fallback. The microphone starts muted.","Áudio direto com um amigo. Seu IP pode ficar visível ao outro participante. Sem vídeo ou troca automática para chamada normal. Microfone inicia mudo."),550,26);
+    ui_rounded_rect(208,350,250,54,8,COL_ELEVATED);ui_text_clip(225,365,FS_BODY,COL_TEXT_BRIGHT,TR("Cancel (O)","Cancelar (O)"),215);
+    ui_rounded_rect(490,350,260,54,8,COL_BLURPLE);ui_text_clip(508,365,FS_BODY,COL_WHITE,TR("Agree / connect (X)","Aceitar / conectar (X)"),224);
+}
+static bool pad_has_call_option(void){''')
+gp_replace('static int pad_options_count(void){return (pad_has_call_option()?5:4)+(s_have_open?1:0);}','static int vf_p2p_option(void){return !voice_active()&&s_have_open&&s_open_ch.type==CH_DM;}\nstatic int pad_options_count(void){return (pad_has_call_option()?5:4)+(s_have_open?1:0)+vf_p2p_option();}')
+gp_replace('static int pad_option_action(int row){return row+(pad_has_call_option()?0:1);}','static int pad_option_action(int row){if(vf_p2p_option()&&row==pad_options_count()-1)return 6;return row+(pad_has_call_option()?0:1);}')
+gp_replace('int action=pad_option_action(row);s_pad_options=false;','int action=pad_option_action(row);s_pad_options=false;\n    if(action==6){vf_p2p_ask(s_open_ch.id,1);return;}')
+gp_replace('s_pad_option_rect[6][4]','s_pad_option_rect[7][4]')
+# Add a seventh quick menu row; compress spacing without changing the order.
+gp_replace('TR("Attach file","Anexar arquivo")};','TR("Attach file","Anexar arquivo"),TR("P2P audio lab","Áudio P2P experimental")};')
+gp_replace('PI_CHAT_CIRCLE,PI_LIST,PI_IMAGE};','PI_CHAT_CIRCLE,PI_LIST,PI_IMAGE,PI_PHONE};')
+gp_replace('int action=pad_option_action(i),y=110+i*56;','int action=pad_option_action(i),y=105+i*49;')
+gp_replace('r[2]=492;r[3]=48;','r[2]=492;r[3]=44;')
+gp_replace('void browser_input(unsigned pressed, unsigned held, int ly)\n{','void browser_input(unsigned pressed, unsigned held, int ly)\n{\n    if(vf_p2p_prompt){if(pressed&SCE_CTRL_CIRCLE)vf_p2p_prompt=0;else if(pressed&SCE_CTRL_CROSS)vf_p2p_confirm();return;}')
+gp_replace('void browser_touch(int x, int y, int dy, bool tap)\n{','void browser_touch(int x, int y, int dy, bool tap)\n{\n    if(vf_p2p_prompt){if(tap&&y>=350&&y<404){if(x>=208&&x<458)vf_p2p_prompt=0;else if(x>=490&&x<750)vf_p2p_confirm();}return;}')
+gp_replace('void browser_draw(void)\n{','void browser_draw(void)\n{\n    if(vf_p2p_prompt){vf_p2p_draw();return;}')
+gp_replace('if(voice_incoming(incoming)){if(pressed&SCE_CTRL_CROSS)','if(voice_incoming(incoming)){if(pressed&SCE_CTRL_TRIANGLE){vf_p2p_ask(incoming,0);return;}if(pressed&SCE_CTRL_CROSS)')
+gp_replace('if(voice_incoming(incoming)){if(tap&&y>=290&&y<350)','if(voice_incoming(incoming)){if(tap&&y>=410&&y<470){vf_p2p_ask(incoming,0);return;}if(tap&&y>=290&&y<350)')
+gp_replace('call_center_text(480,378,FS_SMALL,COL_TEXT_MUTED,TR("Microphone starts muted","Microfone inicia silenciado"),860);','call_center_text(480,378,FS_SMALL,COL_TEXT_MUTED,TR("Microphone starts muted","Microfone inicia silenciado"),860);\n    ui_rounded_rect(280,410,400,54,10,COL_ELEVATED);call_center_text(480,424,FS_BODY,COL_TEXT_BRIGHT,TR("Accept P2P (Triangle)","Atender P2P (Triângulo)"),380);')
+p.write_text(s)

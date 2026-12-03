@@ -2,7 +2,7 @@
 #include <string.h>
 #include <stdio.h>
 #define VF_ROSTER_MAX 512
-typedef struct {char uid[24],guild[24],channel[24],conn[129];int streaming,video,muted,deaf;} vf_voice_entry;
+typedef struct {char uid[24],guild[24],channel[24],conn[129];int streaming,video,muted,deaf,p2p;} vf_voice_entry;
 typedef struct {vf_voice_entry entries[VF_ROSTER_MAX];unsigned count;} vf_voice_roster;
 static inline void vf_roster_clear(vf_voice_roster *r){r->count=0;}
 static inline void vf_roster_remove_scope(vf_voice_roster *r,const char *guild,const char *channel){

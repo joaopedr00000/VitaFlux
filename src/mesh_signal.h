@@ -1,0 +1,45 @@
+#pragma once
+#include <jansson.h>
+#include <string.h>
+#include <stdio.h>
+#include <stdint.h>
+#include <stdlib.h>
+#define VF_MESH_SDP_MAX 12000
+#define VF_MESH_QUEUE 32
+typedef struct {char mid[80];int pt;} vf_mesh_line;
+/* Four media sections in official order: mic, camera, share video, share audio.
+ * Parse only the needed Opus format and exact mids, not arbitrary SDP. */
+static inline int vf_mesh_layout(const char *s,vf_mesh_line out[4]){
+ if(!s||strlen(s)>=VF_MESH_SDP_MAX)return 0;
+ memset(out,0,4*sizeof *out);for(int i=0;i<4;i++)out[i].pt=-1;
+ int m=-1;
+ for(const char *p=s;*p;){
+  const char *e=strchr(p,'\n');if(!e)e=p+strlen(p);size_t n=(size_t)(e-p);if(n&&p[n-1]=='\r')n--;
+  if(n>=2&&!memcmp(p,"m=",2)){if(++m>=4)return 0;const char *kind=m==0||m==3?"m=audio ":"m=video ";if(n<strlen(kind)||memcmp(p,kind,strlen(kind)))return 0;}
+  else if(m>=0&&n>6&&!memcmp(p,"a=mid:",6)){
+   size_t k=n-6;if(k>=sizeof out[m].mid||strspn(p+6,"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")<k)return 0;memcpy(out[m].mid,p+6,k);out[m].mid[k]=0;
+  }else if(m>=0&&n>9&&!memcmp(p,"a=rtpmap:",9)){
+   int pt=-1;char codec[64]="";if(sscanf(p+9,"%d %63s",&pt,codec)==2&&pt>=0&&pt<=127){
+    if((m==0||m==3)&&!strncmp(codec,"opus/",5))out[m].pt=pt;
+    if((m==1||m==2)&&(!strncmp(codec,"VP8/",4)||!strncmp(codec,"H264/",5))&&out[m].pt<0)out[m].pt=pt;
+   }
+  }
+  p=*e?e+1:e;
+ }
+ if(m!=3)return 0;
+ for(int i=0;i<4;i++){if(!out[i].mid[0]||out[i].pt<0)return 0;for(int k=0;k<i;k++)if(!strcmp(out[i].mid,out[k].mid))return 0;}
+ return 1;
+}
+static inline int vf_mesh_offerer(const char *self,const char *peer){return strcmp(self,peer)<0;}
+static inline int vf_mesh_conn_ok(const char *s){return s&&*s&&strlen(s)<129&&strspn(s,"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")==strlen(s);}
+static inline int vf_mesh_signal_ok(json_t *j){
+ const char *t=json_string_value(json_object_get(j,"t"));if(!t)return 0;
+ if(!strcmp(t,"tracks")||!strcmp(t,"want")){json_t *v=json_object_get(j,"v"),*a=json_object_get(j,!strcmp(t,"tracks")?"tracks":"sids");return json_is_integer(v)&&json_integer_value(v)>0&&json_is_array(a)&&json_array_size(a)<=4;}
+ json_t *g=json_object_get(j,"g");if(!json_is_integer(g)||json_integer_value(g)<0||json_integer_value(g)>INT64_C(9007199254740991))return 0;
+ if(!strcmp(t,"offer")||!strcmp(t,"answer")){const char *s=json_string_value(json_object_get(j,"sdp"));return s&&*s&&strlen(s)<VF_MESH_SDP_MAX&&json_integer_value(g)>0;}
+ if(!strcmp(t,"need-offer"))return 1;
+ if(strcmp(t,"ice"))return 0;
+ json_t *c=json_object_get(j,"c");if(json_is_null(c))return 1;
+ const char *cand=json_string_value(json_object_get(c,"candidate")),*mid=json_string_value(json_object_get(c,"sdpMid"));
+ return cand&&strlen(cand)<512&&mid&&strlen(mid)<80;
+}

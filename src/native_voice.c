@@ -35,6 +35,7 @@ typedef struct {
  int remote_count;event remote_q[EVENT_MAX];
  unsigned head,count;event events[EVENT_MAX];
  speaker sp[TRACK_MAX];unsigned nsp;
+ int mesh,mesh_want;
  int joined,added,media,rx_port,tx_port,workers_started,rtc_started,rtc_init_ok;unsigned sent,decoded,captured,rtp_in,rtp_rejected,rtp_header,rtp_type,rtp_red,rtp_size,rtp_opus,rtp_decode,rtp_red_ok; unsigned long long ping_sent;
  struct {char sid[128],uid[24],participant[128];int requested,type,source,muted;} remote_tracks[32];unsigned remote_n;
  struct {int id,pt,vp8;char sid[128];} videos[32];unsigned nv;char viewing[128];int video_quality,video_track,video_requested,video_mute,video_answered;char video_cid[40],video_sid[128];uint32_t video_ssrc;unsigned long long video_pli;
@@ -246,7 +247,7 @@ static int tx_worker(SceSize n,void *arg){
  int mic=-1,fill=0;uint32_t ts=0;if(!rng(&ts,sizeof ts)){opus_encoder_destroy(enc);SAVE(&c->overflow,1);return 0;}
  int16_t input[256] __attribute__((aligned(64))),frame[320];unsigned char bytes[PACKET_MAX];
  while(!LOAD(&c->stop)){
-  if(LOAD(&muted)||LOAD(&deafened)||vf_native_voice_ptt_blocked()||!LOAD(&media_ready)){
+  if(LOAD(&muted)||LOAD(&deafened)||vf_native_voice_ptt_blocked()||!LOAD(&media_ready)||(c->mesh&&!LOAD(&c->mesh_want))){
    SAVE(&local_speaking,0);fill=0;
    if(mic>=0){sceAudioInReleasePort(mic);mic=-1;SAVE(&mic_available,0);}
    sceKernelDelayThread(20000);continue;
@@ -262,7 +263,7 @@ static int tx_worker(SceSize n,void *arg){
    SAVE(&local_speaking,peak>threshold);
    if(__atomic_load_n(&g_settings.noise_reduction,__ATOMIC_RELAXED)&&peak<threshold)memset(frame,0,sizeof frame);
    int z=opus_encode(enc,frame,320,bytes,sizeof bytes);ts+=960;
-   if(z>0&&!LOAD(&muted)&&!LOAD(&deafened)&&!vf_native_voice_ptt_blocked()&&rtcSetTrackRtpTimestamp(c->track,ts)>=0&&rtcSendMessage(c->track,(const char*)bytes,z)>=0)__atomic_add_fetch(&c->sent,1,__ATOMIC_RELAXED);
+   if(z>0&&!LOAD(&muted)&&!LOAD(&deafened)&&!vf_native_voice_ptt_blocked()&&(!c->mesh||LOAD(&c->mesh_want))&&rtcSetTrackRtpTimestamp(c->track,ts)>=0&&rtcSendMessage(c->track,(const char*)bytes,z)>=0)__atomic_add_fetch(&c->sent,1,__ATOMIC_RELAXED);
   }
  }
  SAVE(&mic_available,0);SAVE(&local_speaking,0);if(mic>=0)sceAudioInReleasePort(mic);opus_encoder_destroy(enc);vf_clear(frame,sizeof frame);vf_clear(input,sizeof input);return 0;
@@ -555,3 +556,5 @@ int vf_native_voice_run(ws_client *w,int (*alive)(void *),void (*ready)(void *),
  console_logf("[rtc] transport result=%d tx=%u rx=%u",result,LOAD(&c->sent),LOAD(&received));
  sceKernelDeleteMutex(c->mux);vf_clear(c,sizeof *c);free(c);return result;
 }
+
+#include "native_mesh.inc"

@@ -18,3 +18,7 @@ int vf_native_voice_ping(void);
 int vf_native_peer_volume(const char *uid);
 void vf_native_peer_set_volume(const char *uid,int gain);
 int vf_native_peer_speaking(const char *uid);
+
+#include <jansson.h>
+typedef struct {void *opaque;int (*alive)(void *);void (*ready)(void *);int (*send)(void *,json_t *);json_t *(*recv)(void *);} vf_mesh_io;
+int vf_native_mesh_run(const vf_mesh_io *,const char *self,const char *peer,const char *uid,json_t *ice);

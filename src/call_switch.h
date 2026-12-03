@@ -1,7 +1,7 @@
 #ifndef VF_CALL_SWITCH_H
 #define VF_CALL_SWITCH_H
 #include <string.h>
-typedef struct {char guild[24],channel[24],me[24];int outgoing;} vf_call_target;
+typedef struct {char guild[24],channel[24],me[24];int outgoing,p2p;} vf_call_target;
 typedef struct {vf_call_target next;int pending,blocked;} vf_call_switch;
 /* Caller owns gateway mutex. Latest explicit destination wins. */
 static inline void vf_switch_cancel(vf_call_switch *s){memset(&s->next,0,sizeof s->next);s->pending=0;}
