@@ -38,7 +38,7 @@
 #define S(p,v) __atomic_store_n((p),(v),__ATOMIC_RELEASE)
 static int watching,wanted,active,device,session,cam_stop,cam_track=-1;
 static unsigned epoch,rx_frames,rx_drops,tx_frames;
-static int modal_visible;
+static int modal_visible,grid_visible;
 static unsigned quality=360;
 static int rx_codec;
 static int stream_gain=100;
@@ -72,7 +72,7 @@ void vf_video_roster(const vf_video_item *items,unsigned n){
  if(!lock_video())return;
  vf_video_list_update(&roster,items,n);
  if(!roster.selected[0]&&L(&watching))stop_rx_locked();
- if(roster.count&&preview)drop_preview_locked();
+ if(roster.count&&preview&&!L(&grid_visible))drop_preview_locked();
  unlock_video();
 }
 void vf_video_selected(char sid[128]){
@@ -92,7 +92,7 @@ static int select_video(const char *sid){
  stop_rx_locked();
  if(sid&&L(&session)&&vf_video_list_select(&roster,sid)){
   assembler=calloc(1,sizeof *assembler);pending=malloc(VF_AU_MAX);
-  if(assembler&&pending){S(&watching,1);ok=1;if(preview)drop_preview_locked();}
+  if(assembler&&pending){S(&watching,1);ok=1;if(preview&&!L(&grid_visible))drop_preview_locked();}
   else stop_rx_locked();
  }
  unlock_video();return ok;
@@ -152,8 +152,8 @@ static size_t take_au(unsigned char *dst,unsigned *generation,int *codec){
 #define CY (CW*CH)
 /* Copy only while the preview is wanted. UI performs conversion, not the encoder thread. */
 static void preview_capture(const unsigned char *raw){
- if(!L(&modal_visible)||!lock_video())return;
- if(vf_video_preview_allowed(&roster,L(&modal_visible),L(&wanted))){
+ if((!L(&modal_visible)&&!L(&grid_visible))||!lock_video())return;
+ if((L(&grid_visible)&&L(&wanted))||vf_video_preview_allowed(&roster,L(&modal_visible),L(&wanted))){
   if(!preview)preview=malloc(PREVIEW_BYTES);
   if(preview){for(unsigned y=0;y<PH;y++)for(unsigned x=0;x<PW;x++)preview[y*PW+x]=raw[(y*2)*CW+x*2];
    for(unsigned k=0;k<2;k++)for(unsigned y=0;y<PH/2;y++)for(unsigned x=0;x<PW/2;x++)preview[PY+k*PY/4+y*(PW/2)+x]=raw[CY+k*CY/4+y*CW+x*2];
@@ -204,7 +204,7 @@ void vf_video_camera_start(int tr){
 void vf_video_camera_stop(void){
  S(&cam_stop,1);if(cam_thread>=0){sceKernelWaitThreadEnd(cam_thread,NULL,NULL);sceKernelDeleteThread(cam_thread);cam_thread=-1;}S(&active,0);
 }
-void vf_video_end(void){S(&session,0);S(&wanted,0);S(&modal_visible,0);vf_video_camera_stop();if(lock_video()){stop_rx_locked();drop_preview_locked();memset(&roster,0,sizeof roster);unlock_video();}}
+void vf_video_end(void){S(&session,0);S(&wanted,0);S(&modal_visible,0);S(&grid_visible,0);vf_video_camera_stop();if(lock_video()){stop_rx_locked();drop_preview_locked();memset(&roster,0,sizeof roster);unlock_video();}}
 static void *phys(unsigned size,SceUID *id){
  if(!size||size>64u*1024u*1024u)return NULL;
  size=(size+0xfffffu)&~0xfffffu;*id=sceKernelAllocMemBlock("vf_avc",SCE_KERNEL_MEMBLOCK_TYPE_USER_MAIN_PHYCONT_NC_RW,size,NULL);void *p=NULL;if(*id>=0&&sceKernelGetMemBlockBase(*id,&p)>=0)return p;return NULL;
@@ -290,7 +290,76 @@ static size_t avc_params_prepend(const vf_avc_params *ps,unsigned char *au,size_
  memmove(au+ps->sn+ps->pn,au,n);memcpy(au,ps->sps,ps->sn);memcpy(au+ps->sn,ps->pps,ps->pn);
  return n+ps->sn+ps->pn;
 }
+
+/* Render-thread-owned grid decoder and one 160x120 local preview. The modal
+ * always releases these first, so hardware AVC is never opened twice. */
+static decoder grid_dec={.fb=-1,.ob=-1};
+static vf_avc_params grid_params;
+static vf_sps_size grid_source;
+static unsigned grid_gen=~0u,grid_serial=~0u;
+static int grid_blocked;
+static char grid_sid[128];
+static unsigned char *grid_au;
+static vita2d_texture *grid_local;
+static unsigned char grid_yuv[PREVIEW_BYTES];
+static uint64_t grid_retry;
+static void grid_reset_decoder(void){
+ decoder_close(&grid_dec);free(grid_au);grid_au=NULL;grid_gen=~0u;grid_blocked=0;memset(&grid_params,0,sizeof grid_params);memset(&grid_source,0,sizeof grid_source);
+}
+void vf_video_grid_prepare(const char *sid,int visible){
+ visible=visible&&L(&session)&&vf_native_voice_ready()&&!L(&modal_visible);
+ if(!visible){
+  int was=L(&grid_visible);S(&grid_visible,0);
+  if(was||grid_sid[0]||grid_au||grid_local){
+   if(was)select_video(NULL);
+   grid_sid[0]=0;grid_reset_decoder();if(grid_local){vita2d_free_texture(grid_local);grid_local=NULL;}grid_serial=~0u;grid_retry=0;
+   if(lock_video()){drop_preview_locked();unlock_video();}
+  }return;
+ }
+ S(&grid_visible,1);
+ if(!sid)sid="";
+ char current[128];vf_video_selected(current);
+ uint64_t t=sceKernelGetProcessTimeWide();
+ if(strcmp(grid_sid,sid)||strcmp(current,sid)){
+  if(strcmp(grid_sid,sid)||t>=grid_retry){
+   snprintf(grid_sid,sizeof grid_sid,"%s",sid);grid_reset_decoder();grid_retry=t+2000000ull;
+   if(*sid){S(&quality,240);if(select_video(sid))grid_au=malloc(VF_AU_MAX);if(!grid_au)select_video(NULL);}
+   else select_video(NULL);
+  }
+ }
+ if(grid_au&&grid_sid[0]&&L(&watching)){
+  int codec=0;unsigned g=grid_gen;size_t n=take_au(grid_au,&g,&codec);
+  if(g!=grid_gen){decoder_close(&grid_dec);grid_gen=g;grid_blocked=0;memset(&grid_params,0,sizeof grid_params);memset(&grid_source,0,sizeof grid_source);}
+  if(n&&codec==VF_CODEC_VP8){if(vp8_decode(&grid_dec,grid_au,n,&grid_source)<0){decoder_close(&grid_dec);console_logf("[video] grid decode error codec=%d",codec);}}
+  else if(n&&codec==VF_CODEC_H264){
+   vf_sps_size incoming={0};int sp=vf_au_sps(grid_au,n,&incoming);
+   if(sp>=0)avc_params_take(&grid_params,grid_au,n);else{grid_blocked=1;decoder_close(&grid_dec);}
+   if(sp>0&&(grid_blocked||memcmp(&incoming,&grid_source,sizeof incoming))){decoder_close(&grid_dec);grid_source=incoming;grid_blocked=0;}
+   if(!grid_blocked&&!grid_dec.dec&&grid_source.w&&vf_au_has_idr(grid_au,n)){n=avc_params_prepend(&grid_params,grid_au,n);if(n&&!decoder_open(&grid_dec,&grid_source)){decoder_close(&grid_dec);grid_blocked=1;console_logf("[video] decoder init failed");}}
+   if(n&&!grid_blocked&&grid_dec.dec&&decode(&grid_dec,grid_au,n)<0)console_logf("[video] grid decode error codec=%d",codec);
+  }
+ }
+ if(!L(&active)){if(grid_local){vita2d_free_texture(grid_local);grid_local=NULL;}grid_serial=~0u;return;}
+ int changed=0;if(lock_video()){if(preview&&preview_serial!=grid_serial){memcpy(grid_yuv,preview,PREVIEW_BYTES);grid_serial=preview_serial;changed=1;}unlock_video();}
+ if(changed){
+  if(!grid_local)grid_local=vita2d_create_empty_texture(PW,PH);
+  if(grid_local){unsigned char *dst=vita2d_texture_get_datap(grid_local);unsigned stride=vita2d_texture_get_stride(grid_local);
+   for(unsigned y=0;y<PH;y++)for(unsigned x=0;x<PW;x++){
+    unsigned sx=(L(&device)||!g_settings.camera_mirror)?x:PW-1-x;int c=(int)grid_yuv[y*PW+sx]-16,u=(int)grid_yuv[PY+(y/2)*(PW/2)+sx/2]-128,v=(int)grid_yuv[PY+PY/4+(y/2)*(PW/2)+sx/2]-128;if(c<0)c=0;
+    int rgb[3]={(298*c+409*v+128)>>8,(298*c-100*u-208*v+128)>>8,(298*c+516*u+128)>>8};unsigned char *p=dst+y*stride+x*4;for(int k=0;k<3;k++)p[k]=(unsigned char)(rgb[k]<0?0:rgb[k]>255?255:rgb[k]);p[3]=255;
+   }
+  }
+ }
+}
+int vf_video_grid_draw(int self,const char *sid,int x,int y,int w,int h){
+ if(!L(&grid_visible)||!L(&session))return 0;
+ vita2d_texture *tex=self?(L(&active)?grid_local:NULL):(sid&&*sid&&!strcmp(sid,grid_sid)&&grid_gen==L(&epoch)?grid_dec.tex:NULL);
+ if(!tex)return 0;float tw=vita2d_texture_get_width(tex),th=vita2d_texture_get_height(tex);if(tw<=0||th<=0)return 0;
+ float sc=w/tw;if(h/th<sc)sc=h/th;vita2d_draw_texture_scale(tex,x+(w-tw*sc)/2,y+(h-th*sc)/2,sc,sc);return 1;
+}
+
 static void video_modal(const char *initial_uid,const char *initial_sid){
+ vf_video_grid_prepare(NULL,0);S(&quality,360);
  if(!vf_native_voice_ready()||!L(&session))return;
  unsigned char *au=NULL,*local=NULL;vita2d_texture *self_tex=NULL;
  decoder d={.fb=-1,.ob=-1};unsigned gen=~0u,shown=0,errors=0,last_shown=0,fps=0,local_serial=~0u;uint64_t sample=sceKernelGetProcessTimeWide();int blocked=0,sel=0,offset=0;vf_sps_size source={0};vf_avc_params params={0};

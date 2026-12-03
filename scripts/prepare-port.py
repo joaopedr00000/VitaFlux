@@ -1189,3 +1189,17 @@ gp_replace('static int fetch(const char *url, unsigned char **out, int *outn)\n{
 gp_replace('    unsigned char *px = stbi_load_from_memory(bytes, nb, &w, &h, &comp, 4);','    int stream=!strncmp(e->url,"vf-stream:",10);if(stream&&(w>640||h>640))return 0;\n    unsigned char *px = stbi_load_from_memory(bytes, nb, &w, &h, &comp, 4);')
 gp_replace('    const int MAXD = 960;','    const int MAXD = stream?320:960;')
 p.write_text(s)
+
+
+# All call surfaces keep the local participant first, even if the gateway
+# roster arrives in a different order after reconnect.
+p=Path("upstream/src/ui/browser.c")
+s=p.read_text()
+a=s.index('static int call_tiles(const char *cid,call_tile *out,int max){')
+b=s.index('\n}',a)
+part=s[a:b]
+old='    return count;'
+assert old in part
+part=part.replace(old,'    for(int i=1;i<count;i++)if(out[i].self){call_tile own=out[i];memmove(out+1,out,i*sizeof *out);out[0]=own;break;}\n    return count;')
+s=s[:a]+part+s[b:]
+p.write_text(s)

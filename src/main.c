@@ -189,6 +189,7 @@ static void vf_loading_draw(void){
  int cw=ui_text_w(14,copyright);if(cw>580)cw=580;ui_text_clip(936-cw,508,14,muted,copyright,cw);
  ui_prime_glyphs();
 }
+extern void vf_call_grid_prepare_frame(void);
 static void draw(void){
  static unsigned frames=0;static int was_ready=0;
  if(stage==2||vf_loading_pending()){
@@ -199,6 +200,7 @@ static void draw(void){
   vita2d_wait_rendering_done();
   if(ready&&vf_loading_tried)vf_loading_release();
   if(!ready&&!vf_loading_tried){vf_loading_tried=1;vf_loading_bg=vita2d_load_PNG_file("app0:data/brand/loading.png");console_logf("[intro] loading texture loaded=%d",vf_loading_bg!=NULL);}
+  if(ready&&!browser_video_modal_active())vf_call_grid_prepare_frame();
   vita2d_set_clear_color(COL_CHAT);vita2d_start_drawing();vita2d_clear_screen();
   if(!ready)vf_loading_draw();
   else if(browser_video_modal_active())browser_video_modal_draw();else browser_draw();

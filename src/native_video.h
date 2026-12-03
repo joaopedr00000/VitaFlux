@@ -24,3 +24,6 @@ void vf_video_modal(void);
 void vf_video_snapshot(vf_video_list *out);
 void vf_video_modal_sid(const char *sid);
 void vf_video_camera_toggle(void);
+
+void vf_video_grid_prepare(const char *sid,int visible);
+int vf_video_grid_draw(int self,const char *sid,int x,int y,int w,int h);
