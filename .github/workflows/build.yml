@@ -1,7 +1,7 @@
 name: VitaFlux CI
 on:
   push:
-    branches: [main, native-voice, next-0141]
+    branches: [main, native-voice, next-0141, experimental/vitaparty-shared-lab]
   pull_request:
   workflow_dispatch:
     inputs:
@@ -20,6 +20,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+      - run: cc -std=c11 -Wall -Wextra -Werror -Isrc tests/test_vitaparty_presence.c -o /tmp/vp-presence && /tmp/vp-presence
       - uses: actions/checkout@v4
         with:
           repository: joaopedr00000/ThePurpleChat

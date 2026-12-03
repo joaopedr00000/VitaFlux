@@ -39,6 +39,22 @@ const char *vf_log_display(void);
 #include <psp2/power.h>
 #include <psp2/io/fcntl.h>
 #include <psp2/io/stat.h>
+#include "vitaparty_presence.h"
+/* Credential-free presence, only while a foreground call is active. */
+static uint64_t vp_next;
+static int vp_published;
+static void vf_party_clear(void){if(vp_published){sceIoRemove(VP_FLUX_PRESENCE);sceIoRemove(VP_FLUX_TEMP);}vp_published=0;vp_next=0;}
+static void vf_party_publish(uint64_t now,int state){
+ if(!state){vf_party_clear();return;}
+ if(now<vp_next)return;vp_next=now+3000000ULL;
+ sceIoMkdir(VP_DIR,0777);
+ SceKernelFreeMemorySizeInfo mem={0};mem.size=sizeof mem;int rc=sceKernelGetFreeMemorySize(&mem);
+ vp_presence p={now,VP_MAGIC,(uint32_t)state,rc,mem.size_user,mem.size_cdram,mem.size_phycont};
+ SceUID fd=sceIoOpen(VP_FLUX_TEMP,SCE_O_WRONLY|SCE_O_CREAT|SCE_O_TRUNC,0600);if(fd<0)return;
+ int n=sceIoWrite(fd,&p,sizeof p),cl=sceIoClose(fd);
+ if(n==sizeof p&&cl>=0){if(sceIoRename(VP_FLUX_TEMP,VP_FLUX_PRESENCE)<0){sceIoRemove(VP_FLUX_PRESENCE);if(sceIoRename(VP_FLUX_TEMP,VP_FLUX_PRESENCE)<0){sceIoRemove(VP_FLUX_TEMP);return;}}vp_published=1;}
+ else sceIoRemove(VP_FLUX_TEMP);
+}
 /* Match the upstream client heap budget for the complete store and media decoders. */
 unsigned int _newlib_heap_size_user = 192 * 1024 * 1024;
 static vf_session s;
@@ -249,6 +265,7 @@ int main(void){
  int call_locked=0,call_guard=0;uint64_t power_next=0,unlock_start=0;
  while(run){SceCtrlData p={0};sceCtrlPeekBufferPositive(0,&p,1);unsigned e=p.buttons&~prev;prev=p.buttons;
  uint64_t power_now=sceKernelGetSystemTimeWide();
+ vf_party_publish(power_now,stage==2&&voice_active()?(voice_media_ready()?2:1):0);
  if(stage==2&&voice_active()){if(power_now>=power_next){sceKernelPowerTick(SCE_KERNEL_POWER_TICK_DISABLE_AUTO_SUSPEND);power_next=power_now+10000000ULL;}}else power_next=0;
  if(stage==2&&browser_wants_call_screen_lock()&&voice_media_ready()&&!browser_video_modal_active()&&!inlinekbd_active()){call_locked=1;unlock_start=0;down=0;voice_audio_ptt_set(0);vita2d_start_drawing();vita2d_clear_screen();vita2d_draw_rectangle(0,0,960,544,0xff000000);vita2d_end_drawing();vita2d_swap_buffers();scePowerRequestDisplayOff();}
  if(call_locked){voice_audio_ptt_set(0);down=0;if(p.buttons&SCE_CTRL_START){if(!unlock_start)unlock_start=power_now;}else unlock_start=0;if(!voice_active()||(unlock_start&&power_now-unlock_start>=1000000ULL)){call_locked=0;call_guard=1;scePowerRequestDisplayOn();browser_notify(TR("Screen unlocked","Tela desbloqueada"));}else{sceKernelDelayThread(20000);continue;}}
@@ -287,6 +304,7 @@ int main(void){
  if(browser_wants_logout()){char check[512]={0},uid[24];store_lock();snprintf(uid,sizeof uid,"%s",store_me_id());store_unlock();if(tokenstore_unlocked()){accounts_remove(uid);tokenstore_clear();}if(tokenstore_unlocked()&&tokenstore_load(check,sizeof check)){vf_clear(check,sizeof check);browser_notify("Could not clear saved session; try again");}else{vf_clear(check,sizeof check);console_logf("[vault] explicit logout");json_t *j=vf_request(&s,"POST","/v1/auth/logout",NULL,1);if(j)json_decref(j);run=0;}}else if(browser_wants_add_account()){if(voice_active())browser_notify(TR("Leave the call before adding an account","Saia da chamada antes de adicionar conta"));else if(tokenstore_unlocked()&&request_add_account()){relaunch=1;run=0;}else browser_notify(TR("Could not start account linking","Não foi possível iniciar vínculo da conta"));}
  }
  draw();if(stage==2&&!vf_loading_pending()){browser_ime_pump();if(g_settings.perf_overlay||console_perf_logging())perf_sample();if(g_settings.low_battery&&!p.buttons&&!down&&!voice_active()&&!browser_video_modal_active()&&!inlinekbd_active()&&!browser_wants_redraw())sceKernelDelayThread(40000);}}
+ vf_party_clear();
  if(stage==2){tokenstore_lock();vf_clear(&s,sizeof s);console_logf("[ui] exit");if(relaunch)sceAppMgrLoadExec("app0:eboot.bin",NULL,NULL);sceKernelExitProcess(0);return 0;}
  if(auth_thread>=0){auth_cancelled=1;sceKernelWaitThreadEnd(auth_thread,NULL,NULL);sceKernelDeleteThread(auth_thread);vf_clear(&auth_copy,sizeof auth_copy);}if(stage==1)cancel();if(vf_loading_tried)vf_loading_release();tokenstore_lock();vf_clear(&s,sizeof s);reset(&guilds,NULL);reset(&channels,NULL);reset(&messages,NULL);inlinekbd_close();if(net>=0)net_finish();ui_fini();vita2d_fini();console_logf("[ui] exit");sceKernelExitProcess(0);return 0;
 }
