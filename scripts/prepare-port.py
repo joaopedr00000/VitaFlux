@@ -977,3 +977,14 @@ gp_replace('x>=40+6*92','x>=40+7*92')
 gp_replace('for(int i=0;i<6;i++){int x=40+i*92;ui_rounded_rect(x,s_format_y,86,25,5,i==s_format_sel?COL_BLURPLE:COL_ELEVATED);ui_text_clip(x+9,s_format_y+4,FS_SMALL,COL_TEXT_BRIGHT,format_label[i],68);}','for(int i=0;i<7;i++){int x=40+i*92;ui_rounded_rect(x,s_format_y,86,25,5,i==s_format_sel?COL_BLURPLE:COL_ELEVATED);ui_text_clip(x+9,s_format_y+4,FS_SMALL,COL_TEXT_BRIGHT,i==6?TR("Paste","Colar"):format_label[i],68);}')
 gp_replace('ui_text_clip(600,s_format_y+5,FS_TINY,COL_TEXT_MUTED,TR("L+START: select | R+START: apply","L+START: escolher | R+START: aplicar"),290);','ui_text_clip(690,s_format_y+5,FS_TINY,COL_TEXT_MUTED,TR("L+START / R+START","L+START / R+START"),218);')
 p.write_text(s)
+
+# Server-authoritative folder layout; do not let legacy local overrides shadow it.
+p=Path("upstream/src/ui/browser.c")
+s=p.read_text()
+gp_replace('static const guild_folder_entry *effective_folder(const char *gid){',
+           'extern int vf_folders_synced(void);\nstatic const guild_folder_entry *effective_folder(const char *gid){\n    if(vf_folders_synced())return store_guild_folder(gid);')
+p.write_text(s)
+p=Path("upstream/src/model/store.c")
+s=p.read_text()
+s+='\n/* Called with store_lock held; publish both order and membership together. */\nvoid vf_store_folder_layout(const guild_folder_entry *rows,int n,const char (*ids)[24],int count){\n    if(n<0||n>MAX_GUILDS||count<0||count>MAX_GUILDS)return;\n    memcpy(S->guild_folders,rows,(size_t)n*sizeof *rows);S->guild_folders_n=n;\n    memcpy(S->guild_order,ids,(size_t)count*24);S->guild_order_n=count;\n}\n'
+p.write_text(s)

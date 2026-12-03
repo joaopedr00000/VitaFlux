@@ -4,6 +4,7 @@
 #include "voice_security.h"
 #include "voice_permissions.h"
 #include "persistent_cache.h"
+#include "folder_sync.h"
 #include "discovery_join.h"
 #include "settings_extra.h"
 #include "settings_rules.h"
@@ -278,8 +279,52 @@ static int sync_dms(void){
  }
  store_unlock();json_decref(j);return 200;
 }
+/* Layout updates are published atomically through store's single lock.
+ * Never upload the truncated UI list; edit the complete fresh REST snapshot. */
+extern void vf_store_folder_layout(const guild_folder_entry *,int,const char (*)[24],int);
+static int vf_folder_known;
+static unsigned vf_folder_revision;
+int vf_folders_synced(void){return __atomic_load_n(&vf_folder_known,__ATOMIC_ACQUIRE);}
+static void vf_folder_publish(json_t *arr){
+ if(!vf_folder_layout_ok(arr))return;
+ guild_folder_entry *rows=calloc(MAX_GUILDS,sizeof *rows);char (*order)[24]=calloc(MAX_GUILDS,24);if(!rows||!order){free(rows);free(order);return;}
+ int n=0,o=0;size_t i,k;json_t *f,*v;
+ store_lock();
+ json_array_foreach(arr,i,f){
+  json_int_t fid=vf_folder_id(f);json_array_foreach(json_object_get(f,"guild_ids"),k,v){
+   const char *id=json_string_value(v);if(!store_find_guild(id)||o>=MAX_GUILDS)continue;
+   int duplicate=0;for(int q=0;q<o;q++)if(!strcmp(order[q],id)){duplicate=1;break;}if(duplicate)continue;
+   cp(order[o++],24,id);if(fid<0)continue;
+   guild_folder_entry *e=&rows[n++];cp(e->guild_id,sizeof e->guild_id,id);snprintf(e->folder_id,sizeof e->folder_id,"%lld",(long long)fid);cp(e->name,sizeof e->name,str(f,"name"));e->color=(unsigned)json_integer_value(json_object_get(f,"color"))&0xffffffu;
+  }
+ }
+ vf_store_folder_layout(rows,n,order,o);__atomic_store_n(&vf_folder_known,1,__ATOMIC_RELEASE);__atomic_add_fetch(&vf_folder_revision,1,__ATOMIC_RELEASE);store_touch();store_unlock();free(rows);free(order);
+}
+static int vf_folder_refresh(void){
+ unsigned rev=__atomic_load_n(&vf_folder_revision,__ATOMIC_ACQUIRE);int rc;
+ json_t *j=call("GET","/v1/users/@me/settings",NULL,&rc);
+ if(rc==200&&rev==__atomic_load_n(&vf_folder_revision,__ATOMIC_ACQUIRE))vf_folder_publish(json_object_get(j,"guild_folders"));
+ if(j)json_decref(j);return rc;
+}
+int vf_folder_remote_edit(int op,const char (*ids)[24],int n,const char *name,unsigned color,const vf_folder_local *local,int local_n){
+ unsigned rev=__atomic_load_n(&vf_folder_revision,__ATOMIC_ACQUIRE);
+ int rc;json_t *j=call("GET","/v1/users/@me/settings",NULL,&rc);
+ if(rc!=200||!j){if(j)json_decref(j);return rc==200?-1:rc;}
+ json_t *a=json_deep_copy(json_object_get(j,"guild_folders"));json_decref(j);
+ if(!vf_folder_layout_ok(a)){if(a)json_decref(a);return -1;}
+ int ok=op==VF_FOLDER_IMPORT?vf_folder_import(a,local,local_n):vf_folder_edit(a,op,ids,n,name,color);
+ if(!ok){json_decref(a);return -2;}
+ if(rev!=__atomic_load_n(&vf_folder_revision,__ATOMIC_ACQUIRE)){json_decref(a);return 409;}
+ /* null is a read representation for an uncategorised folder; input requires integer. */
+ size_t i;json_t *f;json_array_foreach(a,i,f)if(json_is_null(json_object_get(f,"id")))json_object_set_new(f,"id",json_integer(-1));
+ json_t *b=json_pack("{s:o}","guild_folders",a);if(!b)return -1;
+ j=call("PATCH","/v1/users/@me/settings",b,&rc);json_decref(b);
+ if(rc==200&&vf_folder_layout_ok(json_object_get(j,"guild_folders"))){if(rev==__atomic_load_n(&vf_folder_revision,__ATOMIC_ACQUIRE))vf_folder_publish(json_object_get(j,"guild_folders"));else vf_folder_refresh();}
+ else if(rc==200)rc=-1;
+ if(j)json_decref(j);console_logf("[folders] remote edit result=%d",rc);return rc;
+}
 static int sync_worker(SceSize n,void *arg){
- (void)n;(void)arg;unsigned delay=5000;unsigned long long nextdm=0,nextfriends=0,nextguilds=0;
+ (void)n;(void)arg;unsigned delay=5000;unsigned long long nextdm=0,nextfriends=0,nextguilds=0,nextfolders=0;
  for(;;){
   sceKernelDelayThread(delay*1000);
   if(!net_is_connected()){delay=10000;continue;}
@@ -292,6 +337,7 @@ static int sync_worker(SceSize n,void *arg){
    if(json_is_array(glist)){store_lock();size_t i;json_t *v;json_array_foreach(glist,i,v){guild *g=store_find_guild(str(v,"id"));if(g){cp(g->name,sizeof g->name,str(v,"name"));cp(g->icon,sizeof g->icon,str(v,"icon"));}}store_touch();store_unlock();}
    if(glist)json_decref(glist);nextguilds=now+120000;if(gcode!=200)rc=gcode;
   }
+  if(rc!=429&&rc!=401&&now>=nextfolders){int f=vf_folder_refresh();nextfolders=now+120000;if(f!=200)rc=f;}
   if(rc==401){console_logf("[sync] session rejected");break;}
   if(rc==429||rc<0||rc>=500){delay=delay<30000?delay*2:60000;if(delay>60000)delay=60000;}else delay=__atomic_load_n(&gw_ready,__ATOMIC_ACQUIRE)?15000:5000;
  }
@@ -311,7 +357,7 @@ static int bootstrap(SceSize n,void *arg){
  char p[100];snprintf(p,sizeof p,"/v1/guilds/%s/channels",ids[k]);json_t *a=call("GET",p,NULL,&rc);if(json_is_array(a)){store_lock();guild *g=store_find_guild(ids[k]);if(g){size_t z;json_t *c;json_array_foreach(a,z,c){const char *id=str(c,"id");if(!vf_id(id))continue;store_add_channel(g,id,str(c,"name"),(int)json_integer_value(json_object_get(c,"type")),(int)json_integer_value(json_object_get(c,"position")),str(c,"parent_id"),str(c,"last_message_id"));vf_visual_channel_note(id,g->id,c);channel *ch=store_find_channel(id);if(ch)cp(ch->avatar,sizeof ch->avatar,str(c,"icon"));}}store_touch();store_unlock();}if(a)json_decref(a);if(rc==429||rc==401)break;
  }
  }if(j)json_decref(j);
- int prefs[11];vf_remote_settings(-1,0,0,prefs);
+ vf_folder_refresh();int prefs[11];vf_remote_settings(-1,0,0,prefs);
  store_lock();store_set_ready(true);store_touch();store_unlock();console_logf("[port] bootstrap finished");gateway_start(session.token,gw_ca);SceUID t=sceKernelCreateThread("vf_sync",sync_worker,0x75,0x40000,0,SCE_KERNEL_CPU_MASK_USER_1,NULL);if(t>=0&&sceKernelStartThread(t,0,NULL)<0)sceKernelDeleteThread(t);return sceKernelExitDeleteThread(0);
 }
 int vf_port_start(const vf_session *s,const char *ca){
@@ -625,6 +671,8 @@ static int vf_merge_joined_guild(json_t *d,json_t *channels){
  store_touch();return 1;
 }
 static void gw_dispatch(const char *event,json_t *d){
+ if(!strcmp(event,"READY"))vf_folder_publish(json_object_get(json_object_get(d,"user_settings"),"guild_folders"));
+ else if(!strcmp(event,"USER_SETTINGS_UPDATE"))vf_folder_publish(json_object_get(d,"guild_folders"));
  if(!strcmp(event,"USER_SETTINGS_UPDATE")){json_t *flags=json_object_get(d,"incoming_call_flags");if(json_is_integer(flags))__atomic_store_n(&vf_silent_calls,(json_integer_value(flags)&32)!=0,__ATOMIC_RELEASE);}
 
  if(!json_is_object(d))return;store_lock();

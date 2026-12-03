@@ -1,4 +1,25 @@
-/* Local folders reuse ThePurpleChat's persisted account overrides and rail. */
+/* Remote layout edits run off-thread; legacy local groups may be imported explicitly. */
+#include "folder_sync.h"
+extern int vf_folder_remote_edit(int,const char (*)[24],int,const char *,unsigned,const vf_folder_local *,int);
+static int vf_folder_busy,vf_folder_op,vf_folder_job_n,vf_folder_import_n;
+static char vf_folder_job_ids[MAX_GUILDS][24],vf_folder_job_name[96];
+static vf_folder_local vf_folder_import_rows[MAX_GUILDS];
+static int vf_folder_worker(SceSize n,void *arg){
+ (void)n;(void)arg;
+ int rc=vf_folder_remote_edit(vf_folder_op,vf_folder_job_ids,vf_folder_job_n,vf_folder_job_name,0x5865f2,vf_folder_import_rows,vf_folder_import_n);
+ set_toast(rc==200?TR("Folders synced","Pastas sincronizadas"):rc==409?TR("Layout changed on another device. Try again.","Layout alterado em outro dispositivo. Tente novamente."):rc==-2?TR("No applicable folder changes","Nenhuma alteração de pasta aplicável"):TR("Could not sync folders","Não foi possível sincronizar pastas"));
+ __atomic_store_n(&vf_folder_busy,0,__ATOMIC_RELEASE);return sceKernelExitDeleteThread(0);
+}
+static void vf_folder_spawn(int op,const char (*ids)[24],int n,const char *name){
+ if(n<0||n>MAX_GUILDS||__atomic_exchange_n(&vf_folder_busy,1,__ATOMIC_ACQ_REL)){set_toast(TR("Folder sync busy","Sincronização em andamento"));return;}
+ vf_folder_op=op;vf_folder_job_n=n;vf_folder_import_n=0;snprintf(vf_folder_job_name,sizeof vf_folder_job_name,"%s",name?name:"");
+ if(n)memcpy(vf_folder_job_ids,ids,(size_t)n*24);
+ if(op==VF_FOLDER_IMPORT){folder_load();store_lock();for(int i=0;i<fp.no&&vf_folder_import_n<MAX_GUILDS;i++)if(store_find_guild(fp.overrides[i].guild_id)&&fp.overrides[i].folder_id[0]){
+  vf_folder_local *r=&vf_folder_import_rows[vf_folder_import_n++];snprintf(r->id,24,"%s",fp.overrides[i].guild_id);snprintf(r->folder,32,"%s",fp.overrides[i].folder_id);snprintf(r->name,96,"%s",fp.overrides[i].name);r->color=fp.overrides[i].color;
+ }store_unlock();}
+ SceUID t=sceKernelCreateThread("vf_folder_sync",vf_folder_worker,0x60,0x80000,0,SCE_KERNEL_CPU_MASK_USER_1,NULL);
+ if(t<0||sceKernelStartThread(t,0,NULL)<0){if(t>=0)sceKernelDeleteThread(t);__atomic_store_n(&vf_folder_busy,0,__ATOMIC_RELEASE);set_toast(TR("Request failed","Falha na solicitação"));}
+}
 static int vf_server_menu,vf_server_sel,vf_folder_sel,vf_folder_scroll,vf_folder_n;
 static char vf_server_gid[24],vf_server_uid[24],vf_server_name[96],vf_last_server_tap[24];
 static long long vf_last_server_at;
@@ -47,23 +68,10 @@ static void vf_folder_commit(void){
  if(vf_folder_count()<2){set_toast(TR("Select at least two servers","Selecione pelo menos dois servidores"));return;}
  char name[96];if(!ime_get_text(TR("Folder name","Nome da pasta"),"",name,sizeof name)||!name[0])return;
  if(vf_server_current()<0){vf_server_menu=0;return;}
- folder_load();char fid[32];unsigned color=0x5865f2;
- /* RTC helper is already available in the inherited browser. Check IDs
-  * under the store lock, including saved overrides for currently absent guilds. */
- unsigned long long serial=(unsigned long long)now_ms();
- int valid=0,needed=0;store_lock();
- for(;;serial++){
-  snprintf(fid,sizeof fid,"local-%016llx",serial);
-  int exists=0;
-  for(int i=0;i<fp.no;i++)if(!strcmp(fp.overrides[i].folder_id,fid)){exists=1;break;}
-  if(!exists)for(int i=0;i<fp.nf;i++)if(!strcmp(fp.opened[i],fid)){exists=1;break;}
-  if(!exists)break;
- }
- for(int k=0;k<vf_folder_n;k++)if(vf_folder_rows[k].selected&&store_find_guild(vf_folder_rows[k].id)){valid++;int i=0;for(;i<fp.no;i++)if(!strcmp(fp.overrides[i].guild_id,vf_folder_rows[k].id))break;if(i==fp.no)needed++;}
- if(valid<2||fp.no+needed>MAX_GUILDS){store_unlock();set_toast(TR("Folder capacity reached","Limite de pastas atingido"));return;}
- for(int k=0;k<vf_folder_n;k++)if(vf_folder_rows[k].selected&&store_find_guild(vf_folder_rows[k].id))folder_override(vf_folder_rows[k].id,fid,name,color);
- store_unlock();if(!folder_open(fid))folder_toggle(fid);else folder_save();
- vf_server_menu=0;set_toast(TR("Folder created on this Vita","Pasta criada neste Vita"));
+ char ids[MAX_GUILDS][24];int n=0;
+ store_lock();for(int i=0;i<vf_folder_n;i++)if(vf_folder_rows[i].selected&&store_find_guild(vf_folder_rows[i].id))snprintf(ids[n++],24,"%s",vf_folder_rows[i].id);store_unlock();
+ if(n<2){set_toast(TR("Select at least two servers","Selecione pelo menos dois servidores"));return;}
+ vf_folder_spawn(VF_FOLDER_CREATE,ids,n,name);vf_server_menu=0;
 }
 static const char *vf_server_action(int i){
  switch(i){
@@ -74,14 +82,20 @@ static const char *vf_server_action(int i){
  case 4:return TR("Unmute server","Reativar notificações");
  case 5:return TR("Mark as read","Marcar como lido");
  case 6:return TR("Server information / invite / leave","Informações / convite / sair");
- default:return TR("Copy server ID","Copiar ID do servidor");
+ case 7:return TR("Copy server ID","Copiar ID do servidor");
+ default:return TR("Import local folders (no overwrite)","Importar pastas locais (sem sobrescrever)");
  }
 }
 static void vf_server_action_do(int i){
  int gi=vf_server_current();if(gi<0){vf_server_menu=0;return;}
  vf_server_menu=0;
  if(i==0){vf_folder_begin();return;}
- if(i==1||i==2){s_guild=gi;folder_edit_local(i==1?1:2);return;}
+ if(i==1||i==2){
+  char ids[1][24],next[96]="";snprintf(ids[0],24,"%s",vf_server_gid);
+  if(i==1&&!ime_get_text(TR("Rename folder","Renomear pasta"),"",next,sizeof next))return;
+  vf_folder_spawn(i==1?VF_FOLDER_RENAME:VF_FOLDER_REMOVE,ids,1,next);return;
+ }
+ if(i==8){vf_folder_spawn(VF_FOLDER_IMPORT,NULL,0,NULL);return;}
  if(i==3||i==4){vf_mute_start(i==3);return;}
  if(i==5){s_guild=gi;mark_guild_read();return;}
  if(i==6){s_guild=gi;open_serverinfo(vf_server_gid);return;}
@@ -90,8 +104,8 @@ static void vf_server_action_do(int i){
 static void vf_server_input(unsigned p){
  if(p&SCE_CTRL_CIRCLE){vf_server_menu=0;return;}
  if(vf_server_menu==1){
-  if(p&SCE_CTRL_UP)vf_server_sel=(vf_server_sel+7)%8;
-  if(p&SCE_CTRL_DOWN)vf_server_sel=(vf_server_sel+1)%8;
+  if(p&SCE_CTRL_UP)vf_server_sel=(vf_server_sel+8)%9;
+  if(p&SCE_CTRL_DOWN)vf_server_sel=(vf_server_sel+1)%9;
   if(p&SCE_CTRL_CROSS)vf_server_action_do(vf_server_sel);return;
  }
  if(p&SCE_CTRL_START){vf_folder_commit();return;}
@@ -103,7 +117,7 @@ static void vf_server_input(unsigned p){
 }
 static void vf_server_touch(int x,int y,int dy,bool tap){
  if(vf_server_menu==1){if(!tap)return;if(x<220||x>=740||y<36||y>=508){vf_server_menu=0;return;}
-  if(y>=95&&y<95+8*47)vf_server_action_do((y-95)/47);else if(y<88&&x>690)vf_server_menu=0;return;}
+  if(y>=87&&y<87+9*45)vf_server_action_do((y-87)/45);else if(y<88&&x>690)vf_server_menu=0;return;}
  if(!tap){int max=vf_folder_n-VF_FOLDER_VISIBLE;if(max<0)max=0;vf_folder_scroll-=dy/20;if(vf_folder_scroll<0)vf_folder_scroll=0;if(vf_folder_scroll>max)vf_folder_scroll=max;return;}
  if(x<200||x>=760||y<16||y>=528){vf_server_menu=0;return;}
  if(y>=92&&y<92+VF_FOLDER_VISIBLE*44){int i=vf_folder_scroll+(y-92)/44;if(i<vf_folder_n){vf_folder_sel=i;vf_folder_rows[i].selected^=1;}return;}
@@ -115,7 +129,7 @@ static void vf_server_draw(void){
  ui_rect(0,0,SCREEN_W,SCREEN_H,RGBA8(0,0,0,176));
  if(vf_server_menu==1){
   ui_rounded_rect(220,36,520,472,12,COL_SIDEBAR);ui_text_bold_clip(238,50,FS_HEADER,COL_TEXT_BRIGHT,vf_server_name,438);pi_draw(PI_X,714,62,22,COL_TEXT_MUTED);
-  for(int i=0;i<8;i++){int y=95+i*47;ui_rounded_rect(232,y,496,43,7,i==vf_server_sel?COL_SELECTED:COL_ELEVATED);ui_text_clip(250,y+11,FS_BODY,COL_TEXT_BRIGHT,vf_server_action(i),460);}
+  for(int i=0;i<9;i++){int y=87+i*45;ui_rounded_rect(232,y,496,41,7,i==vf_server_sel?COL_SELECTED:COL_ELEVATED);ui_text_clip(250,y+11,FS_BODY,COL_TEXT_BRIGHT,vf_server_action(i),460);}
   return;
  }
  ui_rounded_rect(200,16,560,512,12,COL_SIDEBAR);ui_text_bold_clip(218,28,FS_HEADER,COL_TEXT_BRIGHT,TR("Create server folder","Criar pasta de servidores"),518);
