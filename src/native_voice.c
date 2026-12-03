@@ -38,7 +38,7 @@ typedef struct {
  int mesh,mesh_want;
  int joined,added,media,rx_port,tx_port,workers_started,rtc_started,rtc_init_ok;unsigned sent,decoded,captured,rtp_in,rtp_rejected,rtp_header,rtp_type,rtp_red,rtp_size,rtp_opus,rtp_decode,rtp_red_ok; unsigned long long ping_sent;
  struct {char sid[128],uid[24],participant[128];int requested,type,source,muted;} remote_tracks[32];unsigned remote_n;
- struct {int id;vf_video_pts pts;char sid[128];} videos[32];unsigned nv;char viewing[128];int video_quality,video_track,video_requested,video_mute,video_answered;char video_cid[40],video_sid[128];uint32_t video_ssrc;unsigned long long video_pli;
+ struct {int id;vf_video_pts pts;char sid[128];} videos[32];unsigned nv,last_video_roster;char viewing[128];int video_quality,video_track,video_requested,video_mute,video_answered;char video_cid[40],video_sid[128];uint32_t video_ssrc;unsigned long long video_pli;
  char self_sid[128],stream_uid[24];int subscribe_permission,subscription_dirty;
  void (*participant)(void *,const char *,const char *,int,int);void *opaque;
  vf_echo_history echo;
@@ -372,6 +372,7 @@ static void video_pump(call *c,ws_client *w){
  for(unsigned i=0;i<c->remote_n&&num<VF_VIDEO_MAX;i++)if(c->remote_tracks[i].type==1&&!c->remote_tracks[i].muted){
   vf_video_item *it=&items[num++];memset(it,0,sizeof *it);snprintf(it->sid,sizeof it->sid,"%s",c->remote_tracks[i].sid);snprintf(it->uid,sizeof it->uid,"%s",c->remote_tracks[i].uid);it->source=c->remote_tracks[i].source;
  }
+ if(num!=c->last_video_roster){c->last_video_roster=num;console_logf("[video] advertised remote tracks=%u",num);}
  vf_video_roster(items,num);vf_video_selected(selected);
  char stream_uid[24];vf_video_stream_audio_user(stream_uid);if(lock(c)){snprintf(c->stream_uid,sizeof c->stream_uid,"%s",stream_uid);unlock(c);}
  /* Explicitly unsubscribe advertised video not selected even if the server auto-subscribed. */

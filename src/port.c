@@ -862,6 +862,7 @@ static void vl_begin(const vf_call_target *t){
  vl_clock=0;
  cp(vl_me,sizeof vl_me,t->me);cp(vl_channel,sizeof vl_channel,t->channel);cp(vl_guild,sizeof vl_guild,t->guild);vl_conn[0]=0;
  if(!strcmp(vl_incoming,t->channel))vl_incoming[0]=0;
+ if(!strcmp(vl_ignored,t->channel))vl_ignored[0]=0;
  vf_roster_clear(&lk_roster);vl_outgoing=t->outgoing;vl_p2p=t->p2p;vl_ring_sent=vl_ring_answered=0;vl_error=0;vl_flags_dirty=0;vl_last_mute=vl_last_deaf=1;
  vl_epoch++;vl_state=VL_QUEUED;vl_pending=1;vl_deadline=gw_now()+35000;
 }
@@ -923,7 +924,8 @@ done:
  console_logf("[voice] permission preflight result=%d",result);
  return result;
 }
-int voice_join_private(const char *cid,const char *t,const char *ca){return vl_start("",cid,1);}
+int vf_dm_call_state(const char *cid);
+int voice_join_private(const char *cid,const char *t,const char *ca){(void)t;(void)ca;int state=vf_dm_call_state(cid);return vl_start("",cid,state==0);}
 int voice_accept(const char *cid,const char *t,const char *ca){return vl_start("",cid,0);}
 void voice_leave(void){if(vf_native_voice_ready())sounds_play(SOUND_DISCONNECT);vf_native_voice_mute(1);vf_native_voice_deafen(1);console_logf("[voice] leave requested");if(gw_commands<0)return;vl_lock();vl_retry_count=0;vl_retry_at=0;vf_switch_cancel(&vl_switch);if(vl_state!=VL_IDLE){vl_pending=2;vl_state=VL_LEAVING;vl_deadline=gw_now()+10000;}vl_unlock();}
 int voice_active(void){if(gw_commands<0)return 0;vl_lock();int v=vl_state!=VL_IDLE||vl_switch.pending;vl_unlock();return v;}
@@ -974,7 +976,7 @@ int voice_deafened(void){return vf_native_voice_deafened();}
 int voice_audio_muted(void){return vf_native_voice_muted();}
 int voice_audio_deafened(void){return vf_native_voice_deafened();}
 int voice_incoming(char *cid){if(gw_commands<0)return 0;vl_lock();int on=vl_state==VL_IDLE&&vl_incoming[0]&&strcmp(vl_incoming,vl_ignored)&&gw_now()<vl_incoming_until;if(on&&cid)cp(cid,24,vl_incoming);vl_unlock();return on;}
-void voice_incoming_update(const char *cid,int ringing){if(gw_commands<0||!vf_id(cid))return;vl_lock();if(ringing){cp(vl_incoming,24,cid);vl_incoming_until=gw_now()+30000;}else if(!strcmp(cid,vl_incoming)){cp(vl_decline,24,cid);vl_incoming[0]=0;}vl_unlock();}
+void voice_incoming_update(const char *cid,int ringing){if(gw_commands<0||!vf_id(cid))return;vl_lock();if(ringing){cp(vl_incoming,24,cid);vl_incoming_until=gw_now()+30000;}else if(!strcmp(cid,vl_incoming)){cp(vl_decline,24,cid);cp(vl_ignored,24,cid);vl_incoming[0]=0;}vl_unlock();}
 /* Retain gateway voice states outside calls and supplement them with an
  * epoch-scoped LiveKit roster. Caller owns the gateway mutex. */
 void voice_peer_update(const char *id,const char *cid,int stream,int video,int muted,int deaf){

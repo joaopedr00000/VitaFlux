@@ -1075,12 +1075,12 @@ gp_replace('if(i==s_call_sel&&!s_call_controls){ui_rounded_rect(left,top,w,h,12,
 # avatars are routed only for the currently displayed card.
 a=s.index('static bool call_compact_touch(int x,int y,bool tap){')
 b=s.index('\n}',a)+2
-s=s[:a]+r'''static int vf_compact_hit[4][4];
+s=s[:a]+r'''static int vf_compact_hit[4][4],vf_compact_draw_state;
 static char vf_compact_user[4][24];
 static bool call_compact_touch(int x,int y,bool tap){
     int *p=s_call_compact_rect,state=vf_dm_panel_state();
     if(!state||p[2]<=0||x<p[0]||x>=p[0]+p[2]||y<p[1]||y>=p[1]+p[3])return false;
-    if(!tap)return true;
+    if(!tap||state!=vf_compact_draw_state)return true;
     for(int i=0;i<4;i++){
         int *r=s_call_compact_buttons[i];
         if(r[2]<=0||x<r[0]||x>=r[0]+r[2]||y<r[1]||y>=r[1]+r[3])continue;
@@ -1114,6 +1114,7 @@ static void draw_call_compact(int x,int w){
     if(w<160)return;
     int state=vf_dm_panel_state(),y=TOPBAR_H+1,cx=x+w/2;
     if(!state)return;
+    vf_compact_draw_state=state;
     s_call_compact_rect[0]=x;s_call_compact_rect[1]=y;s_call_compact_rect[2]=w;s_call_compact_rect[3]=CALL_COMPACT_H;
     memset(s_call_compact_buttons,0,sizeof s_call_compact_buttons);
     memset(vf_compact_hit,0,sizeof vf_compact_hit);memset(vf_compact_user,0,sizeof vf_compact_user);
@@ -1151,7 +1152,7 @@ static void draw_call_compact(int x,int w){
 # When the conversation is visible, keep chat/history on screen instead of
 # replacing the entire UI. Outside that DM, retain the global incoming overlay.
 gp_replace('char incoming[24];if(voice_incoming(incoming)){audio_player_close();if(voice_mic_test_active())voice_mic_test_stop();draw_incoming_call(incoming);return;}',
-           'char incoming[24];if(voice_incoming(incoming)&&!(vf_dm_panel_state()==1&&!strcmp(incoming,s_open_ch.id))){audio_player_close();if(voice_mic_test_active())voice_mic_test_stop();draw_incoming_call(incoming);return;}')
+           'char incoming[24];if(voice_incoming(incoming)){audio_player_close();if(voice_mic_test_active())voice_mic_test_stop();if(!(vf_dm_panel_state()==1&&!strcmp(incoming,s_open_ch.id))){draw_incoming_call(incoming);return;}}')
 gp_replace('if(voice_incoming(incoming)){if(tap&&y>=410&&y<470)',
            'if(voice_incoming(incoming)&&!(vf_dm_panel_state()==1&&!strcmp(incoming,s_open_ch.id))){if(tap&&y>=290&&y<350&&x>=710&&x<890){vf_voice_ignore(incoming);return;}if(tap&&y>=410&&y<470)')
 gp_replace('if(voice_incoming(incoming)){if(pressed&SCE_CTRL_TRIANGLE)',

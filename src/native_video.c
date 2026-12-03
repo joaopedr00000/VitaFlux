@@ -268,10 +268,27 @@ static int vp8_decode(decoder *d,const unsigned char *au,size_t n,vf_sps_size *s
  }
  return shown;
 }
+/* Parameter sets may arrive in separate RTP access units before the IDR.
+ * Keep only the last bounded SPS and PPS for the selected generation. */
+typedef struct {unsigned char sps[2052],pps[2052];size_t sn,pn;} vf_avc_params;
+static void avc_params_take(vf_avc_params *ps,const unsigned char *au,size_t n){
+ size_t pre=0,i=vf_annex_start(au,n,0,&pre);
+ while(i<n){size_t off=i+pre,nextpre=0,j=vf_annex_start(au,n,off,&nextpre);
+  if(off<j&&j-off<=2048){unsigned type=au[off]&31;
+   if(type==7||type==8){unsigned char *dst=type==7?ps->sps:ps->pps;size_t *len=type==7?&ps->sn:&ps->pn;
+    dst[0]=dst[1]=dst[2]=0;dst[3]=1;memcpy(dst+4,au+off,j-off);*len=j-off+4;}
+  }i=j;pre=nextpre;
+ }
+}
+static size_t avc_params_prepend(const vf_avc_params *ps,unsigned char *au,size_t n){
+ if(!ps->sn||!ps->pn||n>VF_AU_MAX-ps->sn-ps->pn)return 0;
+ memmove(au+ps->sn+ps->pn,au,n);memcpy(au,ps->sps,ps->sn);memcpy(au+ps->sn,ps->pps,ps->pn);
+ return n+ps->sn+ps->pn;
+}
 static void video_modal(const char *initial_uid){
  if(!vf_native_voice_ready()||!L(&session))return;
  unsigned char *au=NULL,*local=NULL;vita2d_texture *self_tex=NULL;
- decoder d={.fb=-1,.ob=-1};unsigned gen=~0u,shown=0,errors=0,last_shown=0,fps=0,local_serial=~0u;uint64_t sample=sceKernelGetProcessTimeWide();int blocked=0,sel=0,offset=0;vf_sps_size source={0};
+ decoder d={.fb=-1,.ob=-1};unsigned gen=~0u,shown=0,errors=0,last_shown=0,fps=0,local_serial=~0u;uint64_t sample=sceKernelGetProcessTimeWide();int blocked=0,sel=0,offset=0;vf_sps_size source={0};vf_avc_params params={0};
  vf_video_list list;char focus_sid[128]="",name[80]="",av[40]="";unsigned drop_sample=L(&rx_drops);unsigned long long quality_at=sceKernelGetProcessTimeWide();
  S(&modal_visible,1);select_video(NULL);snapshot_list(&list);
  int first=vf_video_find_user(&list,initial_uid);
@@ -310,13 +327,18 @@ static void video_modal(const char *initial_uid){
   if(focused&&!au){au=malloc(VF_AU_MAX);if(!au){select_video(NULL);focus_sid[0]=0;focused=0;}}
   if(focused&&au){
    unsigned g=gen;int codec=VF_CODEC_NONE;size_t n=take_au(au,&g,&codec);
-   if(g!=gen){decoder_close(&d);gen=g;blocked=0;memset(&source,0,sizeof source);fps=0;last_shown=shown;sample=sceKernelGetProcessTimeWide();}
+   if(g!=gen){decoder_close(&d);gen=g;blocked=0;memset(&params,0,sizeof params);memset(&source,0,sizeof source);fps=0;last_shown=shown;sample=sceKernelGetProcessTimeWide();}
    if(n&&codec==VF_CODEC_VP8){int rc=vp8_decode(&d,au,n,&source);if(rc>0)shown++;else if(rc<0){decoder_close(&d);if(lock_video()){if(L(&rx_codec)==VF_CODEC_VP8){rx_need_key=1;pending_n=0;__atomic_add_fetch(&epoch,1,__ATOMIC_RELEASE);}unlock_video();}errors++;if(errors==1||errors%60==0)console_logf("[video] VP8 decode error");}}
    if(n&&codec==VF_CODEC_H264){
     vf_sps_size incoming={0};int sp=vf_au_sps(au,n,&incoming);
+    if(sp>=0)avc_params_take(&params,au,n);else memset(&params,0,sizeof params);
     if(sp<0){if(!blocked){errors++;console_logf("[video] unsupported source SPS");}decoder_close(&d);blocked=1;memset(&source,0,sizeof source);}
     else if(sp>0){if(memcmp(&incoming,&source,sizeof source)||blocked){decoder_close(&d);source=incoming;blocked=0;console_logf("[video] source width=%u height=%u",source.w,source.h);}}
-    if(!blocked&&!d.dec&&source.w&&vf_au_has_idr(au,n)){if(!decoder_open(&d,&source)){decoder_close(&d);blocked=1;errors++;console_logf("[video] decoder init failed");}}
+    if(!blocked&&!d.dec&&source.w&&vf_au_has_idr(au,n)){
+     size_t with_params=avc_params_prepend(&params,au,n);
+     if(!with_params){n=0;console_logf("[video] waiting for AVC parameter sets");}
+     else{n=with_params;if(!decoder_open(&d,&source)){decoder_close(&d);blocked=1;errors++;console_logf("[video] decoder init failed");}}
+    }
    }
    if(n&&codec==VF_CODEC_H264&&d.dec&&d.out){int rc=decode(&d,au,n);if(rc>0)shown++;else if(rc<0){errors++;if(errors==1||errors%60==0)console_logf("[video] decode rc=%d",rc);}}
   }
