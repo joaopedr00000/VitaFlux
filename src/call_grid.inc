@@ -2,6 +2,7 @@
 /* Shared expanded call grid. One page of six tiles; stream identities use
  * exact track SIDs and only the selected track opens a decoder. */
 #include "call_grid.h"
+#include "call_control_style.h"
 #include <psp2/kernel/processmgr.h>
 extern int vf_stream_preview_key(const char *,char *,size_t);
 typedef struct {int media;call_tile person;vf_video_item video;} vf_grid_entry;
@@ -147,10 +148,12 @@ static void draw_call_panel(void){
  char pages[32];snprintf(pages,sizeof pages,"%u / %u",vf_grid_page+1,vf_grid_pages(vf_grid_n));call_center_text(480,438,FS_SMALL,COL_TEXT_MUTED,pages,120);
  if(zoom<0&&vf_grid_pages(vf_grid_n)>1){pi_draw(PI_CARET_LEFT,50,445,24,COL_WHITE);pi_draw(PI_CARET_RIGHT,910,445,24,COL_WHITE);}
  if(vf_grid_is_visible()){
-  ui_rounded_rect(292,463,376,76,15,RGBA8(15,15,18,225));
+  ui_rounded_rect(292,463,376,76,15,VF_CALL_PANEL);
   const phosphor_icon icons[]={voice_audio_muted()?PI_MICROPHONE_SLASH:PI_MICROPHONE,voice_deafened()?PI_SPEAKER_SLASH:PI_SPEAKER_HIGH,PI_CAMERA,PI_LIST,PI_PHONE_DISCONNECT};
-  for(int i=0;i<5;i++){int x=300+i*72;ui_rounded_rect(x+4,474,64,52,10,i==4?COL_RED:i==2&&vf_video_camera_wanted()?COL_BLURPLE:COL_ELEVATED);
-   if(i==3){for(int j=0;j<3;j++)vita2d_draw_fill_circle(x+24+j*12,500,3,COL_WHITE);}else pi_draw(icons[i],x+36,500,25,COL_WHITE);
+  for(int i=0;i<5;i++){int x=300+i*72,muted=(i==0&&voice_audio_muted())||(i==1&&voice_deafened());unsigned fg=vf_call_button_fg(i==4,muted);
+   ui_rounded_rect(x+4,474,64,52,10,vf_call_button_bg(i==4,muted));
+   if(i==3){for(int j=0;j<3;j++)vita2d_draw_fill_circle(x+24+j*12,500,3,fg);}else pi_draw(icons[i],x+36,500,25,fg);
+   if(i==2&&!vf_video_camera_wanted()){vita2d_draw_line(x+24,488,x+48,512,VF_CALL_NORMAL_BG);vita2d_draw_line(x+23,489,x+47,513,fg);}
    if(vf_grid_controls&&(unsigned)i==vf_grid_control){int r[4]={x+4,474,64,52};focus_outline(r);}
   }
   if(vf_grid_menu){ui_rounded_rect(260,390,440,70,8,COL_ELEVATED);call_center_text(480,402,FS_SMALL,COL_WHITE,TR("Cameras / streams (X)","Câmeras / transmissões (X)"),420);if(vf_grid_focus<vf_grid_n&&!vf_grid_entries[vf_grid_focus].media&&!vf_grid_entries[vf_grid_focus].person.self){char gain[80];snprintf(gain,sizeof gain,"L/R: %s %d%% | %s",TR("User volume","Volume do usuário"),voice_peer_volume(vf_grid_entries[vf_grid_focus].person.id),TR("Square: mute","Quadrado: silenciar"));call_center_text(480,430,FS_TINY,COL_TEXT_MUTED,gain,420);}}

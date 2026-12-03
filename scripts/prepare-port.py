@@ -1142,10 +1142,10 @@ static void draw_call_compact(int x,int w){
         vf_call_label_button(s_call_compact_buttons[0],cx-bw/2,y+125,bw,TR("Join call","Entrar na chamada"),COL_BLURPLE);
     }else{
         int bw=w<230?34:42,gap=6,start=cx-(4*bw+3*gap)/2;
-        call_small_button(s_call_compact_buttons[0],start,y+120,bw,40,voice_audio_muted()?PI_MICROPHONE_SLASH:PI_MICROPHONE,voice_audio_muted()?COL_RED:COL_ELEVATED);
-        call_small_button(s_call_compact_buttons[1],start+bw+gap,y+120,bw,40,voice_deafened()?PI_HEADPHONES_SLASH:PI_HEADPHONES,voice_deafened()?COL_RED:COL_ELEVATED);
-        call_small_button(s_call_compact_buttons[2],start+2*(bw+gap),y+120,bw,40,PI_MONITOR,COL_ELEVATED);
-        call_small_button(s_call_compact_buttons[3],start+3*(bw+gap),y+120,bw,40,PI_PHONE_DISCONNECT,COL_RED);
+        call_small_button(s_call_compact_buttons[0],start,y+120,bw,40,voice_audio_muted()?PI_MICROPHONE_SLASH:PI_MICROPHONE,vf_call_button_bg(0,voice_audio_muted()));
+        call_small_button(s_call_compact_buttons[1],start+bw+gap,y+120,bw,40,voice_deafened()?PI_HEADPHONES_SLASH:PI_HEADPHONES,vf_call_button_bg(0,voice_deafened()));
+        call_small_button(s_call_compact_buttons[2],start+2*(bw+gap),y+120,bw,40,PI_MONITOR,VF_CALL_NORMAL_BG);
+        call_small_button(s_call_compact_buttons[3],start+3*(bw+gap),y+120,bw,40,PI_PHONE_DISCONNECT,VF_CALL_HANG_BG);
     }
     ui_rounded_rect(cx-16,y+169,32,3,1,RGBA8(68,68,72,255));
 }'''+s[b:]
@@ -1202,4 +1202,11 @@ old='    return count;'
 assert old in part
 part=part.replace(old,'    for(int i=1;i<count;i++)if(out[i].self){call_tile own=out[i];memmove(out+1,out,i*sizeof *out);out[0]=own;break;}\n    return count;')
 s=s[:a]+part+s[b:]
+p.write_text(s)
+
+# Match the official compact call control palette as well.
+p=Path("upstream/src/ui/browser.c")
+s=p.read_text()
+s='#include "call_control_style.h"\n'+s
+gp_replace('ui_rounded_rect(x,y,w,h,9,bg);pi_draw(icon,x+w/2,y+h/2,22,COL_WHITE);','ui_rounded_rect(x,y,w,h,9,bg);pi_draw(icon,x+w/2,y+h/2,22,bg==VF_CALL_MUTED_BG?VF_CALL_MUTED_FG:bg==VF_CALL_HANG_BG?COL_WHITE:VF_CALL_NORMAL_FG);')
 p.write_text(s)

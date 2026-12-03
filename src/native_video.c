@@ -1,5 +1,6 @@
 #include "native_video.h"
 #include "call_grid.h"
+#include "call_control_style.h"
 #include "voice/voice.h"
 #include "voice/voice_audio.h"
 #include "ui/phosphor.h"
@@ -492,9 +493,9 @@ static void video_modal(const char *initial_uid,const char *initial_sid){
   else if(vf_controls_visible(controls_at,t,options)){
    ui_rounded_rect(14,12,58,42,8,RGBA8(15,15,18,220));pi_draw(PI_CARET_LEFT,43,33,22,COL_WHITE);
    ui_rounded_rect(82,12,232,42,8,RGBA8(15,15,18,220));ui_text_clip(94,23,FS_SMALL,COL_WHITE,title,208);
-   ui_rounded_rect(292,463,376,76,15,RGBA8(15,15,18,220));
+   ui_rounded_rect(292,463,376,76,15,VF_CALL_PANEL);
    const phosphor_icon icons[]={vf_native_voice_muted()?PI_MICROPHONE_SLASH:PI_MICROPHONE,vf_native_voice_deafened()?PI_SPEAKER_SLASH:PI_SPEAKER_HIGH,PI_CAMERA,PI_LIST,PI_PHONE_DISCONNECT};
-   for(int i=0;i<5;i++){int x=300+i*72;ui_rounded_rect(x+4,474,64,52,10,i==4?COL_RED:i==2&&L(&wanted)?COL_BLURPLE:COL_ELEVATED);if(i==3){for(int j=0;j<3;j++)vita2d_draw_fill_circle(x+24+j*12,500,3,COL_WHITE);}else pi_draw(icons[i],x+36,500,25,COL_WHITE);}
+   for(int i=0;i<5;i++){int x=300+i*72,muted=(i==0&&vf_native_voice_muted())||(i==1&&vf_native_voice_deafened());unsigned fg=vf_call_button_fg(i==4,muted);ui_rounded_rect(x+4,474,64,52,10,vf_call_button_bg(i==4,muted));if(i==3){for(int j=0;j<3;j++)vita2d_draw_fill_circle(x+24+j*12,500,3,fg);}else pi_draw(icons[i],x+36,500,25,fg);if(i==2&&!L(&wanted)){vita2d_draw_line(x+24,488,x+48,512,VF_CALL_NORMAL_BG);vita2d_draw_line(x+23,489,x+47,513,fg);}}
    if(options){ui_rounded_rect(260,328,440,128,10,RGBA8(15,15,18,235));ui_text_clip(273,338,FS_SMALL,COL_WHITE,info,415);
     const char *opts[]={"360p","480p",TR("Switch camera","Trocar câmera")};
     for(int i=0;i<3;i++){int x=270+i*140;ui_rounded_rect(x,360,132,44,8,COL_ELEVATED);ui_text_clip(x+9,373,FS_SMALL,COL_WHITE,opts[i],114);}

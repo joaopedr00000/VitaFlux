@@ -169,17 +169,28 @@ static unsigned video_pts(int tr,const char *codec,uint32_t mask[4]){
  unsigned count=0;for(int i=0;i<n;i++)if(pts[i]>=0&&pts[i]<128){vf_pt_add(mask,(unsigned)pts[i]);count++;}
  return count;
 }
+/* Log only negotiated numeric codec and payload mappings, never SDP or IDs.
+ * Codec IDs: H264=1, VP8=2, VP9=3, H265=4, AV1=5, RTX=6, RED=7. */
+static void video_payload_diag(int tr){
+ static const char *names[]={"H264","VP8","VP9","H265","AV1","rtx","red"};
+ int pts[128];
+ for(unsigned c=0;c<sizeof names/sizeof names[0];c++){
+  int n=rtcGetTrackPayloadTypesForCodec(tr,names[c],pts,128);
+  if(n>0&&n<=128)for(int i=0;i<n;i++)if(pts[i]>=0&&pts[i]<128)console_logf("[video] negotiated codec=%u pt=%d",c+1,pts[i]);
+ }
+}
 static void on_track(int pc,int tr,void *ptr){
  call *c=ptr;if(!c||LOAD(&c->stop)||target(c,pc)!=1)return;
  vf_video_pts pts={0};unsigned hp=video_pts(tr,"H264",pts.h264),vp=video_pts(tr,"VP8",pts.vp8);
  if(hp||vp){
+  video_payload_diag(tr);
   if(!lock(c))return;
   for(unsigned j=0;j<c->nv;j++)if(c->videos[j].id==tr){unlock(c);return;}
   if(c->nv>=32){unlock(c);return;}unsigned i=c->nv++;c->videos[i].id=tr;c->videos[i].pts=pts;c->videos[i].sid[0]=0;track_sid(tr,c->videos[i].sid,sizeof c->videos[i].sid);int mapped=!!c->videos[i].sid[0];unlock(c);
   int rtcp=rtcChainRtcpReceivingSession(tr),cb=rtcSetMessageCallback(tr,vf_video_packet);
   console_logf("[video] remote track H264=%u VP8=%u sid=%d rtcp=%d callback=%d",hp,vp,mapped,rtcp,cb);return;
  }
- int pt=-1,red=-1;int codecs=rtcGetTrackPayloadTypesForCodec(tr,"opus",&pt,1);console_logf("[rtc] inbound track opus=%d pt=%d",codecs,pt);if(codecs<=0||pt<0||pt>127){int other=-1;if(rtcGetTrackPayloadTypesForCodec(tr,"VP8",&other,1)>0)console_logf("[video] unsupported codec VP8");else if(rtcGetTrackPayloadTypesForCodec(tr,"VP9",&other,1)>0)console_logf("[video] unsupported codec VP9");else if(rtcGetTrackPayloadTypesForCodec(tr,"H265",&other,1)>0)console_logf("[video] unsupported codec H265");else if(rtcGetTrackPayloadTypesForCodec(tr,"AV1",&other,1)>0)console_logf("[video] unsupported codec AV1");return;}
+ int pt=-1,red=-1;int codecs=rtcGetTrackPayloadTypesForCodec(tr,"opus",&pt,1);if(codecs<=0)video_payload_diag(tr);console_logf("[rtc] inbound track opus=%d pt=%d",codecs,pt);if(codecs<=0||pt<0||pt>127){int other=-1;if(rtcGetTrackPayloadTypesForCodec(tr,"VP8",&other,1)>0)console_logf("[video] unsupported codec VP8");else if(rtcGetTrackPayloadTypesForCodec(tr,"VP9",&other,1)>0)console_logf("[video] unsupported codec VP9");else if(rtcGetTrackPayloadTypesForCodec(tr,"H265",&other,1)>0)console_logf("[video] unsupported codec H265");else if(rtcGetTrackPayloadTypesForCodec(tr,"AV1",&other,1)>0)console_logf("[video] unsupported codec AV1");return;}
  if(rtcGetTrackPayloadTypesForCodec(tr,"red",&red,1)<=0||red<0||red>127||red==pt)red=-1;
  console_logf("[rtc] negotiated audio opus=%d red=%d",pt,red);
  if(!lock(c))return;
