@@ -29,3 +29,5 @@ void vf_video_grid_prepare(const char *sid,int visible);
 int vf_video_grid_draw(int self,const char *sid,int x,int y,int w,int h);
 
 unsigned vf_video_fps(void);
+
+void vf_video_cap_init(void);

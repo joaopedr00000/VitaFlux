@@ -10,6 +10,7 @@
 #include "video_vp8.h"
 #include "video_vp9.h"
 #include "video_yuv.h"
+#include "cap_cpu.h"
 #include <vpx/vpx_decoder.h>
 #include <vpx/vp8dx.h>
 #include "video_360.h"
@@ -43,6 +44,8 @@ static int watching,wanted,active,device,session,cam_stop,cam_track=-1;
 static unsigned epoch,rx_frames,rx_drops,tx_frames;
 static int modal_visible,grid_visible;
 static unsigned quality=360;
+static int cap_core3;
+void vf_video_cap_init(void){cap_core3=vf_cap_probe();console_logf("[cap] cpu3 available=%d",cap_core3);}
 static int rx_codec;
 static int stream_gain=100;
 unsigned vf_video_quality(void){unsigned q=L(&quality);int c=L(&rx_codec);return c!=VF_CODEC_H264&&q>360?360:q;}
@@ -214,8 +217,9 @@ static void *phys(unsigned size,SceUID *id){
  if(!size||size>64u*1024u*1024u)return NULL;
  size=(size+0xfffffu)&~0xfffffu;*id=sceKernelAllocMemBlock("vf_avc",SCE_KERNEL_MEMBLOCK_TYPE_USER_MAIN_PHYCONT_NC_RW,size,NULL);void *p=NULL;if(*id>=0&&sceKernelGetMemBlockBase(*id,&p)>=0)return p;return NULL;
 }
-typedef struct {SceAvcdecCtrl ctrl;SceUID fb,ob;void *out;int lib,dec;vita2d_texture *tex;int w,h;vf_sps_size source;unsigned long long last_show;vpx_codec_ctx_t vp;int vp_open;vf_vp9_refs vp9_refs;unsigned vp9_frames,vp9_slow;uint64_t vp9_total;} decoder;
+typedef struct {SceAvcdecCtrl ctrl;SceUID fb,ob;void *out;int lib,dec;vita2d_texture *tex;int w,h;vf_sps_size source;unsigned long long last_show;vpx_codec_ctx_t vp;int vp_open;vf_vp9_refs vp9_refs;unsigned vp9_frames,vp9_slow;uint64_t vp9_total;vf_cap_worker cap;} decoder;
 static void decoder_close(decoder *d){
+ vf_cap_worker_stop(&d->cap);
  if(d->vp_open)vpx_codec_destroy(&d->vp);
  if(d->dec)sceAvcdecDeleteDecoder(&d->ctrl);if(d->lib)sceVideodecTermLibrary(SCE_VIDEODEC_TYPE_HW_AVCDEC);
  vita2d_wait_rendering_done();if(d->tex)vita2d_free_texture(d->tex);if(d->fb>=0)sceKernelFreeMemBlock(d->fb);if(d->ob>=0)sceKernelFreeMemBlock(d->ob);memset(d,0,sizeof *d);d->fb=d->ob=-1;
@@ -258,10 +262,11 @@ static int vpx_decode_frame(decoder *d,const unsigned char *au,size_t n,vf_sps_s
    vpx_codec_dec_cfg_t cfg={.threads=1,.w=w,.h=h};
    if(vpx_codec_dec_init(&d->vp,is9?vpx_codec_vp9_dx():vpx_codec_vp8_dx(),&cfg,0)!=VPX_CODEC_OK)return -1;
    d->vp_open=1;console_logf("[video] software decoder codec=%d ready %ux%u",codec,w,h);
+   if(is9&&cap_core3){int ok=vf_cap_worker_start(&d->cap);console_logf("[cap] VP9 CPU3 worker=%d",ok);}
   }
  }
  if(!d->vp_open)return 0;
- if(vpx_codec_decode(&d->vp,au,(unsigned)n,NULL,0)!=VPX_CODEC_OK){decoder_close(d);return -1;}
+ if(vf_cap_decode(&d->cap,&d->vp,au,(unsigned)n)!=VPX_CODEC_OK){decoder_close(d);return -1;}
  if(is9){d->vp9_refs=refs;unsigned us=(unsigned)(sceKernelGetProcessTimeWide()-begin);d->vp9_total+=us;d->vp9_slow+=us>66667;d->vp9_frames++;if(d->vp9_frames==1||d->vp9_frames%60==0)console_logf("[video] VP9 decode frames=%u mean_us=%u slow=%u",d->vp9_frames,(unsigned)(d->vp9_total/d->vp9_frames),d->vp9_slow);}
  vpx_codec_iter_t iter=NULL;vpx_image_t *im;int shown=0;
  while((im=vpx_codec_get_frame(&d->vp,&iter))){
