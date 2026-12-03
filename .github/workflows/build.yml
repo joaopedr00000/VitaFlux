@@ -42,6 +42,7 @@ jobs:
       - run: cc -std=c11 -Wall -Wextra -Werror -Isrc tests/test_video_rtp.c -o /tmp/test-video-rtp && /tmp/test-video-rtp
       - run: cc -std=c11 -Wall -Wextra -Werror -Isrc tests/test_video_vp8.c -o /tmp/test-video-vp8 && /tmp/test-video-vp8
       - run: cc -std=c11 -Wall -Wextra -Werror -Isrc tests/test_video_vp9.c -o /tmp/test-video-vp9 && /tmp/test-video-vp9
+      - run: cc -std=c11 -Wall -Wextra -Werror -Isrc tests/test_video_reorder.c -o /tmp/test-video-reorder && /tmp/test-video-reorder
       - run: cc -std=c11 -Wall -Wextra -Werror -Isrc tests/test_video_yuv.c -o /tmp/test-video-yuv && /tmp/test-video-yuv
       - name: Verify VP9 fixtures and decoding on host
         run: |

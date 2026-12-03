@@ -169,6 +169,12 @@ static unsigned video_pts(int tr,const char *codec,uint32_t mask[4]){
  unsigned count=0;for(int i=0;i<n;i++)if(pts[i]>=0&&pts[i]<128){vf_pt_add(mask,(unsigned)pts[i]);count++;}
  return count;
 }
+static void video_rtx_pts(int tr,vf_video_pts *pts){
+ int need=rtcGetTrackDescription(tr,NULL,0);if(need<=0||need>SDP_MAX)return;
+ char *sdp=calloc(1,(size_t)need+1);if(!sdp)return;
+ if(rtcGetTrackDescription(tr,sdp,need)>0)vf_rtx_sdp(pts,sdp);
+ vf_clear(sdp,(size_t)need+1);free(sdp);
+}
 /* Log only negotiated numeric codec and payload mappings, never SDP or IDs.
  * Codec IDs: H264=1, VP8=2, VP9=3, H265=4, AV1=5, RTX=6, RED=7. */
 static void video_payload_diag(int tr){
@@ -183,6 +189,7 @@ static void on_track(int pc,int tr,void *ptr){
  call *c=ptr;if(!c||LOAD(&c->stop)||target(c,pc)!=1)return;
  vf_video_pts pts={0};unsigned hp=video_pts(tr,"H264",pts.h264),vp=video_pts(tr,"VP8",pts.vp8),v9=video_pts(tr,"VP9",pts.vp9);
  if(hp||vp||v9){
+  if(v9)video_rtx_pts(tr,&pts);
   video_payload_diag(tr);
   if(!lock(c))return;
   for(unsigned j=0;j<c->nv;j++)if(c->videos[j].id==tr){unlock(c);return;}
@@ -402,7 +409,7 @@ static void video_pump(call *c,ws_client *w){
    if(now()-c->video_pli>=2000||!c->videos[i].sid[0]){
     char sid[128]="";track_sid(c->videos[i].id,sid,sizeof sid);
     if(*sid){snprintf(c->videos[i].sid,sizeof c->videos[i].sid,"%s",sid);vf_video_pts fresh={0};
-     video_pts(c->videos[i].id,"H264",fresh.h264);video_pts(c->videos[i].id,"VP8",fresh.vp8);video_pts(c->videos[i].id,"VP9",fresh.vp9);c->videos[i].pts=fresh;}
+     video_pts(c->videos[i].id,"H264",fresh.h264);video_pts(c->videos[i].id,"VP8",fresh.vp8);video_pts(c->videos[i].id,"VP9",fresh.vp9);if(vf_pt_any(fresh.vp9))video_rtx_pts(c->videos[i].id,&fresh);c->videos[i].pts=fresh;}
    }
    if(!strcmp(c->viewing,c->videos[i].sid)){tr=c->videos[i].id;pts=c->videos[i].pts;}
   }unlock(c);}
