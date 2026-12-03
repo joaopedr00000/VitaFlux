@@ -117,7 +117,7 @@ if(EXISTS "${VP9_LAB_ASSETS}/motion360.ivf" AND EXISTS "${VP9_LAB_ASSETS}/detail
  target_link_options(vp9_lab PRIVATE "-Wl,--defsym=__sce_headroom=0x4000")
  target_link_libraries(vp9_lab PRIVATE -Wl,--start-group vpx vita2d freetype png jpeg z m SceLibKernel_stub SceKernelThreadMgr_stub SceSysmem_stub SceIofilemgr_stub SceDisplay_stub SceCtrl_stub SceGxm_stub ScePgf_stub ScePvf_stub SceRtc_stub SceProcessmgr_stub ScePower_stub SceSysmodule_stub SceAppMgr_stub SceCommonDialog_stub -Wl,--whole-archive pthread -Wl,--no-whole-archive -Wl,--end-group)
  vita_create_self(vp9_lab_eboot.bin vp9_lab)
- vf_create_vpk(VitaFlux-VP9-Lab.vpk VFLABVP09 vp9_lab_eboot.bin VERSION "00.01" NAME "VitaFlux VP9 Lab"
+ vf_create_vpk(VitaFlux-VP9-Lab.vpk VFLABVP09 vp9_lab_eboot.bin VERSION "00.02" NAME "VitaFlux VP9 Lab"
   FILE ${VP9_LAB_ASSETS}/motion360.ivf data/lab/motion360.ivf
   FILE ${VP9_LAB_ASSETS}/detail360.ivf data/lab/detail360.ivf
   FILE ${VP9_LAB_ASSETS}/fallback240.ivf data/lab/fallback240.ivf

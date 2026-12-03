@@ -42,4 +42,4 @@ def validate(path, titleid, version, eboot, lab):
 titleid, version = Path("build/vpk-client-identity.txt").read_text().splitlines()
 check(titleid != "VFLABVP09", "Client and lab must have separate TITLE_IDs")
 validate(Path("build/VitaFlux.vpk"), titleid, version, Path("build/eboot.bin"), False)
-validate(Path("build/VitaFlux-VP9-Lab.vpk"), "VFLABVP09", "00.01", Path("build/vp9_lab_eboot.bin"), True)
+validate(Path("build/VitaFlux-VP9-Lab.vpk"), "VFLABVP09", "00.02", Path("build/vp9_lab_eboot.bin"), True)
