@@ -95,3 +95,23 @@ if(DEFINED ENV{VF_UPDATE_PUBKEY_HEX} AND NOT "$ENV{VF_UPDATE_PUBKEY_HEX}" STREQU
  endif()
  target_compile_definitions(vitaflux PRIVATE VF_UPDATE_PUBKEY_HEX="$ENV{VF_UPDATE_PUBKEY_HEX}")
 endif()
+
+
+# Standalone, offline VP9 benchmark. Separate TITLEID, no login or updater.
+set(VP9_LAB_ASSETS "${CMAKE_SOURCE_DIR}/assets/generated/vp9-lab")
+if(EXISTS "${VP9_LAB_ASSETS}/motion360.ivf" AND EXISTS "${VP9_LAB_ASSETS}/detail360.ivf" AND EXISTS "${VP9_LAB_ASSETS}/fallback240.ivf")
+ add_executable(vp9_lab src/vp9_lab.c)
+ target_include_directories(vp9_lab PRIVATE src)
+ target_compile_definitions(vp9_lab PRIVATE VF_LAB_VITA=1)
+ target_compile_options(vp9_lab PRIVATE -O2 -Wall -fno-pic -fno-pie)
+ target_link_options(vp9_lab PRIVATE "-Wl,--defsym=__sce_headroom=0x4000")
+ target_link_libraries(vp9_lab PRIVATE -Wl,--start-group vpx vita2d freetype png jpeg z m SceLibKernel_stub SceKernelThreadMgr_stub SceSysmem_stub SceIofilemgr_stub SceDisplay_stub SceCtrl_stub SceGxm_stub ScePgf_stub ScePvf_stub SceRtc_stub SceProcessmgr_stub ScePower_stub SceSysmodule_stub -Wl,--whole-archive pthread -Wl,--no-whole-archive -Wl,--end-group)
+ vita_create_self(vp9_lab_eboot.bin vp9_lab)
+ vita_create_vpk(VitaFlux-VP9-Lab.vpk VFLABVP09 vp9_lab_eboot.bin VERSION "00.01" NAME "VitaFlux VP9 Lab"
+  FILE ${VP9_LAB_ASSETS}/motion360.ivf data/lab/motion360.ivf
+  FILE ${VP9_LAB_ASSETS}/detail360.ivf data/lab/detail360.ivf
+  FILE ${VP9_LAB_ASSETS}/fallback240.ivf data/lab/fallback240.ivf
+  FILE ${VP9_LAB_ASSETS}/SHA256SUMS data/lab/SHA256SUMS
+  FILE assets/licenses/libvpx-LICENSE.txt data/licenses/libvpx-LICENSE.txt
+  FILE assets/licenses/libvpx-PATENTS.txt data/licenses/libvpx-PATENTS.txt)
+endif()

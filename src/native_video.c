@@ -9,6 +9,7 @@
 #include "video_rtp.h"
 #include "video_vp8.h"
 #include "video_vp9.h"
+#include "video_yuv.h"
 #include <vpx/vpx_decoder.h>
 #include <vpx/vp8dx.h>
 #include "video_360.h"
@@ -271,7 +272,8 @@ static int vpx_decode_frame(decoder *d,const unsigned char *au,size_t n,vf_sps_s
   if(!d->tex||d->w!=(int)w||d->h!=(int)h){if(d->tex)vita2d_free_texture(d->tex);d->tex=vita2d_create_empty_texture(w,h);d->w=w;d->h=h;}
   if(!d->tex)return -1;
   unsigned char *dst=vita2d_texture_get_datap(d->tex);unsigned stride=vita2d_texture_get_stride(d->tex);
-  for(unsigned y=0;y<h;y++){unsigned sy=y*im->d_h/h;for(unsigned x=0;x<w;x++){unsigned sx=x*im->d_w/w;
+  if(w==im->d_w&&h==im->d_h)vf_yuv_rgba_pair(dst,stride,im->planes[0],im->stride[0],im->planes[1],im->stride[1],im->planes[2],im->stride[2],w,h);
+  else for(unsigned y=0;y<h;y++){unsigned sy=y*im->d_h/h;for(unsigned x=0;x<w;x++){unsigned sx=x*im->d_w/w;
    int c=(int)im->planes[0][sy*im->stride[0]+sx]-16,u=(int)im->planes[1][(sy/2)*im->stride[1]+sx/2]-128,v=(int)im->planes[2][(sy/2)*im->stride[2]+sx/2]-128;if(c<0)c=0;
    int rgb[3]={(298*c+409*v+128)>>8,(298*c-100*u-208*v+128)>>8,(298*c+516*u+128)>>8};unsigned char *p=dst+y*stride+x*4;
    for(int k=0;k<3;k++)p[k]=(unsigned char)(rgb[k]<0?0:rgb[k]>255?255:rgb[k]);p[3]=255;
