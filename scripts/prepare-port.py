@@ -1600,3 +1600,43 @@ gp_replace('ui_rounded_rect(230,126,500,64+n*54,12,COL_SIDEBAR);','ui_rounded_re
 gp_replace('ui_text_bold_clip(250,146,FS_HEADER,COL_TEXT_BRIGHT,vf_side_ch.name,460);','ui_text_bold_clip(192,116,FS_HEADER,COL_TEXT_BRIGHT,vf_side_ch.name,576);')
 gp_replace('for(int i=0;i<n;i++){int y=190+i*54;ui_rounded_rect(242,y,476,48,8,i==vf_side_sel?COL_SELECTED:COL_ELEVATED);ui_text_clip(258,y+12,FS_BODY,COL_TEXT_BRIGHT,vf_side_label(i),438);}', 'for(int i=0;i<n;i++){int y=164+i*64;ui_rounded_rect(182,y,596,58,9,i==vf_side_sel?COL_SELECTED:COL_ELEVATED);pi_draw(i==0?PI_CHAT_CIRCLE:PI_LIST,210,y+29,26,COL_TEXT_BRIGHT);ui_text_clip(238,y+17,FS_BODY,COL_TEXT_BRIGHT,vf_side_label(i),520);}')
 p.write_text(s)
+
+
+# Keep the full animation timeline under the existing texture budget: sample
+# throughout the animation, not just its first MAX_FRAMES frames.
+p=Path("upstream/src/ui/imagecache.c")
+s=p.read_text()
+gp_replace('if(++frames>MAX_FRAMES||(long long)w*h*frames*4>4*1024*1024)return 0;', 'if(++frames>96||(long long)w*h*frames*4>12*1024*1024)return 0;')
+a=s.index('    int nf = frames;',s.index('static int gif_to_rgba'))
+b=s.index('\n    return nf;',a)
+s=s[:a]+r'''    int nf=frames<MAX_FRAMES?frames:MAX_FRAMES;
+    long long budget=1024*1024;int by=(int)(budget/((long long)w*h));if(nf>by)nf=by;if(nf<1)nf=1;
+    size_t stride=(size_t)w*h*4;
+    /* Compact the selected frames in place; aggregate intervening delays. */
+    for(int k=0;k<nf;k++){
+        int first=k*frames/nf,last=(k+1)*frames/nf,ms=0;
+        for(int f=first;f<last;f++){int dt=delays?delays[f]:100;ms+=dt<20?100:dt>10000?10000:dt;}
+        if(first!=k)memmove(data+(size_t)k*stride,data+(size_t)first*stride,stride);
+        e->rgba_delay[k]=ms;
+    }
+    free(delays);unsigned char *small=realloc(data,(size_t)nf*stride);
+    e->rgba=small?small:data;e->rgba_w=w;e->rgba_h=h;e->rgba_n=nf;'''+s[b:]
+a=s.index('    int nf = (int)info.frame_count;',s.index('static int webp_to_rgba'))
+b=s.index('\n    WebPAnimDecoderDelete(dec);',a)
+s=s[:a]+r'''    int total=(int)info.frame_count;
+    if(total<1||total>240||(long long)w*h*total>32000000){WebPAnimDecoderDelete(dec);return static_to_rgba(e,bytes,nb);}
+    int nf=total<MAX_FRAMES?total:MAX_FRAMES;
+    long long budget=1024*1024;int by=(int)(budget/((long long)w*h));if(nf>by)nf=by;if(nf<1)nf=1;
+    size_t stride=(size_t)w*h*4;
+    unsigned char *out=malloc((size_t)nf*stride);if(!out){WebPAnimDecoderDelete(dec);return 0;}
+    int made=0,prev=0,slot=0;
+    memset(e->rgba_delay,0,sizeof e->rgba_delay);
+    for(int f=0;f<total;f++){
+        uint8_t *buf=NULL;int ts=0;if(!WebPAnimDecoderGetNext(dec,&buf,&ts))break;
+        if(slot+1<nf&&f>=(slot+1)*total/nf)slot++;
+        if(f==slot*total/nf){memcpy(out+(size_t)slot*stride,buf,stride);made=slot+1;}
+        int dt=ts-prev;prev=ts;e->rgba_delay[slot]+=dt<20?100:dt>10000?10000:dt;
+    }'''+s[b:]
+# If the source exceeded the safety budget, retain its first image rather than
+# claim a truncated sequence is the whole animation.
+p.write_text(s)
