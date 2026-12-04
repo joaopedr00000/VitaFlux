@@ -10,3 +10,7 @@ int vf_p2p_warning_set(int hidden);
 int vf_history_joinable(const char *cid,const char *mid);
 int vf_typing_names_locked(const char *cid,char *out,unsigned cap);
 void vf_typing_send(const char *cid);
+
+#include "favorites_wire.h"
+int vf_favorite_list(vf_favorite_row *rows,int cap);
+int vf_favorite_change(const char *cid,const char *gid,int add);
