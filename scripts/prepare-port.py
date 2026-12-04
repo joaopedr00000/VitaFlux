@@ -1234,5 +1234,5 @@ p=Path("upstream/src/ui/browser.c")
 s=p.read_text()
 old='else if(voice_join_private(s_open_ch.id,s_token,s_cacert)<0)'
 assert s.count(old)==2, "private call entry points changed"
-s=s.replace(old,'else if(!voice_active()&&s_open_ch.type==CH_DM&&vf_dm_call_state(s_open_ch.id)==0){vf_p2p_ask(s_open_ch.id,1);return;}\\n        '+old)
+s=s.replace(old,'else if(!voice_active()&&s_open_ch.type==CH_DM&&vf_dm_call_state(s_open_ch.id)==0){vf_p2p_ask(s_open_ch.id,1);return;}\n        '+old)
 p.write_text(s)
