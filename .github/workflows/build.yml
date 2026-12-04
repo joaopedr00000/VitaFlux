@@ -26,6 +26,7 @@ jobs:
           ref: 139b944e8c1fb3dc4858e7a259fa11a06a8ff845
           path: upstream
           persist-credentials: false
+      - run: bash -n scripts/build-vita.sh
       - run: sudo apt-get update && sudo apt-get install -y libjansson-dev libmbedtls-dev libopus-dev libvpx-dev libspeexdsp-dev ffmpeg
       - run: python3 scripts/prepare-fluxer-sounds.py
       - run: python3 scripts/prepare-ui-0131.py && python3 scripts/prepare-port.py && python3 scripts/prepare-vault.py && bash tests/host_vault.sh
