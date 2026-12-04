@@ -94,7 +94,7 @@ static int run(test t){
   if(fread(len,1,4,in)!=4){errors++;break;}unsigned n=le(len);if(!n||n>MAX_AU||fread(au,1,n,in)!=n){errors++;break;}
   uint64_t due=start+(uint64_t)i*1000000/rate;
   if(t.pace&&t.jitter&&i)due+=(i%5==0?12000:i%3==0?6000:0);
-  if(t.pace){while(tick()<due){uint64_t remain=due-tick();if(remain>1000)sceKernelDelayThread((unsigned)(remain>5000?5000:remain));if(stopped()){abort=1;break;}}if(abort)break;}
+  if(t.pace){for(;;){uint64_t current=tick();if(current>=due)break;uint64_t remain=due-current;if(remain>1000)sceKernelDelayThread((unsigned)(remain>5000?5000:remain));if(stopped()){abort=1;break;}}if(abort)break;}
   uint64_t ready=tick();if(!t.pace)due=ready;add(&lateness,ready>due?ready-due:0);
   uint64_t a=tick();int out=0,bt=codec==1;const uint8_t *yp=NULL,*up=NULL,*vpix=NULL,*rgba=NULL;unsigned pitch=0,ys=0,us=0,vs=0,ph=0;
   if(codec==1){
@@ -169,7 +169,7 @@ done:
  double throughput=elapsed?1000000.0*expected/elapsed:0;
  const char *status=abort?"ABORT":unsupported?"UNSUPPORTED":errors||inputs!=N||decoded+12<inputs?"FAIL":(!expected||pct(&service,95)>1000000u/(shown?t.fps:rate)||throughput<(shown?t.fps:rate)*0.85)?"SLOW":"PASS";
  fprintf(lab_log,"result=%s inputs=%u decoded=%u presented=%u errors=%d source=%ux%u output_box=%ux%u open_us=%" PRIu64 " first_decode_us=%" PRIu64 " first_present_us=%" PRIu64 " elapsed_us=%" PRIu64 " throughput_fps=%.2f over_budget=%u checksum=%08x\n",status,inputs,decoded,shown,errors,sw,sh,w,h,open_us,first_decode,first,elapsed,throughput,miss,checksum);
- memory("after");if(!sync_log())return -2;return abort?-1:errors?1:0;
+ memory("after");if(!sync_log())return -2;return abort?-1:!strcmp(status,"FAIL")?1:0;
 }
 static unsigned cases,failures;static int halt;
 static void execute(test t){
