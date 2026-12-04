@@ -170,3 +170,13 @@ Build 152 standard stream was VP9 1280x720 despite H264 preference and 144p5 req
 
 ## Implementation status
 All newly requested post-161 UI changes start pending until code commit and tests. Existing experimental functionality inherited unchanged. Hardware validation required for all user-facing changes. Track each increment in PR and CI; do not mark full scope complete until demonstrated.
+
+### Increment 1 — code checkpoint f9f4f40f6c836c4cc35d93c46c872dc3fdb57307
+- Bookmark state lookup: implemented paginated official collection query, worker and unknown/retry menu state; one mutually exclusive save/unsave row. Test later pages, errors, account isolation, remote change while menu open. Official docs https://docs.fluxer.com/http-api/users/content/ ; empty page and permission filtering remain server constraints. No runtime tests yet.
+- Message menu sizing: widened and bounded row height; dim overlay and target border. Existing owner-delete action preserved; missing delete root cause on hardware not established. Grouped icons/scrolling/full layout and permission-gated moderation actions still pending.
+- Touch input: 500ms long press on messages and servers; text-body double tap adds heart if not already present. Media cards retain single tap playback; double tap directly on the media and all channel/DM/profile menus remain pending. Validate gesture conflicts, modal priorities and real console. Focus while holding (before menu) remains pending.
+- Server compact -> more options implemented using existing expanded menu and mute/unmute submenu; full reference visual/actions/membership counts and settings parity still pending.
+- Existing exact reply jump via around fetch preserved; highlight added. Full curved connector, mention styling, referenced avatar and unavailable-message handling still pending.
+- Voice channel prejoin UI added, explicit connect and exact selected channel text chat path, pending mute/deafen selection, no join for Chat. Verify API compatibility, permissions, call identity, reconnect and all entry paths on real Vita. Pending controls should not be considered validated. 
+- Remaining scope: complete all UI languages/variants and localization tests, DM/channel expanded menus and their official API operations, slowmode notice/cooldown, full visual parity, other outstanding issue #2/#3/#4, VitaParty and hardware release gates. No third-party translation. No official release.
+- CI build result not yet known. The following PR builds only this increment, not every roadmap feature. If any anchor mismatch or compilation error, use the documented baseline, compare incremental commits, fix on branch and rerun; preserve all remaining scope.
