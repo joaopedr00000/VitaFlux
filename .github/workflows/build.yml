@@ -149,12 +149,12 @@ jobs:
       - name: Validate Video Lab
         run: |
           unzip -t build/VitaFlux-Video-Lab.vpk
-          strings build/video_lab | grep -F "VitaFlux Video Lab 1.0 build=${GITHUB_SHA:0:12}"
+          strings build/video_lab | grep -F "VitaFlux Video Lab 1.1 build=${GITHUB_SHA:0:12}"
           for p in assets/generated/video-lab/*; do unzip -p build/VitaFlux-Video-Lab.vpk "data/video-lab/$(basename "$p")" | cmp - "$p"; done
           (cd build && sha256sum VitaFlux-Video-Lab.vpk > VitaFlux-Video-Lab.vpk.sha256)
       - uses: actions/upload-artifact@v4
         with:
-          name: VitaFlux-Video-Lab-1.0-${{ github.run_number }}
+          name: VitaFlux-Video-Lab-1.1-${{ github.run_number }}
           path: |
             build/VitaFlux-Video-Lab.vpk
             build/VitaFlux-Video-Lab.vpk.sha256

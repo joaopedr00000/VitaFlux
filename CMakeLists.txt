@@ -143,7 +143,7 @@ if(EXISTS "${VIDEO_LAB_ASSETS}/SHA256SUMS")
   get_filename_component(name "${clip}" NAME)
   list(APPEND lab_resources FILE "${clip}" "data/video-lab/${name}")
  endforeach()
- vf_create_vpk(VitaFlux-Video-Lab.vpk VFVIDLAB1 video_lab_eboot.bin VERSION "01.00" NAME "VitaFlux Video Lab"
+ vf_create_vpk(VitaFlux-Video-Lab.vpk VFVIDLAB1 video_lab_eboot.bin VERSION "01.01" NAME "VitaFlux Video Lab"
   ${lab_resources}
   FILE ${VIDEO_LAB_ASSETS}/SHA256SUMS data/video-lab/SHA256SUMS
   FILE assets/licenses/VitaIPTV.txt data/licenses/VitaIPTV.txt

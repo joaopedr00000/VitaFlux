@@ -21,9 +21,9 @@ SPECS=[
 N=120
 def make(spec):
  name,codec,w,h,fps,pattern,rate=spec
- cmd=["ffmpeg","-nostdin","-hide_banner","-loglevel","error","-f","lavfi","-i",f"{pattern}=size={w}x{h}:rate={fps}","-frames:v",str(N),"-an","-pix_fmt","yuv420p","-threads","2"]
+ cmd=["ffmpeg","-nostdin","-hide_banner","-loglevel","error","-f","lavfi","-i",f"{pattern}=size={w}x{h}:rate={fps}","-frames:v",str(N),"-an","-vf","scale=out_color_matrix=bt709:out_range=tv","-pix_fmt","yuv420p","-color_range","tv","-colorspace","bt709","-color_primaries","bt709","-color_trc","bt709","-threads","2"]
  if codec==1:
-  cmd+=["-c:v","libx264","-preset","veryfast","-tune","zerolatency","-profile:v","baseline","-refs","2","-bf","0","-g",str(fps*2),"-b:v",rate,"-x264-params","aud=1:repeat-headers=1:scenecut=0","-f","h264","pipe:1"]
+  cmd+=["-c:v","libx264","-preset","veryfast","-tune","zerolatency","-profile:v","baseline","-refs","2","-bf","0","-g",str(fps*2),"-b:v",rate,"-x264-params","aud=1:repeat-headers=1:scenecut=0:range=tv:colorprim=bt709:transfer=bt709:colormatrix=bt709","-f","h264","pipe:1"]
   raw=subprocess.check_output(cmd)
   starts=[m.start() for m in re.finditer(rb"\x00\x00\x00\x01|\x00\x00\x01",raw) if (raw[m.end()]&31)==9]
   assert len(starts)==N and starts[0]==0,(name,len(starts))

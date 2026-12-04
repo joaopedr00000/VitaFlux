@@ -21,7 +21,7 @@
 #ifndef VF_BUILD_ID
 #define VF_BUILD_ID "unknown"
 #endif
-#define LAB "VitaFlux Video Lab 1.0"
+#define LAB "VitaFlux Video Lab 1.1"
 #define N 120
 #define MAX_AU (2u*1024u*1024u)
 static FILE *lab_log;
@@ -33,9 +33,9 @@ static unsigned buttons(void){SceCtrlData p={0};sceCtrlPeekBufferPositive(0,&p,1
 static int stopped(void){return !!(buttons()&SCE_CTRL_CIRCLE);}
 static int sync_log(void){return fflush(lab_log)==0&&!ferror(lab_log)&&sceIoSync("ux0:",0)>=0;}
 static int reserve(void){
- sceIoMkdir("ux0:data",0777);sceIoMkdir("ux0:data/VFVIDEO-10",0777);
- for(unsigned i=1;i<10000;i++){char dir[80];SceIoStat st={0};snprintf(dir,sizeof dir,"ux0:data/VFVIDEO-10/run-%04u",i);
-  if(sceIoMkdir(dir,0777)>=0){snprintf(path,sizeof path,"%s/video-10-%04u.txt",dir,i);return 1;}if(sceIoGetstat(dir,&st)<0)return 0;}
+ sceIoMkdir("ux0:data",0777);sceIoMkdir("ux0:data/VFVIDEO-11",0777);
+ for(unsigned i=1;i<10000;i++){char dir[80];SceIoStat st={0};snprintf(dir,sizeof dir,"ux0:data/VFVIDEO-11/run-%04u",i);
+  if(sceIoMkdir(dir,0777)>=0){snprintf(path,sizeof path,"%s/video-11-%04u.txt",dir,i);return 1;}if(sceIoGetstat(dir,&st)<0)return 0;}
  return 0;
 }
 static int verify(const char *footer){FILE *f=fopen(path,"r");if(!f)return 0;char line[1024];int ok=fgets(line,sizeof line,f)&&strstr(line,LAB " build=" VF_BUILD_ID),found=!footer;while(fgets(line,sizeof line,f))if(footer&&!strcmp(line,footer))found=1;ok=ok&&found&&!ferror(f);if(fclose(f))ok=0;return ok;}
@@ -102,7 +102,7 @@ static int run(test t){
     if((t.mode==PLANAR_NV12||t.mode==PLANAR_DIRECT)&&(!d.hd||src.coded_w%32)){unsupported=1;break;}
     if(t.mode==PLANAR_DIRECT){
      unsigned bytes=(src.coded_w*src.coded_h*4+4095u)&~4095u;
-     if(sceGxmMapMemory(d.out,bytes,SCE_GXM_MEMORY_ATTRIB_READ)<0){unsupported=1;break;}mapped=1;
+     rc=sceGxmMapMemory(d.out,bytes,SCE_GXM_MEMORY_ATTRIB_READ);fprintf(lab_log,"direct_map rc=%d bytes=%u\n",rc,bytes);if(rc<0){unsupported=1;break;}mapped=1;
     }
    }
    int planar=t.mode==PLANAR_NV12||t.mode==PLANAR_DIRECT;
@@ -115,8 +115,11 @@ static int run(test t){
    if(rc<0){fprintf(lab_log,"decode_error=%d input=%u\n",rc,i);errors++;break;}
    out=arr.numOfOutput!=0;
    if(out){pitch=pic.frame.framePitch;ph=pic.frame.verticalSize;bt=pic.info.matrixCoefficients==1||(pic.info.matrixCoefficients==2&&sh>=720);
-    if(pitch!=src.coded_w||src.left+sw>pitch||src.top+sh>src.coded_h){errors++;break;}
-    if(planar){if(ph<src.top+sh||ph>src.coded_h||(ph&1)||pic.info.videoFullRangeFlag||pic.frame.pixelType!=SCE_AVCDEC_PIXELFORMAT_YUV420_RASTER){errors++;break;}
+    if(!decoded)fprintf(lab_log,"first_output input=%u requested_format=%u returned_format=%u pitch=%u frame=%ux%u picture=%ux%u full_range=%u matrix=%u sps=%ux%u crop=%u,%u\n",i,(unsigned)(planar?SCE_AVCDEC_PIXELFORMAT_YUV420_RASTER:SCE_AVCDEC_PIXELFORMAT_RGBA8888),(unsigned)pic.frame.pixelType,pitch,(unsigned)pic.frame.frameWidth,(unsigned)pic.frame.frameHeight,(unsigned)pic.frame.horizontalSize,ph,(unsigned)pic.info.videoFullRangeFlag,(unsigned)pic.info.matrixCoefficients,src.coded_w,src.coded_h,src.left,src.top);
+    if(pitch!=src.coded_w||src.left+sw>pitch||src.top+sh>src.coded_h){fprintf(lab_log,"output_rejected=geometry\n");errors++;break;}
+    if(planar){if(ph<src.top+sh||ph>src.coded_h||(ph&1)){fprintf(lab_log,"output_rejected=planar_height height=%u\n",ph);errors++;break;}
+     if(pic.info.videoFullRangeFlag){fprintf(lab_log,"output_rejected=full_range flag=%u\n",(unsigned)pic.info.videoFullRangeFlag);errors++;break;}
+     if(pic.frame.pixelType!=SCE_AVCDEC_PIXELFORMAT_YUV420_RASTER){fprintf(lab_log,"output_rejected=planar_format format=%u\n",(unsigned)pic.frame.pixelType);errors++;break;}
      yp=(uint8_t*)d.out+(size_t)src.top*pitch+src.left;up=(uint8_t*)d.out+(size_t)pitch*ph+(size_t)(src.top/2)*(pitch/2)+src.left/2;vpix=up+(size_t)pitch*ph/4;ys=pitch;us=vs=pitch/2;
     }else rgba=(uint8_t*)d.out+((size_t)src.top*pitch+src.left)*4;
    }
@@ -138,7 +141,7 @@ static int run(test t){
      for(unsigned row=0;row<h;row++)memcpy(dst+(size_t)row*dp,small+(size_t)row*w,w);
      for(unsigned row=0;row<h/2;row++)memcpy(dst+(size_t)dp*h+(size_t)row*dp,small+(size_t)w*h+(size_t)row*w,w);
     }else if(t.mode==PLANAR_DIRECT){
-     if(sceGxmTextureInitLinear(&direct.gxm_tex,d.out,SCE_GXM_TEXTURE_FORMAT_YUV420P3_CSC1,pitch,ph,0)<0){errors++;break;}
+     rc=sceGxmTextureInitLinear(&direct.gxm_tex,d.out,SCE_GXM_TEXTURE_FORMAT_YUV420P3_CSC1,pitch,ph,0);if(rc<0){fprintf(lab_log,"direct_texture_error=%d\n",rc);errors++;break;}
      vita2d_texture_set_filters(&direct,SCE_GXM_TEXTURE_FILTER_LINEAR,SCE_GXM_TEXTURE_FILTER_LINEAR);
     }else if(t.mode==VPX_RGBA){
      if(w!=sw||h!=sh){unsupported=1;break;}
@@ -167,7 +170,7 @@ done:
  stats("decode", &decode);stats("prepare_upload",&prep);stats("gpu_swap_wait",&gpu);stats("service_per_au",&service);stats("scheduled_input_lateness",&lateness);stats("input_to_gpu_complete",&local);
  unsigned expected=t.mode==DEC||t.mode==VPX_DEC?decoded:shown;
  double throughput=elapsed?1000000.0*expected/elapsed:0;
- const char *status=abort?"ABORT":unsupported?"UNSUPPORTED":errors||inputs!=N||decoded+12<inputs?"FAIL":(!expected||pct(&service,95)>1000000u/(shown?t.fps:rate)||throughput<(shown?t.fps:rate)*0.85)?"SLOW":"PASS";
+ const char *status=abort?"ABORT":unsupported?"UNSUPPORTED":errors||inputs!=N||decoded+12<inputs?"FAIL":(!expected||pct(&service,95)>1000000u/(shown?t.fps:rate)||throughput<(shown?t.fps:rate)*0.95)?"SLOW":"PASS";
  fprintf(lab_log,"result=%s inputs=%u decoded=%u presented=%u errors=%d source=%ux%u output_box=%ux%u open_us=%" PRIu64 " first_decode_us=%" PRIu64 " first_present_us=%" PRIu64 " elapsed_us=%" PRIu64 " throughput_fps=%.2f over_budget=%u checksum=%08x\n",status,inputs,decoded,shown,errors,sw,sh,w,h,open_us,first_decode,first,elapsed,throughput,miss,checksum);
  memory("after");if(!sync_log())return -2;return abort?-1:!strcmp(status,"FAIL")?1:0;
 }
@@ -179,6 +182,7 @@ static void execute(test t){
 static void suite(int quick,int cap){
  /* All quick runs use same 1080p motion input at 30fps. */
  for(unsigned mode=RGBA;mode<=PLANAR_DIRECT;mode++){execute((test){1,mode,540,15,1,0,0,0});execute((test){1,mode,540,15,1,0,1,0});}
+ for(unsigned mode=RGBA;mode<=PLANAR_DIRECT;mode++)execute((test){1,mode,540,30,1,0,1,0});
  if(quick)return;
  for(unsigned clip=0;clip<3;clip++){
   execute((test){clip,DEC,540,clip?30:15,1,0,0,0});
@@ -195,7 +199,7 @@ int main(void){
  sceKernelChangeThreadCpuAffinityMask(sceKernelGetThreadId(),SCE_KERNEL_CPU_MASK_USER_0);
  int cap=vf_cap_probe(),orig=scePowerGetArmClockFrequency();
  vita2d_init();vita2d_set_clear_color(RGBA8(8,10,13,255));font=vita2d_load_default_pgf();
- screen("START: 6 HD checks | X: full matrix","Triangle: matrix at current / 333 / 444 MHz","Square: 30-minute stress | Circle: exit");
+ screen("START: 9 HD checks | X: full matrix","Triangle: matrix at current / 333 / 444 MHz","Square: 30-minute stress | Circle: exit");
  unsigned b=0;while(!(b=buttons()&(SCE_CTRL_START|SCE_CTRL_CROSS|SCE_CTRL_TRIANGLE|SCE_CTRL_SQUARE|SCE_CTRL_CIRCLE)))sceKernelDelayThread(20000);
  if(b&SCE_CTRL_CIRCLE)goto exit;
  if(!reserve()||!(lab_log=fopen(path,"w"))){screen("Cannot create report","Check storage","Circle: exit");while(!stopped())sceKernelDelayThread(20000);goto exit;}
