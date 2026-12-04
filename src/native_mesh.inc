@@ -130,7 +130,7 @@ int vf_native_mesh_run(const vf_mesh_io *io,const char *self,const char *peer,co
      }
      requested=wanted;remote_on[0]=on[0];remote_on[1]=on[1];remote_audio=audio;interest_dirty=1;
      vf_video_item items[2]={0};unsigned count=0;
-     for(int i=0;i<2;i++)if(on[i]&&strlen(remote_video[i])<sizeof items[0].sid){snprintf(items[count].sid,sizeof items[count].sid,"%s",remote_video[i]);snprintf(items[count].uid,sizeof items[count].uid,"%s",uid);items[count++].source=i+2;}
+     for(int i=0;i<2;i++)if(on[i]&&strlen(remote_video[i])<sizeof items[0].sid){snprintf(items[count].sid,sizeof items[count].sid,"%s",remote_video[i]);snprintf(items[count].uid,sizeof items[count].uid,"%s",uid);items[count++].source=i?3:1;}
      vf_video_roster(items,count);console_logf("[p2p] remote video camera=%d share=%d audio=%d",on[0],on[1],audio);
     }
    }else if(!strcmp(t,"want")){

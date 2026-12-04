@@ -105,6 +105,7 @@ static void append_locked(const char *line,unsigned n){
 static void emit(const char *fmt,va_list ap){
  if(vf_log_health()<0)return;
  static const char *const safe[]={
+ "[video] HD AVC stage=%d rc=%d bytes=%u","[video] HD AVC ready %ux%u refs=%u","[video] HD AVC setup failed rc=%d","[video] HD local fallback height=%u us=%u",
  "[video] AVC alloc fallback bytes=%u phy_rc=%d cdram_rc=%d","[video] AVC open stage=%d rc=%d bytes=%u","[p2p] video feedback height=%u fps=%u bps=%u remb=%d pli=%d",
  "[p2p] video track=%d codec=%d ready=%d","[p2p] remote video camera=%d share=%d audio=%d",
  "[p2p] local SDP layout=%d bytes=%u","[p2p] remote offer layout=%d","[p2p] remote answer layout=%d","[p2p] remote SDP applied=%d","[p2p] session ended reason=%d state=%d roster=%d","[p2p] signal ignored reason=%d","[p2p] server revoked direct grant","[p2p] gateway call deleted","[p2p] gateway removed own membership",

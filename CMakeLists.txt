@@ -88,6 +88,7 @@ vf_create_vpk(VitaFlux.vpk ${VF_TITLEID} eboot.bin VERSION "${VF_APP_VERSION}" N
  FILE ${BASE}/LICENSE data/upstream-license.txt
  FILE assets/CREDITS.txt data/CREDITS.txt
  FILE ${CMAKE_SOURCE_DIR}/deps/minih264/LICENSE data/licenses/minih264.txt
+ FILE assets/licenses/VitaIPTV.txt data/licenses/VitaIPTV.txt
  FILE assets/licenses/libvpx-LICENSE.txt data/licenses/libvpx-LICENSE.txt
  FILE assets/licenses/libvpx-PATENTS.txt data/licenses/libvpx-PATENTS.txt
  FILE ${BASE}/third_party/licenses/Phosphor.txt data/licenses/Phosphor.txt

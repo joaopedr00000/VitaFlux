@@ -29,6 +29,7 @@
 #include <psp2/touch.h>
 #include <psp2/display.h>
 #include <psp2/videodec.h>
+#include "video_avc_hd.h"
 #include <psp2/sysmodule.h>
 #include <psp2/kernel/sysmem.h>
 #include <psp2/kernel/threadmgr.h>
@@ -45,13 +46,13 @@
 static int watching,wanted,active,device,session,cam_stop,cam_track=-1,mesh_mode,avc_open_error;
 static unsigned epoch,rx_frames,rx_drops,tx_frames,rx_identity,rx_last_output_ms,rx_decoded,rx_presented,rx_decode_errors,rx_mailbox_replaced;
 static int modal_visible,grid_visible;
-static unsigned quality=240,manual_until_ms,avc_fps_limit=30;
+static unsigned quality=240,manual_until_ms,avc_fps_limit=30,hd_source;
 static int cap_core3;
 void vf_video_cap_init(void){cap_core3=vf_cap_probe();console_logf("[cap] cpu3 available=%d",cap_core3);}
 static int rx_codec;
 static int stream_gain=100;
 unsigned vf_video_quality(void){unsigned q=L(&quality);int c=L(&rx_codec);return c!=VF_CODEC_H264&&c!=VF_CODEC_NONE&&q>360?360:q;}
-unsigned vf_video_fps(void){unsigned q=vf_video_quality();return q<=144?5:q<=240?10:(q==540&&L(&mesh_mode))?15:L(&avc_fps_limit);}
+unsigned vf_video_fps(void){unsigned q=vf_video_quality();return q<=144?5:q<=240?10:(L(&hd_source)||(q==540&&L(&mesh_mode)))?15:L(&avc_fps_limit);}
 int vf_video_stream_gain(void){return L(&stream_gain);}
 static vf_video_list roster;
 static SceUID mux=-1,cam_thread=-1;
@@ -149,7 +150,7 @@ static int select_video(const char *sid){
  stop_rx_locked();
  if(sid&&L(&session)&&vf_video_list_select(&roster,sid)){
   assembler=calloc(1,sizeof *assembler);pending=malloc((size_t)VF_AU_MAX*VF_VIDEO_QUEUE);
-  if(assembler&&pending&&soft_start_locked()){S(&manual_until_ms,0);S(&avc_fps_limit,30);S(&avc_nv12_disabled,0);S(&avc_open_error,0);S(&rx_decoded,0);S(&rx_presented,0);S(&rx_decode_errors,0);S(&rx_mailbox_replaced,0);S(&rx_packets,0);S(&rx_frames,0);S(&rx_drops,0);vp9_queue_overflow=vp9_wait_key=vp9_bad_rtp=vp9_reordered_loss=vp9_rtx=0;avc_overflow=avc_wait_key=avc_bad_rtp=avc_param_missing=0;S(&avc_inputs,0);S(&avc_no_output,0);S(&avc_opens,0);S(&quality,240);S(&watching,1);ok=1;if(preview&&!L(&grid_visible))drop_preview_locked();}
+  if(assembler&&pending&&soft_start_locked()){S(&manual_until_ms,0);S(&avc_fps_limit,30);S(&avc_nv12_disabled,0);S(&avc_open_error,0);S(&hd_source,0);S(&rx_decoded,0);S(&rx_presented,0);S(&rx_decode_errors,0);S(&rx_mailbox_replaced,0);S(&rx_packets,0);S(&rx_frames,0);S(&rx_drops,0);vp9_queue_overflow=vp9_wait_key=vp9_bad_rtp=vp9_reordered_loss=vp9_rtx=0;avc_overflow=avc_wait_key=avc_bad_rtp=avc_param_missing=0;S(&avc_inputs,0);S(&avc_no_output,0);S(&avc_opens,0);S(&quality,240);S(&watching,1);ok=1;if(preview&&!L(&grid_visible))drop_preview_locked();}
   else stop_rx_locked();
  }
  unlock_video();return ok;
@@ -173,7 +174,7 @@ void vf_video_track(const char *sid,int tr,const vf_video_pts *pts){
 }
 void vf_video_mesh_mode(int on){S(&mesh_mode,!!on);}
 void vf_video_begin(void){
- S(&mesh_mode,0);S(&avc_open_error,0);
+ S(&mesh_mode,0);S(&avc_open_error,0);S(&hd_source,0);
  if(mux<0)mux=sceKernelCreateMutex("vf_video",0,0,NULL);
  S(&quality,240);S(&stream_gain,100);S(&wanted,0);S(&active,0);S(&device,!!g_settings.camera_device);S(&modal_visible,0);S(&rx_frames,0);S(&rx_drops,0);S(&rx_packets,0);S(&tx_frames,0);
  if(lock_video()){stop_rx_locked();drop_preview_locked();memset(&roster,0,sizeof roster);unlock_video();}S(&session,1);
@@ -328,11 +329,12 @@ static void *phys(unsigned size,SceUID *id){
  if(*id>=0&&sceKernelGetMemBlockBase(*id,&p)>=0)return p;
  if(*id>=0)sceKernelFreeMemBlock(*id);*id=-1;return NULL;
 }
-typedef struct {SceAvcdecCtrl ctrl;SceUID fb,ob;void *out;int lib,dec;vita2d_texture *tex;int w,h,nv12,bt709,nv12_failed;vf_sps_size source;unsigned long long last_show;unsigned avc_slow_copy,avc_copy_count;vpx_codec_ctx_t vp;int vp_open;vf_vp9_refs vp9_refs;unsigned vp9_frames,vp9_slow;uint64_t vp9_total;vf_cap_worker cap;} decoder;
+typedef struct {SceAvcdecCtrl ctrl;SceUID fb,ob;void *out;int lib,dec,hd;SceUID hd_mem,hd_map;SceUIntVAddr hd_va;SceInt32 hd_pic;vita2d_texture *tex;int w,h,nv12,bt709,nv12_failed;vf_sps_size source;unsigned long long last_show;unsigned avc_slow_copy,avc_copy_count;vpx_codec_ctx_t vp;int vp_open;vf_vp9_refs vp9_refs;unsigned vp9_frames,vp9_slow;uint64_t vp9_total;vf_cap_worker cap;} decoder;
 static void decoder_free_tex(decoder *d){if(d->tex){if(d->nv12)vf_nv12_free(d->tex);else vita2d_free_texture(d->tex);}d->tex=NULL;d->nv12=0;}
 static void decoder_draw(decoder *d,float x,float y,float scale){if(d->nv12)vf_nv12_draw(d->tex,d->w,d->h,d->bt709,x,y,scale);else vita2d_draw_texture_scale(d->tex,x,y,scale,scale);}
 static void avc_release(decoder *d){
  if(d->dec)sceAvcdecDeleteDecoder(&d->ctrl);if(d->lib)sceVideodecTermLibrary(SCE_VIDEODEC_TYPE_HW_AVCDEC);
+ if(d->hd){if(d->hd_va)sceCodecEngineFreeMemoryFromUnmapMemBlock(d->hd_map,d->hd_va);if(d->hd_map>0)sceCodecEngineCloseUnmapMemBlock(d->hd_map);if(d->hd_mem>=0)sceKernelFreeMemBlock(d->hd_mem);sceAvcdecSetDecodeMode(SCE_VIDEODEC_TYPE_HW_AVCDEC,0);sceVideodecSetConfigInternal(SCE_VIDEODEC_TYPE_HW_AVCDEC,0);}
  if(d->fb>=0)sceKernelFreeMemBlock(d->fb);if(d->ob>=0)sceKernelFreeMemBlock(d->ob);
  memset(d,0,sizeof *d);d->fb=d->ob=-1;
 }
@@ -342,9 +344,69 @@ static void decoder_close(decoder *d){
  if(d->dec)sceAvcdecDeleteDecoder(&d->ctrl);if(d->lib)sceVideodecTermLibrary(SCE_VIDEODEC_TYPE_HW_AVCDEC);
  vita2d_wait_rendering_done();decoder_free_tex(d);if(d->fb>=0)sceKernelFreeMemBlock(d->fb);if(d->ob>=0)sceKernelFreeMemBlock(d->ob);memset(d,0,sizeof *d);d->fb=d->ob=-1;
 }
+/* Keep the source's true dimensions. The internal decoder needs a separate
+ * mapped context for HD. All partial allocations are owned by avc_release. */
+static void *hd_block(unsigned bytes,int kind,SceUID *uid){
+ if(!bytes||bytes>64u*1024u*1024u)return NULL;
+ unsigned align=kind==SCE_KERNEL_MEMBLOCK_TYPE_USER_CDRAM_RW?262144u:4096u;
+ *uid=sceKernelAllocMemBlock("vf_hd",kind,(bytes+align-1)&~(align-1),NULL);
+ void *base=NULL;if(*uid>=0&&sceKernelGetMemBlockBase(*uid,&base)>=0&&base)return base;
+ if(*uid>=0)sceKernelFreeMemBlock(*uid);*uid=-1;return NULL;
+}
+static int hd_open(decoder *d,const vf_sps_size *s){
+ const SceVideodecType type=SCE_VIDEODEC_TYPE_HW_AVCDEC;
+ unsigned mb=(s->coded_w/16)*(s->coded_h/16),refs=4;
+ if(!mb||mb>8160||s->refs>refs||32768u/mb<refs)return 0;
+ d->hd=1;d->hd_mem=d->hd_map=-1;d->hd_va=0;
+ int rc=sceVideodecSetConfigInternal(type,2);if(rc<0)goto fail;
+ rc=sceAvcdecSetDecodeMode(type,0x80);if(rc<0)goto fail;
+ SceVideodecQueryInitInfo q={0};q.hwAvc.size=sizeof q.hwAvc;q.hwAvc.horizontal=s->coded_w;q.hwAvc.vertical=s->coded_h;q.hwAvc.numOfRefFrames=refs;q.hwAvc.numOfStreams=1;
+ SceUInt32 bytes=0;rc=sceVideodecQueryMemSizeInternal(type,&q,&bytes);console_logf("[video] HD AVC stage=%d rc=%d bytes=%u",1,rc,bytes);
+ if(rc<0||!bytes||bytes>16u*1024u*1024u)goto fail;
+ SceAvcdecQueryDecoderInfo dq={0};dq.horizontal=s->coded_w;dq.vertical=s->coded_h;dq.numOfRefFrames=refs;
+ SceAvcdecDecoderInfo di={0};rc=sceAvcdecQueryDecoderMemSizeInternal(type,&dq,&di);console_logf("[video] HD AVC stage=%d rc=%d bytes=%u",2,rc,(unsigned)di.frameMemSize);
+ if(rc<0||!di.frameMemSize||di.frameMemSize>64u*1024u*1024u)goto fail;
+ unsigned cm=(bytes+1048575u)&~1048575u;SceKernelAllocMemBlockOpt opt={0};opt.size=sizeof opt;opt.attr=SCE_KERNEL_ALLOC_MEMBLOCK_ATTR_HAS_ALIGNMENT;opt.alignment=1048576;
+ d->hd_mem=sceKernelAllocMemBlock("vf_hd_context",SCE_KERNEL_MEMBLOCK_TYPE_USER_CDRAM_RW,cm,&opt);void *base=NULL;
+ if(d->hd_mem<0||sceKernelGetMemBlockBase(d->hd_mem,&base)<0||!base)goto fail;
+ d->hd_map=sceCodecEngineOpenUnmapMemBlock(base,cm);if(d->hd_map<=0)goto fail;
+ d->hd_va=sceCodecEngineAllocMemoryFromUnmapMemBlock(d->hd_map,bytes,262144);if(!d->hd_va)goto fail;
+ vf_hd_ctrl vc={0};vc.vaContext=d->hd_va;vc.contextSize=bytes;
+ rc=sceVideodecInitLibraryWithUnmapMemInternal(type,&vc,&q);console_logf("[video] HD AVC stage=%d rc=%d bytes=%u",3,rc,bytes);if(rc<0)goto fail;d->lib=1;
+ int kinds[]={SCE_KERNEL_MEMBLOCK_TYPE_USER_CDRAM_RW,SCE_KERNEL_MEMBLOCK_TYPE_USER_RW};
+ for(unsigned i=0;i<2;i++){void *fb=hd_block(di.frameMemSize,kinds[i],&d->fb);if(!fb)continue;
+  unsigned align=i?4096u:262144u;memset(&d->ctrl,0,sizeof d->ctrl);d->ctrl.frameBuf.pBuf=fb;d->ctrl.frameBuf.size=(di.frameMemSize+align-1)&~(align-1);
+  rc=sceAvcdecCreateDecoderInternal(type,&d->ctrl,&dq);console_logf("[video] HD AVC stage=%d rc=%d bytes=%u",4,rc,(unsigned)d->ctrl.frameBuf.size);
+  if(rc>=0){d->dec=1;break;}sceKernelFreeMemBlock(d->fb);d->fb=-1;
+ }
+ if(!d->dec)goto fail;
+ unsigned outbytes=s->coded_w*s->coded_h*4;
+ d->out=hd_block(outbytes,SCE_KERNEL_MEMBLOCK_TYPE_USER_CDRAM_RW,&d->ob);
+ if(!d->out)d->out=hd_block(outbytes,SCE_KERNEL_MEMBLOCK_TYPE_USER_MAIN_PHYCONT_NC_RW,&d->ob);
+ if(!d->out)d->out=hd_block(outbytes,SCE_KERNEL_MEMBLOCK_TYPE_USER_RW,&d->ob);
+ if(!d->out)goto fail;
+ console_logf("[video] HD AVC ready %ux%u refs=%u",s->coded_w,s->coded_h,refs);return 1;
+ fail:console_logf("[video] HD AVC setup failed rc=%d",rc);return 0;
+}
+static int hd_decode(decoder *d,SceAvcdecAu *a,SceAvcdecArrayPicture *arr){
+ SceAvcdecPicture wp={0},*pp=&wp;SceAvcdecArrayPicture work={0};work.pPicture=&pp;
+ int rc=sceAvcdecDecodeAuInternal(&d->ctrl,a,&d->hd_pic);
+ if((unsigned)rc==0x8062000au){
+  SceAvcdecAu empty=*a;empty.es.pBuf=NULL;empty.es.size=0;
+  sceAvcdecDecodeAuInternal(&d->ctrl,&empty,&d->hd_pic);
+  int r=sceAvcdecDecodeGetPictureWithWorkPictureInternal(&d->ctrl,arr,&work,&d->hd_pic);if(r<0)return r;
+  rc=sceAvcdecDecodeAuInternal(&d->ctrl,a,&d->hd_pic);
+  /* If it still cannot accept the unit, report loss rather than silently
+   * pretending a reference frame entered the decoder. */
+  return rc<0&&(unsigned)rc!=0x8062000du?rc:0;
+ }
+ if(rc<0&&(unsigned)rc!=0x8062000du)return rc;
+ return sceAvcdecDecodeGetPictureWithWorkPictureInternal(&d->ctrl,arr,&work,&d->hd_pic);
+}
+
 static int decoder_open(decoder *d,const vf_sps_size *s){
  d->source=*s;
- sceSysmoduleLoadModule(SCE_SYSMODULE_AVCDEC);SceVideodecQueryInitInfoHwAvcdec init={0};init.size=sizeof init;init.horizontal=s->coded_w;init.vertical=s->coded_h;init.numOfRefFrames=s->refs<3?3:s->refs;init.numOfStreams=1;
+ sceSysmoduleLoadModule(SCE_SYSMODULE_AVCDEC);if((s->coded_w/16)*(s->coded_h/16)>3600u)return hd_open(d,s);SceVideodecQueryInitInfoHwAvcdec init={0};init.size=sizeof init;init.horizontal=s->coded_w;init.vertical=s->coded_h;init.numOfRefFrames=s->refs<3?3:s->refs;init.numOfStreams=1;
  int rc=sceVideodecInitLibrary(SCE_VIDEODEC_TYPE_HW_AVCDEC,&init);if(rc<0){console_logf("[video] AVC open stage=%d rc=%d bytes=%u",1,rc,0u);return 0;}d->lib=1;
  SceAvcdecQueryDecoderInfo q={0};q.horizontal=s->coded_w;q.vertical=s->coded_h;q.numOfRefFrames=init.numOfRefFrames;SceAvcdecDecoderInfo di={0};
  rc=sceAvcdecQueryDecoderMemSize(SCE_VIDEODEC_TYPE_HW_AVCDEC,&q,&di);console_logf("[video] AVC open stage=%d rc=%d bytes=%u",2,rc,(unsigned)di.frameMemSize);if(rc<0||!di.frameMemSize)return 0;
@@ -363,12 +425,12 @@ static int avc_frame(decoder *d,unsigned char *au,size_t n,unsigned g,unsigned i
  /* Packed raster is NV12 (FFmpeg-vita libavcodec/vitadec_video.c).
   * Use only bounded, even crop geometry with our existing GXM texture path.
   * Keep the proven RGBA decoder output for lower profiles and fallback. */
- int packed=vf_video_quality()>=480&&L(&prefer_nv12)&&!L(&avc_nv12_disabled)&&d->source.w<=1280&&d->source.h<=1280&&!( (d->source.w|d->source.h|d->source.left|d->source.top)&1u);
+ int packed=!d->hd&&vf_video_quality()>=480&&L(&prefer_nv12)&&!L(&avc_nv12_disabled)&&d->source.w<=1280&&d->source.h<=1280&&!( (d->source.w|d->source.h|d->source.left|d->source.top)&1u);
  SceAvcdecPicture pic={0};pic.size=sizeof pic;pic.frame.pixelType=packed?SCE_AVCDEC_PIXELFORMAT_YUV420_PACKED_RASTER:SCE_AVCDEC_PIXELFORMAT_RGBA8888;pic.frame.framePitch=d->source.coded_w;pic.frame.frameWidth=d->source.coded_w;pic.frame.frameHeight=d->source.coded_h;pic.frame.opt.rgba.alpha=255;pic.frame.pPicture[0]=d->out;
  SceAvcdecPicture *pp=&pic;SceAvcdecArrayPicture arr={0};arr.numOfElm=1;arr.pPicture=&pp;
  if(id==L(&rx_identity))__atomic_add_fetch(&avc_inputs,1,__ATOMIC_RELAXED);
  uint64_t decode_begin=sceKernelGetProcessTimeWide();
- int rc=sceAvcdecDecode(&d->ctrl,&a,&arr);if(rc<0){
+ int rc=d->hd?hd_decode(d,&a,&arr):sceAvcdecDecode(&d->ctrl,&a,&arr);if(rc<0){
   if(packed&&id==L(&rx_identity)){S(&avc_nv12_disabled,1);console_logf("[video] AVC NV12 decode fallback rc=%d",rc);}
   return rc;
  }if(!arr.numOfOutput){if(id==L(&rx_identity))__atomic_add_fetch(&avc_no_output,1,__ATOMIC_RELAXED);return 0;}
@@ -401,7 +463,10 @@ static int avc_frame(decoder *d,unsigned char *au,size_t n,unsigned g,unsigned i
  unsigned copy_us=(unsigned)(sceKernelGetProcessTimeWide()-copy_begin),total_us=(unsigned)(sceKernelGetProcessTimeWide()-decode_begin);
  d->avc_copy_count++;
  if(d->avc_copy_count==1||d->avc_copy_count%60==0)console_logf("[video] AVC stages decode_us=%u scale_us=%u output=%ux%u",(unsigned)(copy_begin-decode_begin),copy_us,w,h);
- if(id==L(&rx_identity)&&vf_video_quality()>=360&&L(&avc_fps_limit)==30){
+ if(d->hd&&id==L(&rx_identity)){
+  if(total_us>60000)d->avc_slow_copy++;else d->avc_slow_copy=0;
+  if(d->avc_slow_copy>=3){unsigned q=vf_video_quality();S(&quality,q>480?480:q>360?360:q>240?240:144);d->avc_slow_copy=0;console_logf("[video] HD local fallback height=%u us=%u",vf_video_quality(),total_us);}
+ }else if(id==L(&rx_identity)&&vf_video_quality()>=360&&L(&avc_fps_limit)==30){
   if(total_us>33333)d->avc_slow_copy++;else d->avc_slow_copy=0;
   if(d->avc_slow_copy>=3){S(&avc_fps_limit,15);console_logf("[video] AVC adaptive fps=15 total_us=%u",total_us);}
  }else d->avc_slow_copy=0;
@@ -421,14 +486,14 @@ static void soft_publish(const vpx_image_t *im,int codec,unsigned g,unsigned id)
  mailbox_put(p,w,h,g,id,codec,im->cs==VPX_CS_BT_709,im->range==VPX_CR_FULL_RANGE,0);
 }
 static int soft_worker(SceSize n,void *arg){
- (void)n;(void)arg;unsigned char *au=NULL;unsigned gen=~0u,frames=0,slow=0;uint64_t total=0,last=0;
+ (void)n;(void)arg;unsigned char *au=NULL;unsigned gen=~0u,frames=0,slow=0;uint64_t total=0,last=0,hd_retry=0;
  vpx_codec_ctx_t ctx={0};vf_vp9_refs refs={0};int opened=0,active_codec=0;decoder avc={.fb=-1,.ob=-1};vf_avc_params ps={0};vf_sps_size src={0};
  console_logf("[video] async decoder worker started");
  for(;;){
   if(!L(&watching)){if(opened)soft_reset(&ctx,&opened,&refs);if(avc.lib||avc.dec||avc.fb>=0||avc.ob>=0)avc_release(&avc);free(au);au=NULL;gen=~0u;sceKernelDelayThread(10000);continue;}
   if(!au){au=malloc(VF_AU_MAX);if(!au){sceKernelDelayThread(50000);continue;}}
   unsigned g=gen,id=0;int codec=0;size_t len=take_au(au,&g,&codec,1,&id);
-  if(g!=gen){soft_reset(&ctx,&opened,&refs);avc_release(&avc);memset(&ps,0,sizeof ps);memset(&src,0,sizeof src);gen=g;active_codec=0;frames=slow=0;total=last=0;}
+  if(g!=gen){soft_reset(&ctx,&opened,&refs);avc_release(&avc);memset(&ps,0,sizeof ps);memset(&src,0,sizeof src);gen=g;active_codec=0;frames=slow=0;total=last=hd_retry=0;}
   if(!len){sceKernelDelayThread(2000);continue;}
   if(g!=L(&epoch)||id!=L(&rx_identity))continue;
   if(codec==VF_CODEC_H264){
@@ -436,8 +501,8 @@ static int soft_worker(SceSize n,void *arg){
    if(sp<0){avc_release(&avc);memset(&ps,0,sizeof ps);memset(&src,0,sizeof src);continue;}
    if(sp>0&&(incoming.w<16||incoming.h<16))continue;
    avc_params_take(&ps,au,len);
-   if(sp>0&&memcmp(&incoming,&src,sizeof src)){avc_release(&avc);src=incoming;console_logf("[video] source width=%u height=%u",src.w,src.h);}
-   if(!avc.dec&&src.w&&vf_au_has_idr(au,len)){if(!ps.sn||!ps.pn){console_logf("[video] waiting for AVC parameter sets");continue;}if(sp<=0){len=avc_params_prepend(&ps,au,len);if(!len)continue;}if(!decoder_open(&avc,&src)){S(&avc_open_error,1);avc_release(&avc);__atomic_add_fetch(&rx_decode_errors,1,__ATOMIC_RELAXED);console_logf("[video] decoder init failed");continue;}if(id==L(&rx_identity)){S(&avc_open_error,0);__atomic_add_fetch(&avc_opens,1,__ATOMIC_RELAXED);}}
+   if(sp>0&&memcmp(&incoming,&src,sizeof src)){avc_release(&avc);src=incoming;hd_retry=0;unsigned big=(src.coded_w/16)*(src.coded_h/16)>3600u;S(&hd_source,big);if(big&&L(&mesh_mode))S(&quality,540);console_logf("[video] source width=%u height=%u",src.w,src.h);}
+   if(!avc.dec&&src.w&&vf_au_has_idr(au,len)){if(hd_retry&&sceKernelGetProcessTimeWide()<hd_retry)continue;if(!ps.sn||!ps.pn){console_logf("[video] waiting for AVC parameter sets");continue;}if(sp<=0){len=avc_params_prepend(&ps,au,len);if(!len)continue;}if(!decoder_open(&avc,&src)){S(&avc_open_error,1);if(L(&hd_source))hd_retry=sceKernelGetProcessTimeWide()+8000000ull;avc_release(&avc);__atomic_add_fetch(&rx_decode_errors,1,__ATOMIC_RELAXED);console_logf("[video] decoder init failed");continue;}if(id==L(&rx_identity)){S(&avc_open_error,0);__atomic_add_fetch(&avc_opens,1,__ATOMIC_RELAXED);}}
    if(avc.dec&&avc.out){uint64_t t=sceKernelGetProcessTimeWide();int rc=avc_frame(&avc,au,len,g,id);unsigned us=(unsigned)(sceKernelGetProcessTimeWide()-t);frames++;if(rc<0){__atomic_add_fetch(&rx_decode_errors,1,__ATOMIC_RELAXED);console_logf("[video] decode rc=%d",rc);}if(frames==1||frames%60==0)console_logf("[video] AVC worker frames=%u us=%u",frames,us);}
    continue;
   }
@@ -681,7 +746,7 @@ static void video_modal(const char *initial_uid,const char *initial_sid){
    }
   }
   vita2d_start_drawing();vita2d_clear_screen();ui_rect(0,0,960,544,COL_CHAT);
-  if(focused&&L(&avc_open_error)&&!d.tex)ui_text_wrapped(40,235,FS_BODY,COL_WHITE,TR("Video decoder could not open the source. Ask the sender to use 540p or 480p.","O decoder não abriu a fonte. Peça ao remetente para usar 540p ou 480p."),880,26);
+  if(focused&&L(&avc_open_error)&&!d.tex)ui_text_wrapped(40,235,FS_BODY,COL_WHITE,TR("Could not decode this source. Vita keeps audio active.","Não foi possível decodificar esta fonte. O Vita mantém o áudio ativo."),880,26);
   char title[96];snprintf(title,sizeof title,"%s | %up%u",TR("Live video","Vídeo ao vivo"),vf_video_quality(),vf_video_fps());
   if(!focused)ui_text_bold(16,10,FS_TITLE,COL_TEXT_BRIGHT,TR("Cameras and streams","Câmeras e transmissões"));
   if(focused){
