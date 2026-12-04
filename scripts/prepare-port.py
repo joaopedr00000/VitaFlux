@@ -1555,3 +1555,12 @@ gp_replace('                s_want_bottom = true; s_want_unread = false; return;
 gp_replace('s_jump_show = (max_scroll > 0 && s_msg_scroll < max_scroll - 60);','s_jump_show = (max_scroll > 0 && s_msg_scroll < max_scroll - 60)||(vf_reply_return_mid[0]&&s_have_open&&!strcmp(vf_reply_return_cid,s_open_ch.id));')
 gp_replace('s_msg_scroll -= dy;  // content follows the finger','s_msg_scroll -= (dy*3)/2;  // faster direct scrolling, no artificial frame delay')
 p.write_text(s)
+
+
+p=Path("upstream/src/ui/browser.c")
+s=p.read_text()
+gp_replace('                    ui_text_clip(rx + raw + 8, y, FS_SMALL, COL_TEXT_MUTED,\n                                 msgs[i].reply_content,',r'''                    char preview[256];snprintf(preview,sizeof preview,"%s",msgs[i].reply_content);
+                    for(char *q=preview;*q;q++)if(*q=='\n'||*q=='\r'||*q=='\t')*q=' ';
+                    ui_text_clip(rx + raw + 8, y, FS_SMALL, COL_TEXT_MUTED,
+                                 preview,''')
+p.write_text(s)
