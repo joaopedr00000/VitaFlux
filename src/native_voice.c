@@ -128,6 +128,9 @@ static void on_rtp(int id,const char *message,int n,void *ptr){
  call *c=ptr;if(!c||n<=0||LOAD(&c->stop)||!lock(c))return;
  for(unsigned i=0;i<c->nsp;i++){
   speaker *s=&c->sp[i];if(s->id!=id)continue;
+  /* Do not decode an unrequested mesh screenshare audio track. Some peers
+   * send audio on both negotiated sections even with no active share. */
+  if(c->mesh&&s->source==4&&!c->stream_uid[0])break;
   __atomic_add_fetch(&c->rtp_in,1,__ATOMIC_RELAXED);
   vf_span b;uint16_t seq;uint32_t ts;
   const unsigned char *raw=(const unsigned char*)message;int pt=n>=2?raw[1]&127:-1;
