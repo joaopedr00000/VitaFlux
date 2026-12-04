@@ -2,7 +2,7 @@
 #include <stdint.h>
 #define VF_TOUCH_HOLD_MS 480u
 #define VF_TOUCH_SLOP 18
-typedef struct {int x,y,opened,outside;uint64_t started,next_attempt;} vf_touch_gesture;
+typedef struct {int x,y,opened,outside,attempted;uint64_t started,next_attempt,release_at;} vf_touch_gesture;
 static inline void vf_touch_begin(vf_touch_gesture *g,int x,int y,uint64_t now){
  *g=(vf_touch_gesture){.x=x,.y=y,.started=now,.next_attempt=now+VF_TOUCH_HOLD_MS};
 }
@@ -18,3 +18,6 @@ static inline int vf_touch_move(vf_touch_gesture *g,int x,int y){
  g->outside=0;return 0;
 }
 static inline int vf_touch_due(const vf_touch_gesture *g,uint64_t now){return !g->opened&&!g->outside&&vf_touch_elapsed(g,now)>=VF_TOUCH_HOLD_MS&&now>=g->next_attempt;}
+
+/* Two consecutive no-contact samples spanning 55ms confirm release. */
+static inline int vf_touch_release_ready(vf_touch_gesture *g,uint64_t now){if(!g->release_at){g->release_at=now?now:1;return 0;}return now>=g->release_at&&now-g->release_at>=55;}
