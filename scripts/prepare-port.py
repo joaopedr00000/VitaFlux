@@ -1358,3 +1358,70 @@ gp_replace('if (!found) return;\n    snprintf(s_jump_to, sizeof(s_jump_to), "%s"
 gp_replace('s_msg_scroll = above - 40; found = 1; break;\n            }\n            above += s_bh[i];\n        }\n        if (found)', 's_msg_scroll = above - 40; found = 1;if(strcmp(vf_jump_highlight,s_pin_anchor)){snprintf(vf_jump_highlight,24,"%s",s_pin_anchor);vf_jump_highlight_until=now_ms()+2200;}break;\n            }\n            above += s_bh[i];\n        }\n        if (found)')
 gp_replace('            // Gold tint + left border when the message @-mentions you.', '            if(vf_jump_highlight_until>now_ms()&&!strcmp(vf_jump_highlight,msgs[i].id)){ui_rect(g_msg_x,y-2,msg_w,block_h,RGBA8(57,48,103,255));ui_rect(g_msg_x,y-2,3,block_h,COL_BLURPLE);}\n            // Gold tint + left border when the message @-mentions you.')
 p.write_text(s)
+
+
+# Voice channel confirmation; the Chat action loads the same real channel ID.
+p=Path("upstream/src/ui/browser.c")
+s=p.read_text()
+gp_replace('static void open_channel(const channel *c)\n{',r'''static int vf_voice_preview,vf_voice_chat_open,vf_voice_preview_sel,vf_voice_preview_mute=1,vf_voice_preview_deaf;
+static char vf_voice_preview_gid[24],vf_voice_apply_cid[24];
+static channel vf_voice_preview_ch;
+static long long vf_voice_apply_until;
+static int vf_voice_apply_mute,vf_voice_apply_deaf;
+static void vf_voice_preview_open(const channel *c){
+    vf_voice_preview_ch=*c;snprintf(vf_voice_preview_gid,24,"%s",s_cur_guild_id);vf_voice_preview=1;vf_voice_preview_sel=0;vf_voice_preview_mute=1;vf_voice_preview_deaf=0;
+}
+static void open_channel(const channel *c)
+{''')
+gp_replace('if (c->type == CH_VOICE) {','if (c->type == CH_VOICE && !vf_voice_chat_open) {')
+gp_replace('if (voice_active() && strcmp(voice_channel_id(), c->id) == 0) {return;}\n        else {s_call_panel=false;s_call_controls=false;s_call_hang_armed=0;vf_join_channel(s_cur_guild_id,c->id);}', 'if (voice_active() && strcmp(voice_channel_id(), c->id) == 0) {s_call_panel=true;return;}\n        vf_voice_preview_open(c);')
+gp_replace('static const channel *selected_channel(void)',r'''static void vf_voice_preview_action(int i){
+    if(i==1){vf_voice_preview_mute=!vf_voice_preview_mute;return;}
+    if(i==2){vf_voice_preview_deaf=!vf_voice_preview_deaf;return;}
+    channel copy=vf_voice_preview_ch;vf_voice_preview=0;
+    if(i==3){vf_voice_chat_open=1;open_channel(&copy);vf_voice_chat_open=0;return;}
+    if(i==0&&!__atomic_load_n(&vf_join_busy,__ATOMIC_ACQUIRE)){
+        snprintf(vf_voice_apply_cid,24,"%s",copy.id);vf_voice_apply_until=now_ms()+45000;vf_voice_apply_mute=vf_voice_preview_mute;vf_voice_apply_deaf=vf_voice_preview_deaf;
+        vf_join_channel(vf_voice_preview_gid,copy.id);
+    }
+}
+static void vf_voice_preview_pump(void){
+    if(!vf_voice_apply_cid[0])return;
+    if(now_ms()>=vf_voice_apply_until){vf_voice_apply_cid[0]=0;return;}
+    if(voice_active()&&voice_media_ready()&&!strcmp(voice_channel_id(),vf_voice_apply_cid)){
+        vf_voice_apply_cid[0]=0;voice_set_deafened(vf_voice_apply_deaf);
+        voice_set_muted(vf_voice_apply_mute||vf_voice_apply_deaf);
+    }
+}
+static void vf_voice_preview_input(unsigned p){
+    if(p&SCE_CTRL_CIRCLE){vf_voice_preview=0;return;}
+    if(p&(SCE_CTRL_UP|SCE_CTRL_LEFT))vf_voice_preview_sel=(vf_voice_preview_sel+3)%4;
+    if(p&(SCE_CTRL_DOWN|SCE_CTRL_RIGHT))vf_voice_preview_sel=(vf_voice_preview_sel+1)%4;
+    if(p&SCE_CTRL_CROSS)vf_voice_preview_action(vf_voice_preview_sel);
+}
+static void vf_voice_preview_touch(int x,int y,bool tap){
+    if(!tap)return;if(x<160||x>=800||y<144||y>=428){vf_voice_preview=0;return;}
+    if(y>=205&&y<269){vf_voice_preview_action(0);return;}
+    if(y>=289&&y<412){int i=(x-180)/200;if(x>=180&&i<3)vf_voice_preview_action(i+1);}
+}
+static void vf_voice_preview_draw(void){
+    ui_rect(0,0,SCREEN_W,SCREEN_H,RGBA8(0,0,0,160));ui_rounded_rect(160,144,640,284,14,COL_SIDEBAR);
+    ui_rounded_rect(458,153,44,4,2,COL_DIVIDER);ui_text_bold_clip(182,171,FS_HEADER,COL_TEXT_BRIGHT,vf_voice_preview_ch.name,600);
+    ui_rounded_rect(180,205,600,64,10,vf_voice_preview_sel==0?COL_SELECTED:COL_BLURPLE);
+    ui_text_clip(202,227,FS_BODY,COL_WHITE,TR("Connect to voice chat","Conectar ao chat de voz"),554);
+    const char *label[]={vf_voice_preview_mute?TR("Unmute microphone","Ativar microfone"):TR("Mute","Silenciar"),vf_voice_preview_deaf?TR("Enable audio","Ativar áudio"):TR("Disable audio","Desativar áudio"),TR("Chat","Chat")};
+    phosphor_icon ico[]={vf_voice_preview_mute?PI_MICROPHONE_SLASH:PI_MICROPHONE,vf_voice_preview_deaf?PI_HEADPHONES_SLASH:PI_HEADPHONES,PI_CHAT_CIRCLE};
+    for(int i=0;i<3;i++){int x=180+i*200;ui_rounded_rect(x,289,192,123,10,vf_voice_preview_sel==i+1?COL_SELECTED:COL_ELEVATED);pi_draw(ico[i],x+96,326,34,COL_TEXT_BRIGHT);ui_text_clip(x+10,374,FS_SMALL,COL_TEXT_BRIGHT,label[i],172);}
+}
+static const channel *selected_channel(void)''')
+gp_replace('void browser_input(unsigned pressed, unsigned held, int ly)\n{','void browser_input(unsigned pressed, unsigned held, int ly)\n{\n    if(vf_voice_preview){vf_voice_preview_input(pressed);return;}')
+gp_replace('void browser_touch(int x, int y, int dy, bool tap)\n{','void browser_touch(int x, int y, int dy, bool tap)\n{\n    if(vf_voice_preview){vf_voice_preview_touch(x,y,tap);return;}')
+gp_replace('void browser_draw(void)\n{','void browser_draw(void)\n{')
+# Draw over existing chat rather than blanking it. Put this above the existing action menu.
+gp_replace('    draw_action_menu();','    draw_action_menu();if(vf_voice_preview)vf_voice_preview_draw();')
+gp_replace('    vf_social_poll();vf_social_typing_pump();','    vf_social_poll();vf_social_typing_pump();vf_voice_preview_pump();')
+gp_replace('||s_menu||vf_server_menu||vf_social_mode','||s_menu||vf_voice_preview||vf_server_menu||vf_social_mode')
+# Refresh and reply navigation in voice text chat must not reopen voice confirmation.
+gp_replace('void vf_browser_refresh(void){if(s_have_open){channel c=s_open_ch;open_channel(&c);}','void vf_browser_refresh(void){if(s_have_open){channel c=s_open_ch;vf_voice_chat_open=c.type==CH_VOICE;open_channel(&c);vf_voice_chat_open=0;}')
+gp_replace('    open_channel(&pc);\n}', '    vf_voice_chat_open=pc.type==CH_VOICE;open_channel(&pc);vf_voice_chat_open=0;\n}')
+p.write_text(s)
