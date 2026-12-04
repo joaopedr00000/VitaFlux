@@ -1193,7 +1193,17 @@ static void *vl_mesh_worker(void *arg){
  }
  vl_lock();vl_probe_busy=0;
  if(result==-9)vf_switch_cleanup_failed(&vl_switch);
- if(vl_epoch==j->epoch&&(vl_state==VL_PROBE||vl_state==VL_SIGNAL_OK)){vl_error=result==0?7:vl_state==VL_SIGNAL_OK?8:3;vl_state=VL_FAILED;vl_deadline=gw_now()+5000;}
+ if(vl_epoch==j->epoch&&(vl_state==VL_PROBE||vl_state==VL_SIGNAL_OK)){
+  /* Only retry an already consented, established direct call, with the same
+   * authenticated peer still in its roster. Never ring or fall back silently. */
+  char current_peer[129]="",current_uid[24]="";
+  int retry=result==-4&&vl_state==VL_SIGNAL_OK&&vl_mesh_granted&&vl_retry_count<2&&!vl_switch.pending&&!vl_switch.blocked&&vl_mesh_member(current_peer,current_uid)==1&&!strcmp(peer,current_peer)&&!strcmp(uid,current_uid);
+  if(retry){vf_call_target target={0};cp(target.channel,24,vl_channel);cp(target.guild,24,vl_guild);cp(target.me,24,vl_me);target.p2p=1;target.outgoing=0;
+   retry=vf_switch_queue(&vl_switch,&target);
+   if(retry){vl_retry_at=gw_now()+(2000ull<<vl_retry_count++);vl_state=VL_LEAVING;vl_pending=2;vl_deadline=gw_now()+10000;console_logf("[voice] reconnect queued attempt=%u",vl_retry_count);}
+  }
+  if(!retry){vl_error=result==0?7:vl_state==VL_SIGNAL_OK?8:3;vl_state=VL_FAILED;vl_deadline=gw_now()+5000;}
+ }
  vl_unlock();console_logf("[p2p] worker result=%d",result);if(j->ice)json_decref(j->ice);vf_clear(j,sizeof *j);free(j);return NULL;
 }
 static void *vl_probe_worker(void *arg){
