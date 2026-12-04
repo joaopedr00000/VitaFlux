@@ -1336,7 +1336,7 @@ static const char *vf_side_label(int i){
  if(vf_side_is_friend)return i==0?TR("View profile","Ver perfil"):TR("Copy user ID","Copiar ID do usuário");
  if(i==0)return TR("Open chat","Abrir conversa");
  if(i==1)return TR("Copy link","Copiar link");
- if(i==2)return TR("Copy channel ID","Copiar ID do canal");
+ if(i==2)return vf_side_ch.type==CH_DM?TR("Copy user ID","Copiar ID do usuário"):TR("Copy channel ID","Copiar ID do canal");
  return TR("View profile","Ver perfil");
 }
 static void vf_side_action(int i){
@@ -1346,7 +1346,8 @@ static void vf_side_action(int i){
  if(i==0){open_channel(&ch);return;}
  if(i==3&&ch.type==CH_DM){open_profile(ch.recipient_id,ch.name,ch.avatar);return;}
  char url[160];if(i==1)snprintf(url,sizeof url,"https://fluxer.com/channels/%s/%s",gid[0]?gid:"@me",ch.id);
- set_toast(clipboard_set_utf8(i==1?url:ch.id)==0?TR("Copied to clipboard.","Copiado."):TR("Nothing to copy.","Nada para copiar."));
+ const char *value=i==1?url:ch.type==CH_DM?ch.recipient_id:ch.id;
+ set_toast(value&&*value&&clipboard_set_utf8(value)==0?TR("Copied to clipboard.","Copiado."):TR("Nothing to copy.","Nada para copiar."));
 }
 static void vf_side_input(unsigned p){
  int n=vf_side_count();if(p&SCE_CTRL_CIRCLE){vf_side_close();return;}
@@ -1365,6 +1366,7 @@ static void vf_side_draw(void){
 }
 static int vf_side_open(const channel *ch,int is_friend){
  if(!ch||ch->hidden||(!is_friend&&ch->type==CH_CATEGORY))return 0;
+ if((is_friend||ch->type==CH_DM)&&!ch->recipient_id[0])return 0;
  vf_side_ch=*ch;vf_side_is_friend=is_friend;vf_side_sel=0;vf_side_context=1;
  snprintf(vf_side_uid,24,"%s",store_me_id());snprintf(vf_side_gid,24,"%s",s_cur_guild_id);return 1;
 }
@@ -1378,6 +1380,16 @@ int browser_long_press(int x,int y){
         if(y<LIST_TOP(home)||y>=sidebar_bottom())return -2;
         for(int r=0;r<s_row_count;r++){int rh=sidebar_rowh(r,home);if(y>=ry&&y<ry+rh&&!s_rows[r].is_cat)return vf_side_open(s_rows[r].ch,0)?3:-2;ry+=rh;}
         return -2;
+    }
+    if(s_guild<0&&s_member_w&&x>=SCREEN_W-s_member_w&&y>=TOPBAR_H+8&&y<SCREEN_H-4){
+        channel ch={0};int found=0,fc=0,ry=TOPBAR_H+8-s_member_scroll;
+        store_lock();member_row *fr=store_friends(&fc);
+        for(int pass=0;pass<2&&!found;pass++)for(int i=0;i<fc;i++){
+            int offline=store_member_status(fr[i].id)<=0;if((pass==0)==offline)continue;
+            if(y>=ry&&y<ry+28&&fr[i].id[0]){
+                snprintf(ch.recipient_id,24,"%s",fr[i].id);snprintf(ch.name,sizeof ch.name,"%s",fr[i].text);snprintf(ch.avatar,sizeof ch.avatar,"%s",fr[i].avatar);found=1;break;
+            }ry+=28;
+        }store_unlock();return found&&vf_side_open(&ch,1)?4:-2;
     }
     if(!s_have_open||x<g_msg_x||x>=SCREEN_W-s_member_w||y<TOPBAR_H||y>=CHAT_BOTTOM)return -2;
     for(int i=0;i<s_nmhit;i++){msg_hit *hb=&s_mhit[i];if(y<hb->y0||y>=hb->y1)continue;
