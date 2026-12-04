@@ -8,3 +8,6 @@ Report: ux0:data/VFVIDEO-10/run-NNNN/video-10-NNNN.txt. Unique directory, checke
 
 ## 1.1 follow-up
 Quick 1.0 at 500 MHz: RGBA 13.68/13.67 presented FPS; four planar cases rejected first output without reason logs. No memory leak detected between cases. Cause not confirmed: both planar paths share geometry/range/format checks. Explicit limited BT.709 fixture metadata, log returned first-picture fields and specific rejection, direct map/texture errors. Keep bounds and full-range guard rather than accepting unknown layouts. START adds three paced 1080p30 -> 540p30 cases (nine total); tighten throughput criterion to 95%, not proof of exact target. Separate log directory ux0:data/VFVIDEO-11. Production client unchanged. Hardware validation pending.
+
+### 1.1 hardware results / live decision
+Paced 1080p30 -> 540p30: NV12 29.07fps P95 24.241ms; direct planar 29.19fps P95 6.913ms; 116 outputs each, zero errors, 500MHz. Unpaced planar tests produced incomplete output counts and failed. User chose 540p24 for the next client build. Use NV12 already validated live; direct GPU output is not yet integrated across threads. Future long-run tests remain pending. No mandatory plugin.

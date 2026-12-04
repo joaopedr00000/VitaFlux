@@ -1035,7 +1035,7 @@ static void vf_p2p_draw(void){
     ui_text_wrapped(32,88,FS_BODY,COL_TEXT_BRIGHT,TR("Audio and video travel directly between participants.","O áudio e o vídeo trafegam diretamente entre os participantes."),896,26);
     const char *rows[]={
       TR("Lower latency.","Latência menor."),
-      TR("Vita: experimental viewing up to 540p at 15 FPS.","Vita: visualização experimental de até 540p a 15 FPS."),
+      TR("Vita: experimental viewing up to 540p at 24 FPS.","Vita: visualização experimental de até 540p a 24 FPS."),
       TR("Other participants may see your IP address.","Outros participantes podem ver seu endereço IP."),
       TR("Vita currently supports calls with one friend.","No Vita, chamadas com um amigo por enquanto."),
       TR("If a direct connection fails, start a standard call instead.","Se a conexão direta falhar, inicie uma chamada padrão."),

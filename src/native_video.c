@@ -52,7 +52,7 @@ void vf_video_cap_init(void){cap_core3=vf_cap_probe();console_logf("[cap] cpu3 a
 static int rx_codec;
 static int stream_gain=100;
 unsigned vf_video_quality(void){unsigned q=L(&quality);int c=L(&rx_codec);return c!=VF_CODEC_H264&&c!=VF_CODEC_NONE&&q>360?360:q;}
-unsigned vf_video_fps(void){unsigned q=vf_video_quality();return q<=144?5:q<=240?10:L(&hd_source)?(L(&avc_fps_limit)<=10?10:15):(q==540&&L(&mesh_mode))?15:L(&avc_fps_limit);}
+unsigned vf_video_fps(void){return vf_video_target_fps(vf_video_quality(),L(&hd_source),L(&avc_fps_limit));}
 int vf_video_stream_gain(void){return L(&stream_gain);}
 static vf_video_list roster;
 static SceUID mux=-1,cam_thread=-1;
@@ -329,7 +329,7 @@ static void *phys(unsigned size,SceUID *id){
  if(*id>=0&&sceKernelGetMemBlockBase(*id,&p)>=0)return p;
  if(*id>=0)sceKernelFreeMemBlock(*id);*id=-1;return NULL;
 }
-typedef struct {SceAvcdecCtrl ctrl;SceUID fb,ob;void *out;int lib,dec,hd;SceUID hd_mem,hd_map;SceUIntVAddr hd_va;SceInt32 hd_pic;vita2d_texture *tex;int w,h,nv12,bt709,nv12_failed;vf_sps_size source;unsigned long long last_show;unsigned avc_slow_copy,avc_copy_count,hd_yuv_empty,hd_window_count,hd_window_q,hd_window_fps;uint64_t hd_window_at,hd_window_us;vpx_codec_ctx_t vp;int vp_open;vf_vp9_refs vp9_refs;unsigned vp9_frames,vp9_slow;uint64_t vp9_total;vf_cap_worker cap;} decoder;
+typedef struct {SceAvcdecCtrl ctrl;SceUID fb,ob;void *out;int lib,dec,hd;SceUID hd_mem,hd_map;SceUIntVAddr hd_va;SceInt32 hd_pic;vita2d_texture *tex;int w,h,nv12,bt709,nv12_failed;vf_sps_size source;unsigned long long last_show;vf_video_pacer pace;unsigned avc_slow_copy,avc_copy_count,hd_yuv_empty,hd_window_count,hd_window_q,hd_window_fps;uint64_t hd_window_at,hd_window_us;vpx_codec_ctx_t vp;int vp_open;vf_vp9_refs vp9_refs;unsigned vp9_frames,vp9_slow;uint64_t vp9_total;vf_cap_worker cap;} decoder;
 static void decoder_free_tex(decoder *d){if(d->tex){if(d->nv12)vf_nv12_free(d->tex);else vita2d_free_texture(d->tex);}d->tex=NULL;d->nv12=0;}
 static void decoder_draw(decoder *d,float x,float y,float scale){if(d->nv12)vf_nv12_draw(d->tex,d->w,d->h,d->bt709,x,y,scale);else vita2d_draw_texture_scale(d->tex,x,y,scale,scale);}
 static void avc_release(decoder *d){
@@ -432,7 +432,9 @@ static void hd_adapt(decoder *d,unsigned id,unsigned us){
  console_logf("[video] HD window height=%u fps=%u mean_us=%u samples=%u",q,fps,mean,d->hd_window_count);
  d->hd_window_at=now;d->hd_window_us=0;d->hd_window_count=0;
  if((int32_t)((unsigned)(now/1000)-L(&manual_until_ms))<0)return;
- if(fps==15&&mean>66667u){S(&avc_fps_limit,10);console_logf("[video] HD adaptive fps=10 mean_us=%u",mean);}
+ if(fps==24&&mean>38000u){S(&avc_fps_limit,15);console_logf("[video] HD adaptive fps=15 mean_us=%u",mean);}
+ else if(fps==15&&q>=360&&mean<27000u){S(&avc_fps_limit,24);console_logf("[video] HD adaptive fps=24 mean_us=%u",mean);}
+ else if(fps==15&&mean>66667u){S(&avc_fps_limit,10);console_logf("[video] HD adaptive fps=10 mean_us=%u",mean);}
  else if(fps==10&&q>=360&&mean<45000u){S(&avc_fps_limit,15);console_logf("[video] HD adaptive fps=15 mean_us=%u",mean);}
  else if(fps==10&&q>240&&mean>100000u){S(&quality,q>480?480:q>360?360:240);console_logf("[video] HD local fallback height=%u us=%u",vf_video_quality(),mean);}
 }
@@ -457,7 +459,7 @@ static int avc_frame(decoder *d,unsigned char *au,size_t n,unsigned g,unsigned i
  unsigned sw=d->source.w,sh=d->source.h,pitch=pic.frame.framePitch,w,h;
  if(!vf_video_fit_at(sw,sh,vf_video_quality(),&w,&h)||pitch!=d->source.coded_w||d->source.left+sw>pitch||d->source.top+sh>d->source.coded_h)return -1;
  uint64_t now=sceKernelGetProcessTimeWide();
- if(d->last_show&&now-d->last_show<1000000ull/vf_video_fps())return 0;
+ if(!vf_video_pace(&d->pace,now,vf_video_fps()))return 0;
  if(planar){
   /* VitaIPTV's internal AVC backend uses planar Y,U,V after the returned
    * coded picture height, not the nominal allocation height. */
@@ -489,7 +491,7 @@ static int avc_frame(decoder *d,unsigned char *au,size_t n,unsigned g,unsigned i
   for(unsigned row=0;row<sh/2;row++)memcpy(p+ybytes+(size_t)row*sw,uv+(size_t)row*pitch,sw);
   unsigned total_us=(unsigned)(sceKernelGetProcessTimeWide()-decode_begin);
   if(++d->avc_copy_count==1||d->avc_copy_count%30==0)console_logf("[video] AVC NV12 stages decode_us=%u copy_us=%u source=%ux%u",(unsigned)(copy_begin-decode_begin),(unsigned)(sceKernelGetProcessTimeWide()-copy_begin),sw,sh);
-  if(id==L(&rx_identity)&&L(&avc_fps_limit)==30){if(total_us>33333)d->avc_slow_copy++;else d->avc_slow_copy=0;if(d->avc_slow_copy>=3){S(&avc_fps_limit,15);console_logf("[video] AVC adaptive fps=15 total_us=%u",total_us);}}
+  if(id==L(&rx_identity)&&vf_video_fps()>15){if(total_us>1000000u/vf_video_fps())d->avc_slow_copy++;else d->avc_slow_copy=0;if(d->avc_slow_copy>=3){S(&avc_fps_limit,15);console_logf("[video] AVC adaptive fps=15 total_us=%u",total_us);}}
   d->last_show=now;
   return mailbox_put(p,sw,sh,g,id,VF_CODEC_H264,pic.info.matrixCoefficients==1||(pic.info.matrixCoefficients==2&&sh>=720),0,1);
  }
@@ -501,8 +503,8 @@ static int avc_frame(decoder *d,unsigned char *au,size_t n,unsigned g,unsigned i
  unsigned copy_us=(unsigned)(sceKernelGetProcessTimeWide()-copy_begin),total_us=(unsigned)(sceKernelGetProcessTimeWide()-decode_begin);
  d->avc_copy_count++;
  if(d->avc_copy_count==1||d->avc_copy_count%60==0)console_logf("[video] AVC stages decode_us=%u scale_us=%u output=%ux%u",(unsigned)(copy_begin-decode_begin),copy_us,w,h);
- if(d->hd){hd_adapt(d,id,total_us);}else if(id==L(&rx_identity)&&vf_video_quality()>=360&&L(&avc_fps_limit)==30){
-  if(total_us>33333)d->avc_slow_copy++;else d->avc_slow_copy=0;
+ if(d->hd){hd_adapt(d,id,total_us);}else if(id==L(&rx_identity)&&vf_video_quality()>=360&&vf_video_fps()>15){
+  if(total_us>1000000u/vf_video_fps())d->avc_slow_copy++;else d->avc_slow_copy=0;
   if(d->avc_slow_copy>=3){S(&avc_fps_limit,15);console_logf("[video] AVC adaptive fps=15 total_us=%u",total_us);}
  }else d->avc_slow_copy=0;
  d->last_show=now;

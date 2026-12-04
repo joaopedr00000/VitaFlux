@@ -47,5 +47,15 @@ int main(void){
  uint8_t other[26*10*3/2];vf_i420_scale_nv12(other,26,10,yy,uu,vv,64,64,16);
  for(unsigned j=0;j<10;j++)for(unsigned i=0;i<26;i++)assert(other[j*26+i]==yy[(j*16/10)*64+i*64/26]);
  for(unsigned j=0;j<5;j++)for(unsigned i=0;i<13;i++){assert(other[260+j*26+2*i]==uu[(j*8/5)*32+i*32/13]);assert(other[261+j*26+2*i]==vv[(j*8/5)*32+i*32/13]);}
+ assert(vf_video_target_fps(540,1,30)==24&&vf_video_target_fps(540,0,30)==24);
+ assert(vf_video_target_fps(540,1,15)==15&&vf_video_target_fps(480,0,30)==30);
+ assert(vf_video_target_fps(240,1,30)==10&&vf_video_target_fps(144,0,30)==5);
+ vf_video_pacer pacer={0};unsigned kept=0;
+ for(unsigned i=0;i<300;i++)kept+=vf_video_pace(&pacer,1000000ull+(uint64_t)i*1000000/30,24);
+ assert(kept>=239&&kept<=240);
+ assert(vf_video_pace(&pacer,20000000ull,24));
+ assert(!vf_video_pace(&pacer,20000001ull,24));
+ assert(vf_video_pace(&pacer,20000002ull,15));
+ assert(!vf_video_pace(&pacer,20000003ull,15));
  return 0;
 }

@@ -107,3 +107,25 @@ static inline void vf_rgba_fit_cached(uint8_t *dst,unsigned ds,unsigned dw,unsig
   for(unsigned x=0;x<dw;x++){memcpy(d+x*4,scratch+sx*4,4);sx+=step;rem+=rest;if(rem>=dw){rem-=dw;sx++;}}
  }
 }
+
+/* Rate cap for display only; decode all reference AUs. Full HD and 540p
+ * use 24fps maximum; keep established lower-resolution non-HD profiles. */
+static inline unsigned vf_video_target_fps(unsigned q,int hd,unsigned limit){
+ if(q<=144)return 5;
+ if(q<=240)return 10;
+ unsigned cap=(hd||q>=540)?24:30;
+ return limit<cap?limit:cap;
+}
+/* Deadline-based pacing, not elapsed-since-last-frame gating. A 30fps
+ * input at 24fps should retain 4/5 pictures, not fall to 15fps.
+ * No catch-up burst after a long input gap; reset on profile change. */
+typedef struct {uint64_t next;unsigned fps;} vf_video_pacer;
+static inline int vf_video_pace(vf_video_pacer *p,uint64_t now,unsigned fps){
+ if(!fps)return 0;
+ uint64_t step=(1000000ull+fps-1)/fps;
+ if(p->fps!=fps||!p->next){p->fps=fps;p->next=now+step;return 1;}
+ if(now<p->next)return 0;
+ if(now-p->next>=step)p->next=now+step;
+ else p->next+=step;
+ return 1;
+}

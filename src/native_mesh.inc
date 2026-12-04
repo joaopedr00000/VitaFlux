@@ -182,7 +182,7 @@ int vf_native_mesh_run(const vf_mesh_io *io,const char *self,const char *peer,co
    int vt=tr[vi+1];vf_video_pts pts={0};
    if(negotiated[vi+1].codec==2)vf_pt_add(pts.h264,(unsigned)negotiated[vi+1].pt);else vf_pt_add(pts.vp8,(unsigned)negotiated[vi+1].pt);
    vf_video_track(selected,vt,&pts);
-   unsigned q=vf_video_quality(),fps=vf_video_fps(),bps=q<=144?150000:q<=240?350000:q<=360?(fps<=15?650000:900000):q<=480?(fps<=15?800000:1200000):fps<=15?1000000:1500000;
+   unsigned q=vf_video_quality(),fps=vf_video_fps(),bps=q<=144?150000:q<=240?350000:q<=360?(fps<=15?650000:900000):q<=480?(fps<=15?800000:1200000):fps<=15?1000000:1300000;
    if(last_tr!=vt||last_bps!=bps||now()-feedback_at>=2000){
     int br=rtcRequestBitrate(vt,bps),pli=0;if(last_tr!=vt||vf_video_needs_keyframe())pli=rtcRequestKeyframe(vt);console_logf("[p2p] video feedback height=%u fps=%u bps=%u remb=%d pli=%d",q,fps,bps,br,pli);last_tr=vt;last_bps=bps;feedback_at=now();
    }
