@@ -4,6 +4,7 @@
 /* Single remote H264/VP8 track; the opt-in camera remains H264. */
 enum { VF_CODEC_NONE=0,VF_CODEC_H264=1,VF_CODEC_VP8=2,VF_CODEC_VP9=3 };
 void vf_video_begin(void);
+void vf_video_mesh_mode(int on);
 void vf_video_end(void);
 int vf_video_watching(void);
 int vf_video_needs_keyframe(void);

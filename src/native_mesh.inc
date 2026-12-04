@@ -70,7 +70,7 @@ int vf_native_mesh_run(const vf_mesh_io *io,const char *self,const char *peer,co
  unsigned long long feedback_at=0;unsigned last_bps=0;int last_tr=-1;
  vf_mesh_line negotiated[4]={0};
  c->mesh=1;SAVE(&c->mesh_want,0);c->pc[0]=c->pc[1]=c->track=c->tx=c->rx=c->video_track=-1;c->mux=sceKernelCreateMutex("vf_mesh",0,0,NULL);if(c->mux<0){free(c);return -1;}
- SAVE(&media_ready,0);SAVE(&muted,1);SAVE(&deafened,1);SAVE(&ptt,0);SAVE(&received,0);SAVE(&signal_rtt,-1);peer_reset();vf_video_begin();rtcInitLogger(RTC_LOG_NONE,NULL);
+ SAVE(&media_ready,0);SAVE(&muted,1);SAVE(&deafened,1);SAVE(&ptt,0);SAVE(&received,0);SAVE(&signal_rtt,-1);peer_reset();vf_video_begin();vf_video_mesh_mode(1);rtcInitLogger(RTC_LOG_NONE,NULL);
  size_t i,k;json_t *server,*url;json_array_foreach(ice,i,server)json_array_foreach(json_object_get(server,"urls"),k,url){
   const char *u=json_string_value(url);if(!u||strncmp(u,"stun:",5)||strlen(u)>=sizeof c->ice[0]||c->ice_n>=8)continue;
   snprintf(c->ice[c->ice_n],sizeof c->ice[0],"%s",u);c->ice_ptr[c->ice_n]=c->ice[c->ice_n];c->ice_n++;
@@ -184,7 +184,7 @@ int vf_native_mesh_run(const vf_mesh_io *io,const char *self,const char *peer,co
    vf_video_track(selected,vt,&pts);
    unsigned q=vf_video_quality(),fps=vf_video_fps(),bps=q<=144?150000:q<=240?350000:q<=360?(fps<=15?650000:900000):q<=480?(fps<=15?800000:1200000):fps<=15?1000000:1500000;
    if(last_tr!=vt||last_bps!=bps||now()-feedback_at>=2000){
-    rtcRequestBitrate(vt,bps);if(last_tr!=vt||vf_video_needs_keyframe())rtcRequestKeyframe(vt);last_tr=vt;last_bps=bps;feedback_at=now();
+    int br=rtcRequestBitrate(vt,bps),pli=0;if(last_tr!=vt||vf_video_needs_keyframe())pli=rtcRequestKeyframe(vt);console_logf("[p2p] video feedback height=%u fps=%u bps=%u remb=%d pli=%d",q,fps,bps,br,pli);last_tr=vt;last_bps=bps;feedback_at=now();
    }
   }else if(last_tr>=0){vf_video_track(NULL,-1,NULL);last_tr=-1;}
   int camera=c->media&&c->video_track>=0&&rtcIsOpen(c->video_track)&&vf_video_camera_wanted()&&negotiated[1].codec==2;

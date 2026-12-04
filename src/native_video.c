@@ -42,7 +42,7 @@
 #include "minih264e.h"
 #define L(p) __atomic_load_n((p),__ATOMIC_ACQUIRE)
 #define S(p,v) __atomic_store_n((p),(v),__ATOMIC_RELEASE)
-static int watching,wanted,active,device,session,cam_stop,cam_track=-1;
+static int watching,wanted,active,device,session,cam_stop,cam_track=-1,mesh_mode,avc_open_error;
 static unsigned epoch,rx_frames,rx_drops,tx_frames,rx_identity,rx_last_output_ms,rx_decoded,rx_presented,rx_decode_errors,rx_mailbox_replaced;
 static int modal_visible,grid_visible;
 static unsigned quality=240,manual_until_ms,avc_fps_limit=30;
@@ -51,7 +51,7 @@ void vf_video_cap_init(void){cap_core3=vf_cap_probe();console_logf("[cap] cpu3 a
 static int rx_codec;
 static int stream_gain=100;
 unsigned vf_video_quality(void){unsigned q=L(&quality);int c=L(&rx_codec);return c!=VF_CODEC_H264&&c!=VF_CODEC_NONE&&q>360?360:q;}
-unsigned vf_video_fps(void){unsigned q=vf_video_quality();return q<=144?5:q<=240?10:L(&avc_fps_limit);}
+unsigned vf_video_fps(void){unsigned q=vf_video_quality();return q<=144?5:q<=240?10:(q==540&&L(&mesh_mode))?15:L(&avc_fps_limit);}
 int vf_video_stream_gain(void){return L(&stream_gain);}
 static vf_video_list roster;
 static SceUID mux=-1,cam_thread=-1;
@@ -149,7 +149,7 @@ static int select_video(const char *sid){
  stop_rx_locked();
  if(sid&&L(&session)&&vf_video_list_select(&roster,sid)){
   assembler=calloc(1,sizeof *assembler);pending=malloc((size_t)VF_AU_MAX*VF_VIDEO_QUEUE);
-  if(assembler&&pending&&soft_start_locked()){S(&manual_until_ms,0);S(&avc_fps_limit,30);S(&avc_nv12_disabled,0);S(&rx_decoded,0);S(&rx_presented,0);S(&rx_decode_errors,0);S(&rx_mailbox_replaced,0);S(&rx_packets,0);S(&rx_frames,0);S(&rx_drops,0);vp9_queue_overflow=vp9_wait_key=vp9_bad_rtp=vp9_reordered_loss=vp9_rtx=0;avc_overflow=avc_wait_key=avc_bad_rtp=avc_param_missing=0;S(&avc_inputs,0);S(&avc_no_output,0);S(&avc_opens,0);S(&quality,240);S(&watching,1);ok=1;if(preview&&!L(&grid_visible))drop_preview_locked();}
+  if(assembler&&pending&&soft_start_locked()){S(&manual_until_ms,0);S(&avc_fps_limit,30);S(&avc_nv12_disabled,0);S(&avc_open_error,0);S(&rx_decoded,0);S(&rx_presented,0);S(&rx_decode_errors,0);S(&rx_mailbox_replaced,0);S(&rx_packets,0);S(&rx_frames,0);S(&rx_drops,0);vp9_queue_overflow=vp9_wait_key=vp9_bad_rtp=vp9_reordered_loss=vp9_rtx=0;avc_overflow=avc_wait_key=avc_bad_rtp=avc_param_missing=0;S(&avc_inputs,0);S(&avc_no_output,0);S(&avc_opens,0);S(&quality,240);S(&watching,1);ok=1;if(preview&&!L(&grid_visible))drop_preview_locked();}
   else stop_rx_locked();
  }
  unlock_video();return ok;
@@ -171,7 +171,9 @@ void vf_video_track(const char *sid,int tr,const vf_video_pts *pts){
  }
  unlock_video();
 }
+void vf_video_mesh_mode(int on){S(&mesh_mode,!!on);}
 void vf_video_begin(void){
+ S(&mesh_mode,0);S(&avc_open_error,0);
  if(mux<0)mux=sceKernelCreateMutex("vf_video",0,0,NULL);
  S(&quality,240);S(&stream_gain,100);S(&wanted,0);S(&active,0);S(&device,!!g_settings.camera_device);S(&modal_visible,0);S(&rx_frames,0);S(&rx_drops,0);S(&rx_packets,0);S(&tx_frames,0);
  if(lock_video()){stop_rx_locked();drop_preview_locked();memset(&roster,0,sizeof roster);unlock_video();}S(&session,1);
@@ -297,7 +299,7 @@ static int camera_worker(SceSize argc,void *arg){
   uint32_t ts=start_ts+(uint32_t)((now-base)*90/1000);
   if(rtcSetTrackRtpTimestamp(tr,ts)>=0&&rtcSendMessage(tr,(const char*)coded,len)>=0){S(&active,1);if(!announced){announced=1;sounds_play(SOUND_CAMERA_ON);}__atomic_add_fetch(&tx_frames,1,__ATOMIC_RELAXED);force_key=0;}else force_key=1;
  }
- done:S(&active,0);S(&wanted,0);if(announced)sounds_play(SOUND_CAMERA_OFF);if(lock_video()){drop_preview_locked();unlock_video();}if(started)sceCameraStop(dev);if(opened)sceCameraClose(dev);free(enc);free(scratch);if(mem>=0)sceKernelFreeMemBlock(mem);
+ done:S(&active,0);if(!L(&cam_stop))S(&wanted,0);if(announced)sounds_play(SOUND_CAMERA_OFF);if(lock_video()){drop_preview_locked();unlock_video();}if(started)sceCameraStop(dev);if(opened)sceCameraClose(dev);free(enc);free(scratch);if(mem>=0)sceKernelFreeMemBlock(mem);
  console_logf("[video] camera end frames=%u",L(&tx_frames));return 0;
 }
 void vf_video_camera_start(int tr){
@@ -315,7 +317,16 @@ void vf_video_camera_stop(void){
 void vf_video_end(void){S(&session,0);S(&wanted,0);S(&modal_visible,0);S(&grid_visible,0);vf_video_camera_stop();if(lock_video()){stop_rx_locked();drop_preview_locked();memset(&roster,0,sizeof roster);unlock_video();}}
 static void *phys(unsigned size,SceUID *id){
  if(!size||size>64u*1024u*1024u)return NULL;
- size=(size+0xfffffu)&~0xfffffu;*id=sceKernelAllocMemBlock("vf_avc",SCE_KERNEL_MEMBLOCK_TYPE_USER_MAIN_PHYCONT_NC_RW,size,NULL);void *p=NULL;if(*id>=0&&sceKernelGetMemBlockBase(*id,&p)>=0)return p;return NULL;
+ unsigned aligned=(size+0xfffffu)&~0xfffffu;
+ *id=sceKernelAllocMemBlock("vf_avc",SCE_KERNEL_MEMBLOCK_TYPE_USER_MAIN_PHYCONT_NC_RW,aligned,NULL);
+ void *p=NULL;
+ if(*id>=0&&sceKernelGetMemBlockBase(*id,&p)>=0)return p;
+ if(*id>=0)sceKernelFreeMemBlock(*id);
+ int rc=*id;aligned=(size+0x3ffffu)&~0x3ffffu;
+ *id=sceKernelAllocMemBlock("vf_avc_cdram",SCE_KERNEL_MEMBLOCK_TYPE_USER_CDRAM_RW,aligned,NULL);
+ console_logf("[video] AVC alloc fallback bytes=%u phy_rc=%d cdram_rc=%d",size,rc,*id<0?*id:0);
+ if(*id>=0&&sceKernelGetMemBlockBase(*id,&p)>=0)return p;
+ if(*id>=0)sceKernelFreeMemBlock(*id);*id=-1;return NULL;
 }
 typedef struct {SceAvcdecCtrl ctrl;SceUID fb,ob;void *out;int lib,dec;vita2d_texture *tex;int w,h,nv12,bt709,nv12_failed;vf_sps_size source;unsigned long long last_show;unsigned avc_slow_copy,avc_copy_count;vpx_codec_ctx_t vp;int vp_open;vf_vp9_refs vp9_refs;unsigned vp9_frames,vp9_slow;uint64_t vp9_total;vf_cap_worker cap;} decoder;
 static void decoder_free_tex(decoder *d){if(d->tex){if(d->nv12)vf_nv12_free(d->tex);else vita2d_free_texture(d->tex);}d->tex=NULL;d->nv12=0;}
@@ -334,11 +345,11 @@ static void decoder_close(decoder *d){
 static int decoder_open(decoder *d,const vf_sps_size *s){
  d->source=*s;
  sceSysmoduleLoadModule(SCE_SYSMODULE_AVCDEC);SceVideodecQueryInitInfoHwAvcdec init={0};init.size=sizeof init;init.horizontal=s->coded_w;init.vertical=s->coded_h;init.numOfRefFrames=s->refs<3?3:s->refs;init.numOfStreams=1;
- if(sceVideodecInitLibrary(SCE_VIDEODEC_TYPE_HW_AVCDEC,&init)<0)return 0;d->lib=1;
+ int rc=sceVideodecInitLibrary(SCE_VIDEODEC_TYPE_HW_AVCDEC,&init);if(rc<0){console_logf("[video] AVC open stage=%d rc=%d bytes=%u",1,rc,0u);return 0;}d->lib=1;
  SceAvcdecQueryDecoderInfo q={0};q.horizontal=s->coded_w;q.vertical=s->coded_h;q.numOfRefFrames=init.numOfRefFrames;SceAvcdecDecoderInfo di={0};
- if(sceAvcdecQueryDecoderMemSize(SCE_VIDEODEC_TYPE_HW_AVCDEC,&q,&di)<0||!di.frameMemSize)return 0;
- d->ctrl.frameBuf.pBuf=phys(di.frameMemSize,&d->fb);d->ctrl.frameBuf.size=di.frameMemSize;if(!d->ctrl.frameBuf.pBuf)return 0;
- if(sceAvcdecCreateDecoder(SCE_VIDEODEC_TYPE_HW_AVCDEC,&d->ctrl,&q)<0)return 0;d->dec=1;d->out=phys(s->coded_w*s->coded_h*4,&d->ob);return d->out!=NULL;
+ rc=sceAvcdecQueryDecoderMemSize(SCE_VIDEODEC_TYPE_HW_AVCDEC,&q,&di);console_logf("[video] AVC open stage=%d rc=%d bytes=%u",2,rc,(unsigned)di.frameMemSize);if(rc<0||!di.frameMemSize)return 0;
+ d->ctrl.frameBuf.pBuf=phys(di.frameMemSize,&d->fb);d->ctrl.frameBuf.size=di.frameMemSize;if(!d->ctrl.frameBuf.pBuf){console_logf("[video] AVC open stage=%d rc=%d bytes=%u",3,-1,(unsigned)di.frameMemSize);return 0;}
+ rc=sceAvcdecCreateDecoder(SCE_VIDEODEC_TYPE_HW_AVCDEC,&d->ctrl,&q);if(rc<0){console_logf("[video] AVC open stage=%d rc=%d bytes=%u",4,rc,0u);return 0;}d->dec=1;d->out=phys(s->coded_w*s->coded_h*4,&d->ob);if(!d->out)console_logf("[video] AVC open stage=%d rc=%d bytes=%u",5,-1,s->coded_w*s->coded_h*4);return d->out!=NULL;
 }
 
 static int mailbox_put(unsigned char *p,unsigned w,unsigned h,unsigned g,unsigned id,int codec,int bt709,int full,int packed_nv12){
@@ -426,7 +437,7 @@ static int soft_worker(SceSize n,void *arg){
    if(sp>0&&(incoming.w<16||incoming.h<16))continue;
    avc_params_take(&ps,au,len);
    if(sp>0&&memcmp(&incoming,&src,sizeof src)){avc_release(&avc);src=incoming;console_logf("[video] source width=%u height=%u",src.w,src.h);}
-   if(!avc.dec&&src.w&&vf_au_has_idr(au,len)){if(!ps.sn||!ps.pn){console_logf("[video] waiting for AVC parameter sets");continue;}if(sp<=0){len=avc_params_prepend(&ps,au,len);if(!len)continue;}if(!decoder_open(&avc,&src)){avc_release(&avc);__atomic_add_fetch(&rx_decode_errors,1,__ATOMIC_RELAXED);console_logf("[video] decoder init failed");continue;}if(id==L(&rx_identity))__atomic_add_fetch(&avc_opens,1,__ATOMIC_RELAXED);}
+   if(!avc.dec&&src.w&&vf_au_has_idr(au,len)){if(!ps.sn||!ps.pn){console_logf("[video] waiting for AVC parameter sets");continue;}if(sp<=0){len=avc_params_prepend(&ps,au,len);if(!len)continue;}if(!decoder_open(&avc,&src)){S(&avc_open_error,1);avc_release(&avc);__atomic_add_fetch(&rx_decode_errors,1,__ATOMIC_RELAXED);console_logf("[video] decoder init failed");continue;}if(id==L(&rx_identity)){S(&avc_open_error,0);__atomic_add_fetch(&avc_opens,1,__ATOMIC_RELAXED);}}
    if(avc.dec&&avc.out){uint64_t t=sceKernelGetProcessTimeWide();int rc=avc_frame(&avc,au,len,g,id);unsigned us=(unsigned)(sceKernelGetProcessTimeWide()-t);frames++;if(rc<0){__atomic_add_fetch(&rx_decode_errors,1,__ATOMIC_RELAXED);console_logf("[video] decode rc=%d",rc);}if(frames==1||frames%60==0)console_logf("[video] AVC worker frames=%u us=%u",frames,us);}
    continue;
   }
@@ -670,6 +681,7 @@ static void video_modal(const char *initial_uid,const char *initial_sid){
    }
   }
   vita2d_start_drawing();vita2d_clear_screen();ui_rect(0,0,960,544,COL_CHAT);
+  if(focused&&L(&avc_open_error)&&!d.tex)ui_text_wrapped(40,235,FS_BODY,COL_WHITE,TR("Video decoder could not open the source. Ask the sender to use 540p or 480p.","O decoder não abriu a fonte. Peça ao remetente para usar 540p ou 480p."),880,26);
   char title[96];snprintf(title,sizeof title,"%s | %up%u",TR("Live video","Vídeo ao vivo"),vf_video_quality(),vf_video_fps());
   if(!focused)ui_text_bold(16,10,FS_TITLE,COL_TEXT_BRIGHT,TR("Cameras and streams","Câmeras e transmissões"));
   if(focused){
