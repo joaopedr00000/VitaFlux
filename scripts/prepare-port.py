@@ -1537,3 +1537,21 @@ gp_replace('        draw_friends();draw_confirm();draw_toast();','        draw_f
 gp_replace('    draw_action_menu();if(vf_voice_preview)vf_voice_preview_draw();','    draw_action_menu();if(vf_voice_preview)vf_voice_preview_draw();')
 gp_replace('    draw_inline_composer();  // on top: the live message box under the keyboard','    if(vf_side_context)vf_side_draw();\n    draw_inline_composer();  // on top: the live message box under the keyboard')
 p.write_text(s)
+
+
+# Reply layout and return navigation; reserve separate font-aware preview line.
+p=Path("upstream/src/ui/browser.c")
+s=p.read_text()
+gp_replace('typedef struct { int y0, y1; char cid[24], mid[24]; } reply_hit;', 'typedef struct { int y0, y1; char cid[24], mid[24], source[24]; } reply_hit;')
+gp_replace('static char     s_pin_anchor[24];', 'static char vf_reply_return_cid[24],vf_reply_return_mid[24];\nstatic char     s_pin_anchor[24];')
+gp_replace('    int line_h  = FS_BODY+(compact?3:6);', '    int reply_h=FS_SMALL+12;\n    int line_h  = FS_BODY+(compact?5:8);')
+gp_replace('(msgs[i].is_reply ? 26 : 0)', '(msgs[i].is_reply ? reply_h : 0)') if s.count('(msgs[i].is_reply ? 26 : 0)')==1 else None
+s=s.replace('(msgs[i].is_reply ? 26 : 0)','(msgs[i].is_reply ? reply_h : 0)')
+gp_replace('                    ui_text_bold(rx, y, FS_SMALL, COL_TEXT, msgs[i].reply_author);\n                    int raw = ui_text_bold_w(FS_SMALL, msgs[i].reply_author);', '                    int room=(txt_x+tw-rx)/2;if(room<20)room=20;\n                    ui_text_bold_clip(rx,y,FS_SMALL,COL_TEXT,msgs[i].reply_author,room);\n                    int raw=ui_text_bold_w(FS_SMALL,msgs[i].reply_author);if(raw>room)raw=room;')
+gp_replace('rh->y0 = y - 2; rh->y1 = y + 26;', 'rh->y0 = y; rh->y1 = y + reply_h;\n                        snprintf(rh->source,24,"%s",msgs[i].id);')
+gp_replace('my = y + 26;', 'my = y + reply_h;')
+gp_replace('                    jump_to_message(s_rephit[i].cid, s_rephit[i].mid); return;', '                    snprintf(vf_reply_return_cid,24,"%s",s_rephit[i].cid);snprintf(vf_reply_return_mid,24,"%s",s_rephit[i].source);\n                    jump_to_message(s_rephit[i].cid, s_rephit[i].mid); return;')
+gp_replace('                s_want_bottom = true; s_want_unread = false; return;', '                if(vf_reply_return_mid[0]&&s_have_open&&!strcmp(vf_reply_return_cid,s_open_ch.id)){char cid[24],mid[24];snprintf(cid,24,"%s",vf_reply_return_cid);snprintf(mid,24,"%s",vf_reply_return_mid);vf_reply_return_mid[0]=0;jump_to_message(cid,mid);return;}\n                vf_reply_return_mid[0]=0;s_pin_anchor[0]=0;s_want_bottom = true; s_want_unread = false; return;')
+gp_replace('s_jump_show = (max_scroll > 0 && s_msg_scroll < max_scroll - 60);','s_jump_show = (max_scroll > 0 && s_msg_scroll < max_scroll - 60)||(vf_reply_return_mid[0]&&s_have_open&&!strcmp(vf_reply_return_cid,s_open_ch.id));')
+gp_replace('s_msg_scroll -= dy;  // content follows the finger','s_msg_scroll -= (dy*3)/2;  // faster direct scrolling, no artificial frame delay')
+p.write_text(s)
