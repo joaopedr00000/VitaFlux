@@ -9,12 +9,12 @@
  * All displayed textures fit the 640x360 box without upscaling. */
 #define VF_SOURCE_W 1920u
 #define VF_SOURCE_H 1088u
-static inline unsigned vf_view_width(unsigned height){return height==480?854u:height==240?426u:height==144?256u:VF_VIEW_W;}
+static inline unsigned vf_view_width(unsigned height){return height==540?960u:height==480?854u:height==240?426u:height==144?256u:VF_VIEW_W;}
 static inline int vf_video_fit_at(unsigned w,unsigned h,unsigned height,unsigned *ow,unsigned *oh){
  if(!w||!h||w>VF_SOURCE_W||h>VF_SOURCE_H)return 0;
  unsigned a=w,b=h;
  unsigned width=vf_view_width(height);
- if(height!=144&&height!=240&&height!=360&&height!=480)height=360;
+ if(height!=144&&height!=240&&height!=360&&height!=480&&height!=540)height=360;
  if(a>width){b=(unsigned)((uint64_t)b*width/a);a=width;}
  if(b>height){a=(unsigned)((uint64_t)a*height/b);b=height;}
  *ow=a?a:1;*oh=b?b:1;return 1;

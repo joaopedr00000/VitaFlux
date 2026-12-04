@@ -50,8 +50,8 @@ static int cap_core3;
 void vf_video_cap_init(void){cap_core3=vf_cap_probe();console_logf("[cap] cpu3 available=%d",cap_core3);}
 static int rx_codec;
 static int stream_gain=100;
-unsigned vf_video_quality(void){unsigned q=L(&quality);int c=L(&rx_codec);return c!=VF_CODEC_H264&&q>360?360:q;}
-unsigned vf_video_fps(void){unsigned q=L(&quality);return q<=144?5:q<=240?10:q<=360?15:L(&avc_fps_limit);}
+unsigned vf_video_quality(void){unsigned q=L(&quality);int c=L(&rx_codec);return c!=VF_CODEC_H264&&c!=VF_CODEC_NONE&&q>360?360:q;}
+unsigned vf_video_fps(void){unsigned q=vf_video_quality();return q<=144?5:q<=240?10:L(&avc_fps_limit);}
 int vf_video_stream_gain(void){return L(&stream_gain);}
 static vf_video_list roster;
 static SceUID mux=-1,cam_thread=-1;
@@ -352,7 +352,7 @@ static int avc_frame(decoder *d,unsigned char *au,size_t n,unsigned g,unsigned i
  /* Packed raster is NV12 (FFmpeg-vita libavcodec/vitadec_video.c).
   * Use only bounded, even crop geometry with our existing GXM texture path.
   * Keep the proven RGBA decoder output for lower profiles and fallback. */
- int packed=vf_video_quality()==480&&L(&prefer_nv12)&&!L(&avc_nv12_disabled)&&d->source.w<=1280&&d->source.h<=1280&&!( (d->source.w|d->source.h|d->source.left|d->source.top)&1u);
+ int packed=vf_video_quality()>=480&&L(&prefer_nv12)&&!L(&avc_nv12_disabled)&&d->source.w<=1280&&d->source.h<=1280&&!( (d->source.w|d->source.h|d->source.left|d->source.top)&1u);
  SceAvcdecPicture pic={0};pic.size=sizeof pic;pic.frame.pixelType=packed?SCE_AVCDEC_PIXELFORMAT_YUV420_PACKED_RASTER:SCE_AVCDEC_PIXELFORMAT_RGBA8888;pic.frame.framePitch=d->source.coded_w;pic.frame.frameWidth=d->source.coded_w;pic.frame.frameHeight=d->source.coded_h;pic.frame.opt.rgba.alpha=255;pic.frame.pPicture[0]=d->out;
  SceAvcdecPicture *pp=&pic;SceAvcdecArrayPicture arr={0};arr.numOfElm=1;arr.pPicture=&pp;
  if(id==L(&rx_identity))__atomic_add_fetch(&avc_inputs,1,__ATOMIC_RELAXED);
@@ -390,7 +390,7 @@ static int avc_frame(decoder *d,unsigned char *au,size_t n,unsigned g,unsigned i
  unsigned copy_us=(unsigned)(sceKernelGetProcessTimeWide()-copy_begin),total_us=(unsigned)(sceKernelGetProcessTimeWide()-decode_begin);
  d->avc_copy_count++;
  if(d->avc_copy_count==1||d->avc_copy_count%60==0)console_logf("[video] AVC stages decode_us=%u scale_us=%u output=%ux%u",(unsigned)(copy_begin-decode_begin),copy_us,w,h);
- if(id==L(&rx_identity)&&vf_video_quality()==480&&L(&avc_fps_limit)==30){
+ if(id==L(&rx_identity)&&vf_video_quality()>=360&&L(&avc_fps_limit)==30){
   if(total_us>33333)d->avc_slow_copy++;else d->avc_slow_copy=0;
   if(d->avc_slow_copy>=3){S(&avc_fps_limit,15);console_logf("[video] AVC adaptive fps=15 total_us=%u",total_us);}
  }else d->avc_slow_copy=0;
@@ -628,11 +628,11 @@ static void video_modal(const char *initial_uid,const char *initial_sid){
    select_video(NULL);focus_sid[0]=0;focused=0;decoder_close(&d);blocked=0;memset(&source,0,sizeof source);
   }
   if(focused){
-   if(press&SCE_CTRL_LTRIGGER){S(&quality,L(&quality)>360?360:L(&quality)>240?240:144);quality_at=sceKernelGetProcessTimeWide();S(&manual_until_ms,(unsigned)(quality_at/1000)+15000);console_logf("[video] manual quality=%u fps=%u",vf_video_quality(),vf_video_fps());drop_sample=L(&rx_drops);}
-   if(press&SCE_CTRL_RTRIGGER){unsigned q=L(&quality);if(q>=360&&L(&rx_codec)==VF_CODEC_H264){S(&avc_fps_limit,30);S(&quality,480);}else S(&quality,q<240?240:360);quality_at=sceKernelGetProcessTimeWide();S(&manual_until_ms,(unsigned)(quality_at/1000)+15000);console_logf("[video] manual quality=%u fps=%u",vf_video_quality(),vf_video_fps());drop_sample=L(&rx_drops);}
+   if(press&SCE_CTRL_LTRIGGER){S(&avc_fps_limit,30);S(&quality,L(&quality)>480?480:L(&quality)>360?360:L(&quality)>240?240:144);quality_at=sceKernelGetProcessTimeWide();S(&manual_until_ms,(unsigned)(quality_at/1000)+15000);console_logf("[video] manual quality=%u fps=%u",vf_video_quality(),vf_video_fps());drop_sample=L(&rx_drops);}
+   if(press&SCE_CTRL_RTRIGGER){unsigned q=vf_video_quality();S(&avc_fps_limit,30);S(&quality,q<240?240:q<360?360:L(&rx_codec)==VF_CODEC_H264?(q<480?480:540):360);quality_at=sceKernelGetProcessTimeWide();S(&manual_until_ms,(unsigned)(quality_at/1000)+15000);console_logf("[video] manual quality=%u fps=%u",vf_video_quality(),vf_video_fps());drop_sample=L(&rx_drops);}
    if(press&SCE_CTRL_UP){int v=L(&stream_gain);S(&stream_gain,v<190?v+10:200);}
    if(press&SCE_CTRL_DOWN){int v=L(&stream_gain);S(&stream_gain,v>10?v-10:0);}
-   if(sceKernelGetProcessTimeWide()-quality_at>=5000000ull&&(int32_t)((unsigned)(sceKernelGetProcessTimeWide()/1000)-L(&manual_until_ms))>=0){unsigned drops=L(&rx_drops);if(drops>=drop_sample&&drops-drop_sample>=12){unsigned q=L(&quality);S(&quality,q>360?360:q>240?240:144);}drop_sample=drops;quality_at=sceKernelGetProcessTimeWide();}
+   if(sceKernelGetProcessTimeWide()-quality_at>=5000000ull&&(int32_t)((unsigned)(sceKernelGetProcessTimeWide()/1000)-L(&manual_until_ms))>=0){unsigned drops=L(&rx_drops);if(drops>=drop_sample&&drops-drop_sample>=12){unsigned q=L(&quality);S(&quality,q>480?480:q>360?360:q>240?240:144);}drop_sample=drops;quality_at=sceKernelGetProcessTimeWide();}
   }
   if(press&SCE_CTRL_SQUARE)vf_video_camera_toggle();
   if(press&SCE_CTRL_TRIANGLE){S(&device,!L(&device));if(lock_video()){drop_preview_locked();unlock_video();}}
@@ -705,7 +705,7 @@ static void video_modal(const char *initial_uid,const char *initial_sid){
    const phosphor_icon icons[]={vf_native_voice_muted()?PI_MICROPHONE_SLASH:PI_MICROPHONE,vf_native_voice_deafened()?PI_SPEAKER_SLASH:PI_SPEAKER_HIGH,PI_CAMERA,PI_LIST,PI_PHONE_DISCONNECT};
    for(int i=0;i<5;i++){int x=300+i*72,muted=(i==0&&vf_native_voice_muted())||(i==1&&vf_native_voice_deafened());unsigned fg=vf_call_button_fg(i==4,muted);ui_rounded_rect(x+4,474,64,52,10,vf_call_button_bg(i==4,muted));if(i==3){for(int j=0;j<3;j++)vita2d_draw_fill_circle(x+24+j*12,500,3,fg);}else pi_draw(icons[i],x+36,500,25,fg);if(i==2&&!L(&wanted)){vita2d_draw_line(x+24,488,x+48,512,VF_CALL_NORMAL_BG);vita2d_draw_line(x+23,489,x+47,513,fg);}}
    if(options){ui_rounded_rect(260,328,440,128,10,RGBA8(15,15,18,235));ui_text_clip(273,338,FS_SMALL,COL_WHITE,info,415);
-    const char *opts[]={"360p","480p",TR("Switch camera","Trocar câmera")};
+    const char *opts[]={TR("Quality -","Qualidade -"),TR("Quality +","Qualidade +"),TR("Switch camera","Trocar câmera")};
     for(int i=0;i<3;i++){int x=270+i*140;ui_rounded_rect(x,360,132,44,8,COL_ELEVATED);ui_text_clip(x+9,373,FS_SMALL,COL_WHITE,opts[i],114);}
     ui_text_clip(273,420,FS_TINY,COL_TEXT_MUTED,TR("Up/Down: stream volume | O: close","Cima/Baixo: volume da live | O: fechar"),415);}
   }

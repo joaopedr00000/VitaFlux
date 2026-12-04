@@ -416,7 +416,7 @@ static void video_pump(call *c,ws_client *w){
   char current[128];vf_video_selected(current);if(!strcmp(current,c->viewing))vf_video_track(c->viewing,tr,&pts);
   /* REMB is advisory: it cannot create a lower spatial layer if the publisher
    * has only one encoding. Apply only to the selected video track. */
-  unsigned bps=q<=144?150000u:q<=240?350000u:q<=360?650000u:fps<=15?800000u:1200000u;
+  unsigned bps=q<=144?150000u:q<=240?350000u:q<=360?(fps<=15?650000u:900000u):q<=480?(fps<=15?800000u:1200000u):fps<=15?1000000u:1500000u;
   if(tr>=0&&!strcmp(current,c->viewing)&&(c->video_remb_track!=tr||c->video_remb_bps!=bps||now()-c->video_remb_at>=5000)){
    int rr=rtcRequestBitrate(tr,bps);c->video_remb_at=now();c->video_remb_track=tr;c->video_remb_bps=bps;
    console_logf("[video] REMB requested_bps=%u rc=%d",bps,rr);
