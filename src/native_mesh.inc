@@ -205,7 +205,7 @@ cleanup:
  if(c->pc[0]>=0)rtcDeletePeerConnection(c->pc[0]);
  int done=c->rtc_init_ok?vf_rtc_close_session_checked():(c->rtc_started?-6:0);
  console_logf("[p2p] negotiation remote_sdp=%d ice_tx=%u ice_rx=%u selected_pair=%d",remote,ice_sent,ice_received,pair_reported);
- console_logf("[p2p] result=%d cleanup=%d tx=%u rx=%u",result,done,LOAD(&c->sent),LOAD(&received));
+ playout_log(c);console_logf("[p2p] result=%d cleanup=%d tx=%u rx=%u",result,done,LOAD(&c->sent),LOAD(&received));
  if(done<0){quarantined=1;return -9;}
  for(unsigned i=0;i<c->nsp;i++)if(c->sp[i].dec)opus_decoder_destroy(c->sp[i].dec);
  event e;while(pop(c,&e))clear_event(&e);sceKernelDeleteMutex(c->mux);vf_clear(c,sizeof *c);free(c);return result;

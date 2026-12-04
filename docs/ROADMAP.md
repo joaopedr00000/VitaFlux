@@ -36,3 +36,6 @@ No GitHub Release, prerelease, tag-driven publication, updater distribution, or 
 
 ## Shared VitaParty requirement
 One installed VitaParty stack maintained in ThePurpleChat; no duplicate VitaFluxPartyBridge or QuickMenuReborn installation. Use existing shared diagnostic ABI and provider-specific audio engines within the shared distribution, with isolated credentials, explicit handoff, single owner, and same-call restoration. Experimental integration: branch experimental/background-voice, commit 53b4245bc162. Release freeze remains mandatory.
+
+### Call UI and share audio follow-up
+Single native Accept for incoming calls, P2P label and explicit consent preserved. Separate share volume 0–200% with mute/restore, independent of voice mix. Share audio prefill 60ms, rebuffer rather than advancing RTP cursor on empty queue, per-track playout counters at teardown. Live audio gaps not yet attributed to a measured cause; validate on hardware with 540p24, simultaneous camera and voice. No release.

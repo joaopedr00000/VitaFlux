@@ -10,3 +10,6 @@ static inline unsigned vf_voice_pcm_take(vf_voice_pcm *p,int16_t *out,unsigned w
  p->pos+=n;if(p->pos==p->count)p->pos=p->count=0;return n;
 }
 static inline void vf_voice_pcm_set(vf_voice_pcm *p,unsigned n){p->pos=0;p->count=n<=VF_OPUS_MAX_SAMPLES?n:0;}
+
+/* 60ms startup for share audio; do not stall on small packets filling queue. */
+static inline int vf_stream_prefill(unsigned samples,unsigned count,unsigned capacity){return count&&(samples>=2880u||count>=capacity);}

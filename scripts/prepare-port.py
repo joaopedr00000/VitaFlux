@@ -1023,9 +1023,10 @@ static void vf_p2p_ask(const char *cid,int outgoing){
 }
 static void vf_p2p_choose(int choice){
     vf_p2p_prompt=0;if(choice==0)return;
+    if(!vf_p2p_outgoing){char current[24];if(!voice_incoming(current)||strcmp(current,vf_p2p_cid)){set_toast(TR("Call no longer incoming","A chamada não está mais disponível"));return;}}
     if(choice==1&&!vf_p2p_outgoing)return;
     int rc=choice==2?vf_voice_private_p2p(vf_p2p_cid,vf_p2p_outgoing):voice_join_private(vf_p2p_cid,s_token,s_cacert);
-    if(rc<0)set_toast(TR("Could not start call","Não foi possível iniciar a chamada"));
+    if(rc<0)set_toast(TR("Could not queue call. Try again.","Não foi possível solicitar a chamada. Tente novamente."));
     else{s_call_panel=false;s_call_controls=false;s_call_hang_armed=0;s_want_bottom=true;}
 }
 static void vf_p2p_draw(void){
@@ -1063,9 +1064,6 @@ gp_replace('r[2]=492;r[3]=48;','r[2]=492;r[3]=44;')
 gp_replace('void browser_input(unsigned pressed, unsigned held, int ly)\n{','void browser_input(unsigned pressed, unsigned held, int ly)\n{\n    if(vf_p2p_prompt){if(pressed&SCE_CTRL_CIRCLE)vf_p2p_choose(0);else if(pressed&SCE_CTRL_LEFT)vf_p2p_choice=vf_p2p_choice==2?(vf_p2p_outgoing?1:0):0;else if(pressed&SCE_CTRL_RIGHT)vf_p2p_choice=vf_p2p_choice==0?(vf_p2p_outgoing?1:2):2;else if(pressed&SCE_CTRL_CROSS)vf_p2p_choose(vf_p2p_choice);return;}')
 gp_replace('void browser_touch(int x, int y, int dy, bool tap)\n{','void browser_touch(int x, int y, int dy, bool tap)\n{\n    if(vf_p2p_prompt){if(tap){if(x>=890&&y<80)vf_p2p_choose(0);else if(y>=466&&y<522){if(x>=24&&x<220)vf_p2p_choose(0);else if(x>=236&&x<568&&vf_p2p_outgoing)vf_p2p_choose(1);else if(x>=584&&x<936)vf_p2p_choose(2);}}return;}')
 gp_replace('void browser_draw(void)\n{','void browser_draw(void)\n{\n    if(vf_p2p_prompt){vf_p2p_draw();return;}')
-gp_replace('if(voice_incoming(incoming)){if(pressed&SCE_CTRL_CROSS)','if(voice_incoming(incoming)){if(pressed&SCE_CTRL_TRIANGLE){vf_p2p_ask(incoming,0);return;}if(pressed&SCE_CTRL_CROSS)')
-gp_replace('if(voice_incoming(incoming)){if(tap&&y>=290&&y<350)','if(voice_incoming(incoming)){if(tap&&y>=410&&y<470){vf_p2p_ask(incoming,0);return;}if(tap&&y>=290&&y<350)')
-gp_replace('call_center_text(480,378,FS_SMALL,COL_TEXT_MUTED,TR("Microphone starts muted","Microfone inicia silenciado"),860);','call_center_text(480,378,FS_SMALL,COL_TEXT_MUTED,TR("Microphone starts muted","Microfone inicia silenciado"),860);\n    ui_rounded_rect(280,410,400,54,10,COL_ELEVATED);call_center_text(480,424,FS_BODY,COL_TEXT_BRIGHT,TR("Accept P2P (Triangle)","Atender P2P (Triângulo)"),380);')
 p.write_text(s)
 
 
@@ -1137,7 +1135,7 @@ static void draw_call_compact(int x,int w){
     memset(s_call_compact_buttons,0,sizeof s_call_compact_buttons);
     memset(vf_compact_hit,0,sizeof vf_compact_hit);memset(vf_compact_user,0,sizeof vf_compact_user);
     ui_rect(x,y,w,CALL_COMPACT_H,RGBA8(15,15,18,255));
-    const char *status=state==1?TR("Incoming call","Chamada recebida"):state==2?TR("Call in progress","Chamada em andamento"):voice_outgoing_waiting()?TR("Calling...","Chamando..."):voice_media_ready()?TR("Voice connected","Chamada conectada"):voice_status();
+    const char *status=state==1?(vf_incoming_p2p(s_open_ch.id)?TR("Incoming P2P call","Chamada P2P recebida"):TR("Incoming call","Chamada recebida")):state==2?TR("Call in progress","Chamada em andamento"):voice_outgoing_waiting()?TR("Calling...","Chamando..."):voice_media_ready()?TR("Voice connected","Chamada conectada"):voice_status();
     char clock[160];if(state==3&&voice_clock_started()&&!voice_outgoing_waiting()){unsigned sec=voice_elapsed_seconds();snprintf(clock,sizeof clock,"%s | %02u:%02u",status,sec/60,sec%60);status=clock;}
     call_center_text(cx,y+4,FS_TINY,COL_TEXT_MUTED,status,w-12);
     call_tile tiles[12];int n=call_tiles(s_open_ch.id,tiles,12),shown=n>4?4:n,step=w/(shown?shown:1);
@@ -1152,7 +1150,7 @@ static void draw_call_compact(int x,int w){
     if(n>shown){char extra[24];snprintf(extra,sizeof extra,"+%d",n-shown);ui_text_clip(x+w-35,y+27,FS_TINY,COL_TEXT_MUTED,extra,30);}
     if(state==1){
         int bw=(w-24)/3;if(bw>122)bw=122;int start=cx-(3*bw+12)/2;
-        vf_call_label_button(s_call_compact_buttons[0],start,y+125,bw,vf_incoming_p2p(s_open_ch.id)?TR("P2P","P2P"):TR("Accept","Atender"),COL_BLURPLE);
+        vf_call_label_button(s_call_compact_buttons[0],start,y+125,bw,TR("Accept","Atender"),COL_BLURPLE);
         vf_call_label_button(s_call_compact_buttons[1],start+bw+6,y+125,bw,TR("Reject","Rejeitar"),COL_RED);
         vf_call_label_button(s_call_compact_buttons[2],start+2*(bw+6),y+125,bw,TR("Ignore","Ignorar"),COL_ELEVATED);
     }else if(state==2){
@@ -1171,10 +1169,10 @@ static void draw_call_compact(int x,int w){
 # replacing the entire UI. Outside that DM, retain the global incoming overlay.
 gp_replace('char incoming[24];if(voice_incoming(incoming)){audio_player_close();if(voice_mic_test_active())voice_mic_test_stop();draw_incoming_call(incoming);return;}',
            'char incoming[24];if(voice_incoming(incoming)){audio_player_close();if(voice_mic_test_active())voice_mic_test_stop();if(vf_incoming_p2p(incoming)||!(vf_dm_panel_state()==1&&!strcmp(incoming,s_open_ch.id))){draw_incoming_call(incoming);return;}}')
-gp_replace('if(voice_incoming(incoming)){if(tap&&y>=410&&y<470)',
-           'if(voice_incoming(incoming)&&(vf_incoming_p2p(incoming)||!(vf_dm_panel_state()==1&&!strcmp(incoming,s_open_ch.id)))){if(tap&&y>=290&&y<350&&x>=710&&x<890){vf_voice_ignore(incoming);return;}if(tap&&y>=290&&y<350&&x>=280&&x<480&&vf_incoming_p2p(incoming)){vf_p2p_ask(incoming,0);return;}if(tap&&y>=410&&y<470)')
-gp_replace('if(voice_incoming(incoming)){if(pressed&SCE_CTRL_TRIANGLE)',
-           'if(voice_incoming(incoming)){if(pressed&SCE_CTRL_SQUARE){vf_voice_ignore(incoming);return;}if((pressed&SCE_CTRL_CROSS)&&vf_incoming_p2p(incoming)){vf_p2p_ask(incoming,0);return;}if(pressed&SCE_CTRL_TRIANGLE)')
+gp_replace('if(voice_incoming(incoming)){if(tap&&y>=290&&y<350)',
+           'if(voice_incoming(incoming)&&(vf_incoming_p2p(incoming)||!(vf_dm_panel_state()==1&&!strcmp(incoming,s_open_ch.id)))){if(tap&&y>=290&&y<350&&x>=710&&x<890){vf_voice_ignore(incoming);return;}if(tap&&y>=290&&y<350&&x>=270&&x<470&&vf_incoming_p2p(incoming)){vf_p2p_ask(incoming,0);return;}if(tap&&y>=290&&y<350)')
+gp_replace('if(voice_incoming(incoming)){if(pressed&SCE_CTRL_CROSS)',
+           'if(voice_incoming(incoming)){if(pressed&SCE_CTRL_SQUARE){vf_voice_ignore(incoming);return;}if((pressed&SCE_CTRL_CROSS)&&vf_incoming_p2p(incoming)){vf_p2p_ask(incoming,0);return;}if(pressed&SCE_CTRL_CROSS)')
 gp_replace('call_center_text(480,378,FS_SMALL,COL_TEXT_MUTED,TR("Microphone starts muted","Microfone inicia silenciado"),860);',
            'ui_rounded_rect(710,290,180,60,12,COL_ELEVATED);call_center_text(800,308,FS_SMALL,COL_WHITE,TR("Ignore (Square)","Ignorar (Quadrado)"),168);\n    call_center_text(480,378,FS_SMALL,COL_TEXT_MUTED,TR("Microphone starts muted","Microfone inicia silenciado"),860);')
 p.write_text(s)
@@ -1235,4 +1233,13 @@ s=p.read_text()
 old='else if(voice_join_private(s_open_ch.id,s_token,s_cacert)<0)'
 assert s.count(old)==2, "private call entry points changed"
 s=s.replace(old,'else if(!voice_active()&&s_open_ch.type==CH_DM&&vf_dm_call_state(s_open_ch.id)==0){vf_p2p_ask(s_open_ch.id,1);return;}\n        '+old)
+p.write_text(s)
+
+# Single native incoming answer control; retain explicit P2P consent.
+p=Path("upstream/src/ui/browser.c")
+s=p.read_text()
+gp_replace('call_center_text(480,48,FS_TITLE,COL_TEXT_BRIGHT,TR("Incoming call","Chamada recebida"),880);','call_center_text(480,48,FS_TITLE,COL_TEXT_BRIGHT,vf_incoming_p2p(cid)?TR("Incoming P2P call","Chamada P2P recebida"):TR("Incoming call","Chamada recebida"),880);')
+s=s.replace('TR("Use voice experimental build","Use a versão experimental de voz")','TR("Could not queue call. Try again.","Não foi possível solicitar a chamada. Tente novamente.")')
+s=s.replace('if (rc == 200 && code[0])','if (rc >= 200 && rc < 300 && code[0])')
+assert 'Accept P2P (Triangle)' not in s
 p.write_text(s)

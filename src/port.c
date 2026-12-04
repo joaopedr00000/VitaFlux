@@ -121,7 +121,7 @@ static void parse_assets(json_t *j,message *m){
  }
  if(!m->has_image&&!m->has_video&&!m->has_audio){json_t *stickers=json_object_get(j,"stickers");json_t *st=json_array_get(stickers,0);const char *id=str(st,"id");if(vf_id(id)){char url[256];snprintf(url,sizeof url,"https://fluxerusercontent.com/stickers/%s.%s",id,json_is_true(json_object_get(st,"animated"))?"gif":"png");m->has_image=true;cp(m->image_url,sizeof m->image_url,url);m->img_w=160;m->img_h=160;}}
  parse_rich_embed(j,m);
- console_dbgf("[media] mapped image=%d video=%d audio=%d file=%d",m->has_image,m->has_video,m->has_audio,m->has_file);
+ if(m->has_image||m->has_video||m->has_audio||m->has_file)console_dbgf("[media] mapped image=%d video=%d audio=%d file=%d",m->has_image,m->has_video,m->has_audio,m->has_file);
 }
 static void parse_message(json_t *j,message *m){
  memset(m,0,sizeof *m);json_t *a=json_object_get(j,"author");
@@ -970,7 +970,15 @@ const char *voice_status(void){if(gw_commands<0)return "Gateway unavailable";vl_
  if(retrying)return TR("Reconnecting (mic muted)...","Reconectando (microfone mudo)...");
  if(switching)return TR("Switching call...","Trocando de chamada...");
  if(blocked)return TR("Restart required: voice cleanup failed","Reinicie: falha ao liberar chamada");
- switch(state){case VL_QUEUED:return "LAB: preparing call (no audio)";case VL_JOINING:return "LAB: waiting for voice grant";case VL_PROBE:return p2p?"P2P lab: waiting for peer / ICE":"Connecting WebRTC audio...";case VL_SIGNAL_OK:return p2p?"P2P audio - experimental":"Voice connected - experimental";case VL_FAILED:return error==1?"LAB: voice permission denied":error==2?"LAB: channel full":error==3?TR("P2P unavailable or explicit consent required","P2P indisponível ou exige consentimento"):error==4?"LAB: encryption required":error==5?"LAB: voice grant failed":"LAB: failed - see log.txt";case VL_LEAVING:return "LAB: disconnecting";default:return "Voice lab inactive";}
+ switch(state){
+ case VL_QUEUED:return TR("Preparing call...","Preparando chamada...");
+ case VL_JOINING:return TR("Connecting to voice...","Conectando à chamada...");
+ case VL_PROBE:return p2p?TR("Waiting for P2P peer...","Aguardando conexão P2P..."):TR("Connecting audio...","Conectando áudio...");
+ case VL_SIGNAL_OK:return p2p?TR("P2P call connected","Chamada P2P conectada"):TR("Voice connected","Chamada conectada");
+ case VL_FAILED:return error==1?TR("Voice permission denied","Sem permissão para chamada"):error==2?TR("Channel full","Canal cheio"):error==3?TR("P2P connection unavailable","Conexão P2P indisponível"):error==4?TR("Encryption required","Criptografia obrigatória"):error==5?TR("Voice authorization failed","Falha na autorização da chamada"):error==7?TR("Call ended","Chamada encerrada"):error==8?TR("Connection interrupted","Conexão interrompida"):error==9?TR("P2P consent required","Confirme a chamada P2P"):TR("Could not connect call","Não foi possível conectar a chamada");
+ case VL_LEAVING:return TR("Ending call...","Encerrando chamada...");
+ default:return TR("No active call","Nenhuma chamada ativa");
+ }
 }
 int voice_clock_started(void){if(gw_commands<0)return 0;vl_lock();int yes=vl_clock!=0&&vl_state==VL_SIGNAL_OK;vl_unlock();return yes;}
 unsigned voice_elapsed_seconds(void){if(gw_commands<0)return 0;vl_lock();unsigned sec=vl_clock&&vl_state==VL_SIGNAL_OK?(unsigned)((gw_now()-vl_clock)/1000):0;vl_unlock();return sec;}
@@ -1149,7 +1157,7 @@ static void *vl_mesh_worker(void *arg){
  }
  vl_lock();vl_probe_busy=0;
  if(result==-9)vf_switch_cleanup_failed(&vl_switch);
- if(vl_epoch==j->epoch&&(vl_state==VL_PROBE||vl_state==VL_SIGNAL_OK)){vl_error=3;vl_state=VL_FAILED;vl_deadline=gw_now()+5000;}
+ if(vl_epoch==j->epoch&&(vl_state==VL_PROBE||vl_state==VL_SIGNAL_OK)){vl_error=result==0?7:vl_state==VL_SIGNAL_OK?8:3;vl_state=VL_FAILED;vl_deadline=gw_now()+5000;}
  vl_unlock();console_logf("[p2p] worker result=%d",result);if(j->ice)json_decref(j->ice);vf_clear(j,sizeof *j);free(j);return NULL;
 }
 static void *vl_probe_worker(void *arg){
@@ -1294,7 +1302,7 @@ static void vf_voice_error(json_t *d){
  console_logf("[voice] gateway refusal class=%d",e);
  if(e==3)console_logf("[p2p] refusal consent=%d unavailable=%d",consent,unavailable);
  vl_lock();if(vl_state==VL_JOINING){
-  vl_error=e;vl_state=VL_FAILED;vl_deadline=gw_now()+8000;
+  vl_error=consent?9:e;vl_state=VL_FAILED;vl_deadline=gw_now()+8000;
   /* Restore the incoming choice after leaving the refused normal join.
    * User must still confirm the direct IP disclosure prompt. */
   if(consent&&!vl_p2p&&!vl_outgoing&&!*vl_guild&&vf_id(vl_channel)){

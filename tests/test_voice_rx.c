@@ -20,5 +20,6 @@ int main(void){
  vf_roster_update(&ro,"123","1","3","b",0,0,0,0);assert(ro.count==1&&!strcmp(ro.entries[0].channel,"3"));
  vf_roster_update(&ro,"456","2","4","c",0,0,0,0);vf_roster_remove_scope(&ro,"1",NULL);assert(ro.count==1&&!strcmp(ro.entries[0].uid,"456"));
  vf_roster_clear(&ro);assert(!ro.count);
+ assert(!vf_stream_prefill(960,1,8));assert(!vf_stream_prefill(1920,2,8));assert(vf_stream_prefill(2880,3,8));assert(vf_stream_prefill(960,8,8));assert(!vf_stream_prefill(0,0,8));
  return 0;
 }

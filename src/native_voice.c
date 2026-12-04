@@ -36,7 +36,7 @@ typedef struct {
  unsigned head,count;event events[EVENT_MAX];
  speaker sp[TRACK_MAX];unsigned nsp;
  int mesh,mesh_want;
- int joined,added,media,rx_port,tx_port,workers_started,rtc_started,rtc_init_ok;unsigned sent,decoded,captured,rtp_in,rtp_rejected,rtp_header,rtp_type,rtp_red,rtp_size,rtp_opus,rtp_decode,rtp_red_ok; unsigned long long ping_sent;
+ int joined,added,media,rx_port,tx_port,workers_started,rtc_started,rtc_init_ok;unsigned audio_late[2],audio_full[2],audio_plc[2],audio_refill[2],audio_played[2];unsigned sent,decoded,captured,rtp_in,rtp_rejected,rtp_header,rtp_type,rtp_red,rtp_size,rtp_opus,rtp_decode,rtp_red_ok; unsigned long long ping_sent;
  struct {char sid[128],uid[24],participant[128];int requested,type,source,muted;} remote_tracks[32];unsigned remote_n;
  struct {int id;vf_video_pts pts;char sid[128];} videos[32];unsigned nv,last_video_roster;char viewing[128];int video_quality,video_fps,video_track,video_requested,video_mute,video_answered;char video_cid[40],video_sid[128];uint32_t video_ssrc;unsigned long long video_pli,video_remb_at;int video_remb_track;unsigned video_remb_bps;
  char self_sid[128],stream_uid[24];int subscribe_permission,subscription_dirty,leave_retry;
@@ -139,10 +139,10 @@ static void on_rtp(int id,const char *message,int n,void *ptr){
   int samples=opus_packet_get_nb_samples(b.p,(opus_int32)b.n,48000);
   if(!vf_voice_samples_valid(samples)){__atomic_add_fetch(&c->rtp_opus,1,__ATOMIC_RELAXED);__atomic_add_fetch(&c->rtp_rejected,1,__ATOMIC_RELAXED);break;}
   if(pt==s->red_pt)__atomic_add_fetch(&c->rtp_red_ok,1,__ATOMIC_RELAXED);
-  if(s->started&&(int16_t)(seq-s->next)<0)break;
+  if(s->started&&(int16_t)(seq-s->next)<0){__atomic_add_fetch(&c->audio_late[s->source==4],1,__ATOMIC_RELAXED);break;}
   unsigned k=0;while(k<s->count&&(int16_t)(s->q[k].seq-seq)<0)k++;
   if(k<s->count&&s->q[k].seq==seq)break;
-  if(s->count==QMAX){if(k==QMAX)break;s->count--;}
+  if(s->count==QMAX){__atomic_add_fetch(&c->audio_full[s->source==4],1,__ATOMIC_RELAXED);if(k==QMAX)break;s->count--;}
   memmove(s->q+k+1,s->q+k,(s->count-k)*sizeof(packet));s->count++;
   s->q[k].seq=seq;s->q[k].ts=ts;s->q[k].samples=(unsigned)samples;s->q[k].n=(unsigned)b.n;memcpy(s->q[k].data,b.p,b.n);
   break;
@@ -216,14 +216,15 @@ static int rx_worker(SceSize n,void *arg){
  if(sceAudioOutGetConfig(port,SCE_AUDIO_OUT_CONFIG_TYPE_LEN)!=FRAME||sceAudioOutGetConfig(port,SCE_AUDIO_OUT_CONFIG_TYPE_FREQ)!=48000){sceAudioOutReleasePort(port);SAVE(&c->overflow,1);return 0;}
  console_logf("[rtc] speaker open=%d",port);SAVE(&c->rx_port,1);
  int16_t pcm[2][FRAME] __attribute__((aligned(64)));int index=0;
- int16_t frame[FRAME];int32_t mix[FRAME];
+ int16_t frame[FRAME];int32_t mix[FRAME],stream_mix[FRAME];
  while(!LOAD(&c->stop)){
-  memset(mix,0,sizeof mix);int active=0;
+  memset(mix,0,sizeof mix);memset(stream_mix,0,sizeof stream_mix);int active=0;
   if(lock(c)){
    for(unsigned i=0;i<c->nsp;i++){
     speaker *s=&c->sp[i];if(!s->dec){int err;s->dec=opus_decoder_create(48000,1,&err);if(!s->dec)continue;}
     if(!s->started){
-     if(s->count<2&&(!s->count||s->q[0].samples<FRAME))continue;
+     if(s->source==4){unsigned buffered=0;for(unsigned k=0;k<s->count;k++)buffered+=s->q[k].samples;if(!vf_stream_prefill(buffered,s->count,QMAX))continue;}
+     else if(s->count<2&&(!s->count||s->q[0].samples<FRAME))continue;
      s->started=1;s->next=s->q[0].seq;s->next_ts=s->q[0].ts;s->last_samples=FRAME;s->losses=0;
     }
     unsigned filled=0;int audible=0;memset(frame,0,sizeof frame);
@@ -238,28 +239,34 @@ static int rx_worker(SceSize n,void *arg){
       got=opus_decode(s->dec,p->data,p->n,s->pcm.data,VF_OPUS_MAX_SAMPLES,0);
       s->last_samples=p->samples;s->next_ts=p->ts+p->samples;s->next++;
       s->count--;memmove(s->q,s->q+1,s->count*sizeof(packet));s->losses=0;
-      if(got>0){c->decoded++;__atomic_add_fetch(&received,1,__ATOMIC_RELAXED);}
+      if(got>0){__atomic_add_fetch(&c->audio_played[s->source==4],1,__ATOMIC_RELAXED);c->decoded++;__atomic_add_fetch(&received,1,__ATOMIC_RELAXED);}
       else __atomic_add_fetch(&c->rtp_decode,1,__ATOMIC_RELAXED);
+     }else if(s->source==4&&!s->count){
+      __atomic_add_fetch(&c->audio_refill[1],1,__ATOMIC_RELAXED);s->started=0;opus_decoder_ctl(s->dec,OPUS_RESET_STATE);break;
      }else if(s->losses++<3){
+      __atomic_add_fetch(&c->audio_plc[s->source==4],1,__ATOMIC_RELAXED);
       unsigned missing=s->last_samples;
       if(s->count){int gap=(int32_t)(s->q[0].ts-s->next_ts);int delta=(int16_t)(s->q[0].seq-s->next);
        if(delta>0&&gap>0&&vf_voice_samples_valid(gap/delta))missing=(unsigned)(gap/delta);}
       if(!vf_voice_samples_valid((int)missing))missing=FRAME;
       got=opus_decode(s->dec,NULL,0,s->pcm.data,(int)missing,0);s->next++;s->next_ts+=missing;
-     }else{s->started=0;opus_decoder_ctl(s->dec,OPUS_RESET_STATE);break;}
+     }else{__atomic_add_fetch(&c->audio_refill[s->source==4],1,__ATOMIC_RELAXED);s->started=0;opus_decoder_ctl(s->dec,OPUS_RESET_STATE);break;}
      if(got<=0)break;
      vf_voice_pcm_set(&s->pcm,(unsigned)got);
     }
     int stream=s->source==4;
-    if(audible&&(stream?(c->stream_uid[0]&&!strcmp(c->stream_uid,s->uid)&&vf_video_stream_gain()>0):!voice_peer_is_muted(s->uid))){active++;int gain=stream?vf_video_stream_gain():vf_native_peer_volume(s->uid),peak=0;for(int j=0;j<FRAME;j++){int v=frame[j];int a=v<0?-v:v;if(a>peak)peak=a;mix[j]+=gain_sample(v,gain);}if(!stream)peer_activity(s->uid,peak>500);}
+    if(audible&&(stream?(c->stream_uid[0]&&!strcmp(c->stream_uid,s->uid)&&vf_video_stream_gain()>0):!voice_peer_is_muted(s->uid))){if(!stream)active++;int gain=stream?vf_video_stream_gain():vf_native_peer_volume(s->uid),peak=0;for(int j=0;j<FRAME;j++){int v=frame[j];int a=v<0?-v:v;if(a>peak)peak=a;if(stream)stream_mix[j]+=gain_sample(v,gain);else mix[j]+=gain_sample(v,gain);}if(!stream)peer_activity(s->uid,peak>500);}
    }unlock(c);
   }
   int16_t *out=pcm[index++&1];int d=LOAD(&deafened);
-  for(int i=0;i<FRAME;i++){int v=d?0:mix[i]/(active>1?active:1);out[i]=(int16_t)gain_sample(v,__atomic_load_n(&g_settings.output_gain,__ATOMIC_RELAXED));}
+  for(int i=0;i<FRAME;i++){int v=d?0:mix[i]/(active>1?active:1)+stream_mix[i];out[i]=(int16_t)gain_sample(v,__atomic_load_n(&g_settings.output_gain,__ATOMIC_RELAXED));}
   if(lock(c)){vf_echo_push(&c->echo,out);unlock(c);}
   if(sceAudioOutOutput(port,out)<0){SAVE(&c->overflow,1);break;}
  }
  SAVE(&c->rx_port,0);sceAudioOutReleasePort(port);return 0;
+}
+static void playout_log(call *c){
+ for(unsigned i=0;i<2;i++)console_logf("[rtc] playout stream=%u packets=%u late=%u full=%u plc=%u refill=%u",i,LOAD(&c->audio_played[i]),LOAD(&c->audio_late[i]),LOAD(&c->audio_full[i]),LOAD(&c->audio_plc[i]),LOAD(&c->audio_refill[i]));
 }
 static int tx_worker(SceSize n,void *arg){
  (void)n;call *c=*(call**)arg;
@@ -598,7 +605,7 @@ int vf_native_voice_run(ws_client *w,int (*alive)(void *),void (*ready)(void *),
  event pending;while(pop(c,&pending))clear_event(&pending);
  for(unsigned i=0;i<EVENT_MAX;i++)clear_event(&c->events[i]);
  if(buf){vf_clear(buf,cap);free(buf);}
- console_logf("[rtc] transport result=%d tx=%u rx=%u",result,LOAD(&c->sent),LOAD(&received));
+ playout_log(c);console_logf("[rtc] transport result=%d tx=%u rx=%u",result,LOAD(&c->sent),LOAD(&received));
  sceKernelDeleteMutex(c->mux);vf_clear(c,sizeof *c);free(c);return result;
 }
 

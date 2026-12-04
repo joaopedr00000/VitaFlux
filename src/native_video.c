@@ -51,6 +51,7 @@ static int cap_core3;
 void vf_video_cap_init(void){cap_core3=vf_cap_probe();console_logf("[cap] cpu3 available=%d",cap_core3);}
 static int rx_codec;
 static int stream_gain=100;
+static int stream_previous_gain=100;
 unsigned vf_video_quality(void){unsigned q=L(&quality);int c=L(&rx_codec);return c!=VF_CODEC_H264&&c!=VF_CODEC_NONE&&q>360?360:q;}
 unsigned vf_video_fps(void){return vf_video_target_fps(vf_video_quality(),L(&hd_source),L(&avc_fps_limit));}
 int vf_video_stream_gain(void){return L(&stream_gain);}
@@ -176,7 +177,7 @@ void vf_video_mesh_mode(int on){S(&mesh_mode,!!on);}
 void vf_video_begin(void){
  S(&mesh_mode,0);S(&avc_open_error,0);S(&hd_source,0);
  if(mux<0)mux=sceKernelCreateMutex("vf_video",0,0,NULL);
- S(&quality,240);S(&stream_gain,100);S(&wanted,0);S(&active,0);S(&device,!!g_settings.camera_device);S(&modal_visible,0);S(&rx_frames,0);S(&rx_drops,0);S(&rx_packets,0);S(&tx_frames,0);
+ S(&quality,240);S(&stream_gain,100);S(&stream_previous_gain,100);S(&wanted,0);S(&active,0);S(&device,!!g_settings.camera_device);S(&modal_visible,0);S(&rx_frames,0);S(&rx_drops,0);S(&rx_packets,0);S(&tx_frames,0);
  if(lock_video()){stop_rx_locked();drop_preview_locked();memset(&roster,0,sizeof roster);unlock_video();}S(&session,1);
 }
 static void receive_au_locked(int codec,const uint8_t *payload,size_t len,uint16_t seq,uint32_t ts,int marker){
@@ -718,7 +719,9 @@ static void video_modal(const char *initial_uid,const char *initial_sid){
   if(touch&&!prev_touch){int x=td.report[0].x/2,y=td.report[0].y/2;
    int visible=vf_controls_visible(controls_at,input_now,options);controls_at=input_now;
    if(focused){
-    if(visible&&options&&y>=352&&y<414){
+    if(visible&&options&&y>=410&&y<456&&x>=270&&x<690){
+     if(x<410)press|=SCE_CTRL_DOWN;else if(x<550){int g=L(&stream_gain);if(g){S(&stream_previous_gain,g);S(&stream_gain,0);}else S(&stream_gain,L(&stream_previous_gain));}else press|=SCE_CTRL_UP;
+    }else if(visible&&options&&y>=352&&y<410){
      if(x>=270&&x<410)press|=SCE_CTRL_LTRIGGER;
      else if(x>=410&&x<550)press|=SCE_CTRL_RTRIGGER;
      else if(x>=550&&x<690)press|=SCE_CTRL_TRIANGLE;
@@ -743,8 +746,8 @@ static void video_modal(const char *initial_uid,const char *initial_sid){
   if(focused){
    if(press&SCE_CTRL_LTRIGGER){S(&avc_fps_limit,30);S(&quality,L(&quality)>480?480:L(&quality)>360?360:L(&quality)>240?240:144);quality_at=sceKernelGetProcessTimeWide();S(&manual_until_ms,(unsigned)(quality_at/1000)+15000);console_logf("[video] manual quality=%u fps=%u",vf_video_quality(),vf_video_fps());drop_sample=L(&rx_drops);}
    if(press&SCE_CTRL_RTRIGGER){unsigned q=vf_video_quality();S(&avc_fps_limit,30);S(&quality,q<240?240:q<360?360:L(&rx_codec)==VF_CODEC_H264?(q<480?480:540):360);quality_at=sceKernelGetProcessTimeWide();S(&manual_until_ms,(unsigned)(quality_at/1000)+15000);console_logf("[video] manual quality=%u fps=%u",vf_video_quality(),vf_video_fps());drop_sample=L(&rx_drops);}
-   if(press&SCE_CTRL_UP){int v=L(&stream_gain);S(&stream_gain,v<190?v+10:200);}
-   if(press&SCE_CTRL_DOWN){int v=L(&stream_gain);S(&stream_gain,v>10?v-10:0);}
+   if(press&SCE_CTRL_UP){int v=L(&stream_gain);S(&stream_gain,v<190?v+10:200);S(&stream_previous_gain,L(&stream_gain));}
+   if(press&SCE_CTRL_DOWN){int v=L(&stream_gain);if(v>0)S(&stream_previous_gain,v);S(&stream_gain,v>10?v-10:0);}
    if(sceKernelGetProcessTimeWide()-quality_at>=5000000ull&&(int32_t)((unsigned)(sceKernelGetProcessTimeWide()/1000)-L(&manual_until_ms))>=0){unsigned drops=L(&rx_drops);if(!L(&hd_source)&&drops>=drop_sample&&drops-drop_sample>=12){unsigned q=L(&quality);S(&quality,q>480?480:q>360?360:q>240?240:144);}drop_sample=drops;quality_at=sceKernelGetProcessTimeWide();}
   }
   if(press&SCE_CTRL_SQUARE)vf_video_camera_toggle();
@@ -814,14 +817,16 @@ static void video_modal(const char *initial_uid,const char *initial_sid){
   if(!focused){for(int i=0;i<4;i++){ui_rounded_rect(i*240+4,474,232,60,8,COL_ELEVATED);ui_text_clip(i*240+12,494,FS_SMALL,COL_TEXT_BRIGHT,labels[i],216);}}
   else if(vf_controls_visible(controls_at,t,options)){
    ui_rounded_rect(14,12,58,42,8,RGBA8(15,15,18,220));pi_draw(PI_CARET_LEFT,43,33,22,COL_WHITE);
-   ui_rounded_rect(82,12,232,42,8,RGBA8(15,15,18,220));ui_text_clip(94,23,FS_SMALL,COL_WHITE,title,208);
+   ui_rounded_rect(82,12,360,42,8,RGBA8(15,15,18,220));char head[128];snprintf(head,sizeof head,"%s | %s %d%%",title,TR("Stream","Live"),vf_video_stream_gain());ui_text_clip(94,23,FS_SMALL,COL_WHITE,head,336);
    ui_rounded_rect(292,463,376,76,15,VF_CALL_PANEL);
    const phosphor_icon icons[]={vf_native_voice_muted()?PI_MICROPHONE_SLASH:PI_MICROPHONE,vf_native_voice_deafened()?PI_SPEAKER_SLASH:PI_SPEAKER_HIGH,PI_CAMERA,PI_LIST,PI_PHONE_DISCONNECT};
    for(int i=0;i<5;i++){int x=300+i*72,muted=(i==0&&vf_native_voice_muted())||(i==1&&vf_native_voice_deafened());unsigned fg=vf_call_button_fg(i==4,muted);ui_rounded_rect(x+4,474,64,52,10,vf_call_button_bg(i==4,muted));if(i==3){for(int j=0;j<3;j++)vita2d_draw_fill_circle(x+24+j*12,500,3,fg);}else pi_draw(icons[i],x+36,500,25,fg);if(i==2&&!L(&wanted)){vita2d_draw_line(x+24,488,x+48,512,VF_CALL_NORMAL_BG);vita2d_draw_line(x+23,489,x+47,513,fg);}}
    if(options){ui_rounded_rect(260,328,440,128,10,RGBA8(15,15,18,235));ui_text_clip(273,338,FS_SMALL,COL_WHITE,info,415);
     const char *opts[]={TR("Quality -","Qualidade -"),TR("Quality +","Qualidade +"),TR("Switch camera","Trocar câmera")};
     for(int i=0;i<3;i++){int x=270+i*140;ui_rounded_rect(x,360,132,44,8,COL_ELEVATED);ui_text_clip(x+9,373,FS_SMALL,COL_WHITE,opts[i],114);}
-    ui_text_clip(273,420,FS_TINY,COL_TEXT_MUTED,TR("Up/Down: stream volume | O: close","Cima/Baixo: volume da live | O: fechar"),415);}
+    char volume[64];snprintf(volume,sizeof volume,L(&stream_gain)?TR("Mute (%d%%)","Mutar (%d%%)"):TR("Unmute","Desmutar"),L(&stream_gain));
+    const char *audio_opts[]={TR("Stream -","Volume -"),volume,TR("Stream +","Volume +")};
+    for(int i=0;i<3;i++){int x=270+i*140;ui_rounded_rect(x,410,132,40,8,i==1&&!L(&stream_gain)?COL_RED:COL_ELEVATED);ui_text_clip(x+9,421,FS_SMALL,COL_WHITE,audio_opts[i],114);}}
   }
   vita2d_end_drawing();vita2d_swap_buffers();sceDisplayWaitVblankStart();
  }
