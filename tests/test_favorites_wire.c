@@ -1,3 +1,4 @@
+#include "livekit_probe.h"
 #include "favorites_wire.h"
 #include <assert.h>
 int main(void){
