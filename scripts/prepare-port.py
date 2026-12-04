@@ -1308,14 +1308,32 @@ gp_replace('r[2]=492;r[3]=44;','r[2]=492;r[3]=39;')
 p.write_text(s)
 
 
-# Context gesture phase 1: message long press, text-body double tap and exact reply jump.
-# Use the pinned input loop, not a second touch poller.
+# Context gesture phase 1: use a monotonic timer and tolerate touch jitter.
 p=Path("upstream/src/main.c")
 s=p.read_text()
-gp_replace('if (!tw_down) { tw_dx = tx; tw_dy = ty; tw_ly = ty; tw_moved = false; }','if (!tw_down) { tw_dx = tx; tw_dy = ty; tw_ly = ty; tw_moved = false; vf_hold_at=sceKernelGetProcessTimeWide(); vf_hold_done=0; }')
-gp_replace('                if (down) {\n                    if (!tw_down) { tw_dx', '                static uint64_t vf_hold_at; static int vf_hold_done;\n                if (down) {\n                    if (!tw_down) { tw_dx')
-gp_replace('                        if (tw_moved) {\n                            int ddy = ty - tw_ly;', '                        if(!tw_moved&&!vf_hold_done&&sceKernelGetProcessTimeWide()-vf_hold_at>=500000ull){vf_hold_done=1;if(browser_long_press(tw_dx,tw_dy))vf_hold_done=2;}\n                        if (tw_moved&&vf_hold_done!=2) {\n                            int ddy = ty - tw_ly;')
-gp_replace('} else if (tw_down && !tw_moved) {\n                    browser_touch(tw_dx, tw_dy, 0, true);','} else if (tw_down && !tw_moved && vf_hold_done!=2) {\n                    browser_touch(tw_dx, tw_dy, 0, true);')
+gp_replace('#include "ui/browser.h"','#include "ui/browser.h"\n#include "touch_gesture.h"')
+gp_replace('                SceTouchData td;\n                sceTouchPeek(SCE_TOUCH_PORT_FRONT, &td, 1);\n                bool down = td.reportNum > 0;', '                SceTouchData td={0};\n                int touch_rc=sceTouchPeek(SCE_TOUCH_PORT_FRONT, &td, 1);\n                if(touch_rc<=0)break; /* no fresh sample is not a release */\n                bool down = td.reportNum > 0;')
+gp_replace('                if (down) {\n                    if (!tw_down) { tw_dx = tx; tw_dy = ty; tw_ly = ty; tw_moved = false; }\n                    else {\n                        if (abs(tx - tw_dx) > 10 || abs(ty - tw_dy) > 10) tw_moved = true;\n                        // Scroll only on moves of 3px+; the anchor (tw_ly) advances only when we scroll.\n                        if (tw_moved) {\n                            int ddy = ty - tw_ly;\n                            if (ddy <= -3 || ddy >= 3) {\n                                browser_touch(tx, ty, ddy, false);\n                                tw_ly = ty;\n                            }\n                        }\n                    }\n                } else if (tw_down && !tw_moved) {\n                    browser_touch(tw_dx, tw_dy, 0, true);  // tap\n                }',r'''                static vf_touch_gesture hold;
+                uint64_t touch_now=clock_ms();
+                if(down){
+                    if(!tw_down){tw_dx=tx;tw_dy=ty;tw_ly=ty;tw_moved=false;vf_touch_begin(&hold,tx,ty,touch_now);}
+                    else if(!tw_moved&&!hold.opened){
+                        if(vf_touch_move(&hold,tx,ty)){tw_moved=true;}
+                        else if(vf_touch_due(&hold,touch_now)){
+                            hold.next_attempt=touch_now+100;
+                            if(browser_long_press(hold.x,hold.y)){hold.opened=1;console_logf("[touch] long press opened ms=%u",(unsigned)(touch_now-hold.started));}
+                        }
+                    }
+                    if(tw_moved&&!hold.opened){int ddy=ty-tw_ly;if(ddy<=-3||ddy>=3){browser_touch(tx,ty,ddy,false);tw_ly=ty;}}
+                }else if(tw_down&&!tw_moved){
+                    if(!hold.opened&&vf_touch_elapsed(&hold,touch_now)>=VF_TOUCH_HOLD_MS){
+                        hold.opened=browser_long_press(hold.x,hold.y);
+                        console_logf("[touch] release hold ms=%u opened=%d",(unsigned)vf_touch_elapsed(&hold,touch_now),hold.opened);
+                    }
+                    if(!hold.opened)browser_touch(tw_dx,tw_dy,0,true);
+                }else if(tw_down&&tw_moved&&vf_touch_elapsed(&hold,touch_now)>=VF_TOUCH_HOLD_MS&&!hold.opened){
+                    console_logf("[touch] hold cancelled by drag ms=%u",(unsigned)vf_touch_elapsed(&hold,touch_now));
+                }''')
 p.write_text(s)
 p=Path("upstream/src/ui/browser.h")
 p.write_text(p.read_text()+'\nbool browser_long_press(int x,int y);\n')
@@ -1338,9 +1356,9 @@ bool browser_long_press(int x,int y){
     char incoming[24];if(voice_incoming(incoming)||browser_video_modal_active()||audio_player_visible()||s_menu||vf_server_menu||vf_social_mode||vf_p2p_prompt||s_call_panel||s_pad_options||s_prof_open||s_lightbox_open||s_compose_active||s_attach_open||s_settings_open||s_discover_open||s_search_open||s_friends_open||s_confirm_open||s_forward_open||s_mention_open||s_pins_open||s_inbox_mode||s_addserver_open)return false;
     vf_like_mid[0]=0;
     if(x<RAIL_W&&y>=74&&y<SCREEN_H-112){for(int slot=0;slot<rail_n;slot++){int cy=RAIL_G0+slot*RAIL_PITCH-s_rail_scroll;if(cy>=76&&cy<=SCREEN_H-112&&y>cy-28&&y<cy+28&&rail_items[slot].gi>=0){return vf_server_open_context(rail_items[slot].gi);}}return false;}
-    if(!s_have_open||x<g_msg_x||y<=TOPBAR_H||y>=CHAT_BOTTOM)return false;
+    if(!s_have_open||x<g_msg_x||x>=SCREEN_W-s_member_w||y<TOPBAR_H||y>=CHAT_BOTTOM)return false;
     for(int i=0;i<s_nmhit;i++){msg_hit *hb=&s_mhit[i];if(y<hb->y0||y>=hb->y1)continue;
-        snprintf(s_act_msg,sizeof s_act_msg,"%s",hb->id);s_act_own=hb->own;s_menu=1;s_menu_sel=0;s_menu_x=x;s_menu_y=y;return true;}
+        snprintf(s_act_msg,sizeof s_act_msg,"%s",hb->id);s_act_own=hb->own;s_menu=1;s_menu_sel=0;s_menu_x=x;s_menu_y=y;console_logf("[touch] message context opened");return true;}
     return false;
 }
 void browser_touch(int x, int y, int dy, bool tap)
