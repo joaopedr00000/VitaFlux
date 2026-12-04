@@ -8,5 +8,10 @@ int main(void){
  json_t *j=json_pack("{s:s,s:I,s:s}","t","offer","g",(json_int_t)123,"sdp",s);assert(vf_mesh_signal_ok(j));json_decref(j);
  j=json_pack("{s:s,s:i,s:n}","t","ice","g",1,"c");assert(vf_mesh_signal_ok(j));json_decref(j);
  j=json_pack("{s:s,s:i}","t","offer","g",0);assert(!vf_mesh_signal_ok(j));json_decref(j);
+ assert(vf_mesh_new_generation(0,1,100,101));
+ assert(!vf_mesh_new_generation(0,1,101,100));
+ assert(!vf_mesh_new_generation(0,1,101,101));
+ assert(!vf_mesh_new_generation(1,1,100,101));
+ assert(!vf_mesh_new_generation(0,0,0,101));
  return 0;
 }
