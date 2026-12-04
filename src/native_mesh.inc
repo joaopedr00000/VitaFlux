@@ -57,7 +57,7 @@ static void mesh_description(int pc,const char *sdp,const char *type,void *ptr){
  size_t n=strlen(sdp);if(n>=VF_MESH_SDP_MAX||!n||(strcmp(type,"offer")&&strcmp(type,"answer"))){SAVE(&c->overflow,1);return;}
  event e={.field=!strcmp(type,"offer")?1:2};e.sdp=malloc(n+1);if(!e.sdp){SAVE(&c->overflow,1);return;}memcpy(e.sdp,sdp,n+1);if(!push(c,&e))clear_event(&e);
 }
-int vf_native_mesh_run(const vf_mesh_io *io,const char *self,const char *peer,const char *uid,json_t *ice){
+static int vf_native_mesh_run_once(const vf_mesh_io *io,const char *self,const char *peer,const char *uid,json_t *ice,json_t **pending){
  if(!io||!vf_mesh_conn_ok(self)||!vf_mesh_conn_ok(peer)||!vf_id(uid)||quarantined)return quarantined?-9:-1;
  call *c=calloc(1,sizeof *c);if(!c)return -1;
  int tr[4]={-1,-1,-1,-1},result=-6,offer=vf_mesh_offerer(self,peer),remote=0,requested=0;
@@ -85,16 +85,24 @@ int vf_native_mesh_run(const vf_mesh_io *io,const char *self,const char *peer,co
  if(offer){
   vf_mesh_line lines[4]={{"0",111,0},{"1",102,2},{"2",102,2},{"3",111,0}};memcpy(negotiated,lines,sizeof negotiated);
   uint64_t seed=0;if(!rng(&seed,sizeof seed))goto cleanup;gen=(json_int_t)((seed&UINT64_C(0x1fffffffffffff))|1u);if(!mesh_add(c,lines,1,tr,uid)||rtcSetLocalDescription(c->pc[0],"offer")<0)goto cleanup;
- }else if(!mesh_send(io,json_pack("{s:s,s:i}","t","need-offer","g",0)))goto cleanup;
+ }else if(!*pending&&!mesh_send(io,json_pack("{s:s,s:i}","t","need-offer","g",0)))goto cleanup;
  if(!mesh_send(io,mesh_track_info(self,1,0,version)))goto cleanup;
  while(io->alive(io->opaque)&&!LOAD(&c->overflow)){
   if(!c->media&&now()>deadline){result=-3;break;}
   int st=LOAD(&c->st[0]);if(st==RTC_FAILED||st==RTC_CLOSED||(c->media&&st==RTC_DISCONNECTED)){result=-4;break;}
   json_t *j;unsigned steps=0;
-  while(steps++<VF_MESH_QUEUE&&(j=io->recv(io->opaque))!=NULL){
+  while(steps++<VF_MESH_QUEUE){
+   if(*pending){j=*pending;*pending=NULL;}else j=io->recv(io->opaque);
+   if(!j)break;
    int ok=1;const char *t=json_string_value(json_object_get(j,"t"));json_int_t g=json_integer_value(json_object_get(j,"g"));
    if(!vf_mesh_signal_ok(j)){json_decref(j);continue;}
    console_logf("[p2p] signal rx type=%d",mesh_kind(j));
+   if(!strcmp(t,"offer")&&vf_mesh_new_generation(offer,remote,gen,g)){
+    /* The web peer has replaced its transport. Preserve its offer and
+     * queued signals while fully releasing the old Vita RTC session. */
+    console_logf("[p2p] newer offer generation media=%d",c->media);
+    *pending=j;result=-11;break;
+   }
    if(!strcmp(t,"offer")&&!offer&&!remote&&g>0){
     vf_mesh_line lines[4];const char *sdp=json_string_value(json_object_get(j,"sdp"));
     /* Only the exact four sections, with Opus and compatible video placeholder
@@ -112,6 +120,7 @@ int vf_native_mesh_run(const vf_mesh_io *io,const char *self,const char *peer,co
      if(cand&&*cand&&mid){
       if(remote&&g==gen){int rc=rtcAddRemoteCandidate(c->pc[0],cand,mid);ice_received++;console_logf("[p2p] candidate apply rc=%d",rc);}
       else if(!remote&&c->remote_count<EVENT_MAX){event *e=&c->remote_q[c->remote_count++];remote_ice_gen[c->remote_count-1]=g;snprintf(e->cand,sizeof e->cand,"%s",cand);snprintf(e->mid,sizeof e->mid,"%s",mid);}
+      else if(remote&&g!=gen)console_logf("[p2p] ICE generation mismatch newer=%d",g>gen);
      }
     }
    }else if(!strcmp(t,"need-offer")&&offer&&!remote&&!json_is_true(json_object_get(j,"restart"))){
@@ -138,6 +147,7 @@ int vf_native_mesh_run(const vf_mesh_io *io,const char *self,const char *peer,co
    }
    json_decref(j);if(!ok){SAVE(&c->overflow,1);break;}
   }
+  if(*pending)break;
   if(remote&&c->remote_count){for(int k=0;k<c->remote_count;k++){event *e=&c->remote_q[k];if(remote_ice_gen[k]==gen){int rc=rtcAddRemoteCandidate(c->pc[0],e->cand,e->mid);ice_received++;console_logf("[p2p] candidate apply rc=%d",rc);}}c->remote_count=0;}
   event e;steps=0;
   while(steps++<EVENT_MAX&&pop(c,&e)){
@@ -209,4 +219,16 @@ cleanup:
  if(done<0){quarantined=1;return -9;}
  for(unsigned i=0;i<c->nsp;i++)if(c->sp[i].dec)opus_decoder_destroy(c->sp[i].dec);
  event e;while(pop(c,&e))clear_event(&e);sceKernelDeleteMutex(c->mux);vf_clear(c,sizeof *c);free(c);return result;
+}
+
+/* Bound transport replacement; retain consent and authenticated peer checks
+ * in the gateway worker. A fresh RTC object must never reuse old ICE state. */
+int vf_native_mesh_run(const vf_mesh_io *io,const char *self,const char *peer,const char *uid,json_t *ice){
+ json_t *pending=NULL;int result=-1;
+ for(unsigned attempt=0;attempt<3;attempt++){
+  result=vf_native_mesh_run_once(io,self,peer,uid,ice,&pending);
+  if(result!=-11||!pending||!io->alive(io->opaque))break;
+ }
+ if(pending)json_decref(pending);
+ return result==-11?-3:result;
 }
