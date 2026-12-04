@@ -6,16 +6,16 @@
  * Official schema: SyncedPreferences.favorites=40, FavoritesState.channels=1.
  * Reject malformed/ambiguous messages; no write on parse failure. */
 typedef struct {size_t start,end,body,len;unsigned field,wire;uint64_t value;} vf_pb_field;
-static inline int vf_pb_var(const unsigned char *b,size_t n,size_t *at,uint64_t *out){
+static inline int vf_fav_pb_var(const unsigned char *b,size_t n,size_t *at,uint64_t *out){
  uint64_t v=0;for(unsigned i=0;i<10;i++){if(*at>=n)return 0;unsigned char x=b[(*at)++];if(i==9&&(x&0xfe))return 0;v|=(uint64_t)(x&127)<<(7*i);if(!(x&128)){*out=v;return 1;}}return 0;
 }
 static inline int vf_pb_next(const unsigned char *b,size_t n,size_t *at,vf_pb_field *f){
  if(*at==n)return 0;
- memset(f,0,sizeof *f);f->start=*at;uint64_t k=0,v=0;if(!vf_pb_var(b,n,at,&k)||!(k>>3)||(k>>3)>0x1fffffff)return -1;
+ memset(f,0,sizeof *f);f->start=*at;uint64_t k=0,v=0;if(!vf_fav_pb_var(b,n,at,&k)||!(k>>3)||(k>>3)>0x1fffffff)return -1;
  f->field=(unsigned)(k>>3);f->wire=(unsigned)(k&7);f->body=*at;
- switch(f->wire){case 0:if(!vf_pb_var(b,n,at,&f->value))return -1;break;
+ switch(f->wire){case 0:if(!vf_fav_pb_var(b,n,at,&f->value))return -1;break;
  case 1:if(n-*at<8)return -1;*at+=8;break;
- case 2:if(!vf_pb_var(b,n,at,&v)||v>n-*at)return -1;f->body=*at;f->len=(size_t)v;*at+=(size_t)v;break;
+ case 2:if(!vf_fav_pb_var(b,n,at,&v)||v>n-*at)return -1;f->body=*at;f->len=(size_t)v;*at+=(size_t)v;break;
  case 5:if(n-*at<4)return -1;*at+=4;break;
  default:return -1;}
  f->end=*at;return 1;
