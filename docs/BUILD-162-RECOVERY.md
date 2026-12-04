@@ -204,3 +204,6 @@ Host tests passed; actual src/main.c compiled and linker/SELF/VPK generation com
 
 ### Build #170 — confirmed script corruption
 Run 47379641456 passed host tests and linked the VitaFlux executable, but failed in the new post-link shell check. Inspection of scripts/build-vita.sh confirmed duplicated script tails inside the two grep regular expressions (replacement-string handling of dollar/apostrophe). Reconstructed the tail from scratch, preserving the active-main undefined reference, linked definition, original RTC symbol validation, relocation output and VPK build. CI now checks shell syntax before compilation. No changes to runtime gesture code or other features.
+
+### Build #172 hardware success — friend context ID correction
+Owner confirmed long press now works on physical Vita. Reported incorrect Copy channel ID in friends context. Direct one-to-one DM rows now display Copy user ID and copy recipient_id, not conversation id; server channels and group DMs retain Copy channel ID. Existing dedicated Friends screen retains user ID; home right-hand friends list now opens the user context using the same online/offline ordering and scroll offsets as draw_friends_panel. Missing recipient IDs reject rather than copying an unrelated identifier. No touch timing or voice changes. Verify all three targets on hardware.
