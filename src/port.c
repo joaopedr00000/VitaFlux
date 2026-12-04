@@ -1578,6 +1578,25 @@ int vf_saved_list(const char *before,vf_saved_row *rows,int cap){
  }
  json_decref(j);return n;
 }
+/* Query once per menu opening; do not infer absence from a short page.
+ * Official saved-message pagination uses the message snowflake as before. */
+int vf_saved_contains(const char *cid,const char *mid){
+ if(!vf_id(cid)||!vf_id(mid))return -1;
+ char before[24]="";for(unsigned page=0;page<16;page++){
+  char path[128];snprintf(path,sizeof path,"/v1/users/@me/saved-messages?limit=100%s%s",before[0]?"&before=":"",before);
+  int rc=0;json_t *j=call("GET",path,NULL,&rc);
+  if(rc!=200||!json_is_array(j)||json_array_size(j)>100){if(j)json_decref(j);return -1;}
+  if(!json_array_size(j)){json_decref(j);return 0;}
+  char oldest[24]="";size_t i;json_t *v;json_array_foreach(j,i,v){
+   const char *id=str(v,"message_id"),*ch=str(v,"channel_id");
+   if(!vf_id(id)||!vf_id(ch)||(before[0]&&idcmp(id,before)>=0)){json_decref(j);return -1;}
+   if(!strcmp(id,mid)){int found=!strcmp(cid,ch);json_decref(j);return found?1:-1;}
+   if(!oldest[0]||idcmp(id,oldest)<0)cp(oldest,24,id);
+  }
+  json_decref(j);if(!oldest[0])return -1;if(idcmp(oldest,mid)<0)return 0;cp(before,24,oldest);
+ }
+ return -1;
+}
 int vf_saved_change(const char *cid,const char *mid,int save){
  if(!vf_id(mid)||(save&&!vf_id(cid)))return -1;
  if(save)return owned_body("POST","/v1/users/@me/saved-messages",json_pack("{s:s,s:s}","channel_id",cid,"message_id",mid));
