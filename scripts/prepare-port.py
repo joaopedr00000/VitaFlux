@@ -1023,7 +1023,7 @@ static void vf_p2p_ask(const char *cid,int outgoing){
 }
 static void vf_p2p_choose(int choice){
     vf_p2p_prompt=0;if(choice==0)return;
-    if(!vf_p2p_outgoing){char current[24];if(!voice_incoming(current)||strcmp(current,vf_p2p_cid)){set_toast(TR("Call no longer incoming","A chamada não está mais disponível"));return;}}
+    if(!vf_p2p_outgoing){int state=vf_dm_call_state(vf_p2p_cid);if((state!=1&&state!=2)||!vf_incoming_p2p(vf_p2p_cid)){set_toast(TR("Call no longer available","A chamada não está mais disponível"));return;}}
     if(choice==1&&!vf_p2p_outgoing)return;
     int rc=choice==2?vf_voice_private_p2p(vf_p2p_cid,vf_p2p_outgoing):voice_join_private(vf_p2p_cid,s_token,s_cacert);
     if(rc<0)set_toast(TR("Could not queue call. Try again.","Não foi possível solicitar a chamada. Tente novamente."));
@@ -1031,7 +1031,7 @@ static void vf_p2p_choose(int choice){
 }
 static void vf_p2p_draw(void){
     ui_rect(0,0,SCREEN_W,SCREEN_H,RGBA8(12,12,15,255));
-    ui_text_bold_clip(32,28,FS_TITLE,COL_TEXT_BRIGHT,vf_p2p_outgoing?TR("Start in P2P mode?","Iniciar no modo P2P?"):TR("Accept P2P call?","Atender chamada P2P?"),860);
+    ui_text_bold_clip(32,28,FS_TITLE,COL_TEXT_BRIGHT,vf_p2p_outgoing?TR("Start in P2P mode?","Iniciar no modo P2P?"):(vf_dm_call_state(vf_p2p_cid)==2?TR("Join P2P call?","Entrar na chamada P2P?"):TR("Accept P2P call?","Atender chamada P2P?")),860);
     ui_text_clip(902,28,FS_TITLE,COL_TEXT_MUTED,"X",40);
     ui_text_wrapped(32,88,FS_BODY,COL_TEXT_BRIGHT,TR("Audio and video travel directly between participants.","O áudio e o vídeo trafegam diretamente entre os participantes."),896,26);
     const char *rows[]={
@@ -1135,7 +1135,7 @@ static void draw_call_compact(int x,int w){
     memset(s_call_compact_buttons,0,sizeof s_call_compact_buttons);
     memset(vf_compact_hit,0,sizeof vf_compact_hit);memset(vf_compact_user,0,sizeof vf_compact_user);
     ui_rect(x,y,w,CALL_COMPACT_H,RGBA8(15,15,18,255));
-    const char *status=state==1?(vf_incoming_p2p(s_open_ch.id)?TR("Incoming P2P call","Chamada P2P recebida"):TR("Incoming call","Chamada recebida")):state==2?TR("Call in progress","Chamada em andamento"):voice_outgoing_waiting()?TR("Calling...","Chamando..."):voice_media_ready()?TR("Voice connected","Chamada conectada"):voice_status();
+    const char *status=state==1?(vf_incoming_p2p(s_open_ch.id)?TR("Incoming P2P call","Chamada P2P recebida"):TR("Incoming call","Chamada recebida")):state==2?(vf_incoming_p2p(s_open_ch.id)?TR("P2P call in progress","Chamada P2P em andamento"):TR("Call in progress","Chamada em andamento")):voice_outgoing_waiting()?TR("Calling...","Chamando..."):voice_media_ready()?TR("Voice connected","Chamada conectada"):voice_status();
     char clock[160];if(state==3&&voice_clock_started()&&!voice_outgoing_waiting()){unsigned sec=voice_elapsed_seconds();snprintf(clock,sizeof clock,"%s | %02u:%02u",status,sec/60,sec%60);status=clock;}
     call_center_text(cx,y+4,FS_TINY,COL_TEXT_MUTED,status,w-12);
     call_tile tiles[12];int n=call_tiles(s_open_ch.id,tiles,12),shown=n>4?4:n,step=w/(shown?shown:1);
@@ -1232,7 +1232,7 @@ p=Path("upstream/src/ui/browser.c")
 s=p.read_text()
 old='else if(voice_join_private(s_open_ch.id,s_token,s_cacert)<0)'
 assert s.count(old)==2, "private call entry points changed"
-s=s.replace(old,'else if(!voice_active()&&s_open_ch.type==CH_DM&&vf_dm_call_state(s_open_ch.id)==0){vf_p2p_ask(s_open_ch.id,1);return;}\n        '+old)
+s=s.replace(old,'else if(!voice_active()&&s_open_ch.type==CH_DM&&vf_dm_call_state(s_open_ch.id)==0){vf_p2p_ask(s_open_ch.id,1);return;}\n        else if(!voice_active()&&s_open_ch.type==CH_DM&&vf_incoming_p2p(s_open_ch.id)){vf_p2p_ask(s_open_ch.id,0);return;}\n        '+old)
 p.write_text(s)
 
 # Single native incoming answer control; retain explicit P2P consent.
