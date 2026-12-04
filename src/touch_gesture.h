@@ -2,7 +2,7 @@
 #include <stdint.h>
 #define VF_TOUCH_HOLD_MS 480u
 #define VF_TOUCH_SLOP 18
-typedef struct {int x,y,opened,outside,attempted;uint64_t started,next_attempt,release_at;} vf_touch_gesture;
+typedef struct {int x,y,opened,outside,attempted,contact_id;uint64_t started,next_attempt,release_at;} vf_touch_gesture;
 static inline void vf_touch_begin(vf_touch_gesture *g,int x,int y,uint64_t now){
  *g=(vf_touch_gesture){.x=x,.y=y,.started=now,.next_attempt=now+VF_TOUCH_HOLD_MS};
 }
