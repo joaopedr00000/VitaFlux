@@ -6,6 +6,8 @@ static vf_saved_row vf_social_rows[12];
 static vf_favorite_row vf_fav_rows[128];
 static char vf_fav_gid[24];
 static int vf_fav_n;
+static int vf_bookmark_seen,vf_bookmark_state=-1;
+static char vf_bookmark_uid[24],vf_bookmark_cid[24],vf_bookmark_mid[24];
 static json_t *vf_report_data,*vf_report_steps;
 static unsigned vf_report_checks;
 static const char *vf_social_str(json_t *o,const char *k){const char *s=json_string_value(json_object_get(o,k));return s?s:"";}
@@ -18,6 +20,7 @@ static int vf_social_worker(SceSize n,void *arg){
  else if(op==5)vf_social_rc=vf_report_submit(vf_report_target_ui,vf_social_cid,vf_social_mid,vf_social_str(vf_report_data,"revision_hash"),vf_report_locale_ui,vf_report_steps);
  else if(op==6)vf_social_rc=vf_favorite_list(vf_fav_rows,128);
  else if(op==7||op==8)vf_social_rc=vf_favorite_change(vf_social_cid,vf_fav_gid,op==7);
+ else if(op==9)vf_social_rc=vf_saved_contains(vf_social_cid,vf_social_mid);
  __atomic_store_n(&vf_social_done,1,__ATOMIC_RELEASE);return sceKernelExitDeleteThread(0);
 }
 static void vf_social_start(int op){
@@ -26,15 +29,24 @@ static void vf_social_start(int op){
  if(t<0||sceKernelStartThread(t,0,NULL)<0){if(t>=0)sceKernelDeleteThread(t);vf_social_rc=-1;__atomic_store_n(&vf_social_done,1,__ATOMIC_RELEASE);}
 }
 static void vf_social_poll(void){
+ if(s_menu!=1)vf_bookmark_seen=0;
  if(!vf_social_busy||!__atomic_load_n(&vf_social_done,__ATOMIC_ACQUIRE))return;vf_social_busy=0;
  if(strcmp(vf_social_uid,store_me_id())){vf_social_clear_report();vf_social_mode=0;return;}
  int rc=vf_social_rc;
+ if(vf_social_op==9){if(vf_bookmark_seen&&!strcmp(vf_bookmark_uid,vf_social_uid)&&!strcmp(vf_bookmark_cid,vf_social_cid)&&!strcmp(vf_bookmark_mid,vf_social_mid))vf_bookmark_state=rc;return;}
  if(vf_social_op==1){vf_social_n=rc>=0?rc:0;vf_social_more=rc==12;vf_social_sel=vf_social_scroll=0;if(rc<0)set_toast(TR("Could not load saved messages","Não foi possível carregar mensagens salvas"));}
  else if(vf_social_op==2||vf_social_op==3){set_toast(rc==204?TR("Saved messages updated","Mensagens salvas atualizadas"):TR("Bookmark request failed","Falha ao alterar favorito"));if(vf_social_mode==1)vf_social_start(1);}
  else if(vf_social_op==4){if(!vf_report_data||rc!=200){snprintf(vf_social_note,sizeof vf_social_note,"%s",TR("Report form unavailable","Formulário de denúncia indisponível"));vf_social_mode=3;}else{const char *id=vf_social_str(vf_report_data,"start_screen_id");snprintf(vf_report_screen,sizeof vf_report_screen,"%s",id);vf_report_steps=json_array();vf_social_sel=vf_social_scroll=0;}}
  else if(vf_social_op==6){vf_fav_n=rc>=0?rc:0;vf_social_sel=vf_social_scroll=0;if(rc<0)set_toast(TR("Could not load favorite channels","Não foi possível carregar canais favoritos"));for(int i=1;i<vf_fav_n;i++){vf_favorite_row row=vf_fav_rows[i];int j=i;while(j>0&&vf_fav_rows[j-1].position>row.position){vf_fav_rows[j]=vf_fav_rows[j-1];j--;}vf_fav_rows[j]=row;}}
  else if(vf_social_op==7||vf_social_op==8){set_toast(rc==200||rc==204?TR("Favorites synced","Favoritos sincronizados"):rc==409?TR("Settings changed on another device; try again","Configurações alteradas em outro dispositivo; tente novamente"):TR("Could not change favorites","Não foi possível alterar favoritos"));vf_social_start(6);}
  else if(vf_social_op==5){snprintf(vf_social_note,sizeof vf_social_note,"%s",rc==200?TR("Report submitted","Denúncia enviada"):rc==409?TR("Report changed or already submitted. Reopen to retry.","Formulário alterado ou denúncia duplicada. Reabra para tentar novamente."):TR("Report not submitted","Denúncia não enviada"));vf_social_mode=3;vf_social_clear_report();}
+}
+static int vf_bookmark_menu(const char *cid,const char *mid){
+ const char *uid=store_me_id();if(!uid||!*uid||!cid||!*cid||!mid||!*mid)return -1;
+ if(vf_bookmark_seen&&!strcmp(uid,vf_bookmark_uid)&&!strcmp(cid,vf_bookmark_cid)&&!strcmp(mid,vf_bookmark_mid))return vf_bookmark_state;
+ if(vf_social_busy)return -2;
+ vf_bookmark_seen=1;vf_bookmark_state=-2;snprintf(vf_bookmark_uid,24,"%s",uid);snprintf(vf_bookmark_cid,24,"%s",cid);snprintf(vf_bookmark_mid,24,"%s",mid);
+ snprintf(vf_social_uid,24,"%s",uid);snprintf(vf_social_cid,24,"%s",cid);snprintf(vf_social_mid,24,"%s",mid);vf_social_start(9);return -2;
 }
 static void vf_social_open(void){
  vf_social_poll();if(vf_social_busy)return;vf_social_clear_report();snprintf(vf_social_uid,24,"%s",store_me_id());vf_social_mode=1;vf_social_n=0;vf_social_before[0]=0;vf_social_start(1);
