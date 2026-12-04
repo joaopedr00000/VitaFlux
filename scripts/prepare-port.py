@@ -1425,3 +1425,49 @@ gp_replace('||s_menu||vf_server_menu||vf_social_mode','||s_menu||vf_voice_previe
 gp_replace('void vf_browser_refresh(void){if(s_have_open){channel c=s_open_ch;open_channel(&c);}','void vf_browser_refresh(void){if(s_have_open){channel c=s_open_ch;vf_voice_chat_open=c.type==CH_VOICE;open_channel(&c);vf_voice_chat_open=0;}')
 gp_replace('    open_channel(&pc);\n}', '    vf_voice_chat_open=pc.type==CH_VOICE;open_channel(&pc);vf_voice_chat_open=0;\n}')
 p.write_text(s)
+
+
+# Official slowmode: query on channel switch and periodically, never on draw.
+p=Path("upstream/src/ui/browser.c")
+s=p.read_text()
+gp_replace('static int submit_message(const char *text)\n{',r'''static int vf_slow_busy,vf_slow_done,vf_slow_rc,vf_slow_sec,vf_slow_retry,vf_slow_bypass,vf_slow_active,vf_slow_known;
+static char vf_slow_cid[24],vf_slow_uid[24],vf_slow_job_cid[24],vf_slow_job_uid[24];
+static long long vf_slow_until,vf_slow_poll_at;
+static int vf_slow_worker(SceSize n,void *arg){
+    (void)n;(void)arg;
+    vf_slow_rc=vf_slowmode_state(vf_slow_job_cid,&vf_slow_sec,&vf_slow_retry,&vf_slow_bypass);
+    __atomic_store_n(&vf_slow_done,1,__ATOMIC_RELEASE);return sceKernelExitDeleteThread(0);
+}
+static void vf_slow_pump(void){
+    const char *cid=s_have_open&&s_open_gid[0]?s_open_ch.id:"";const char *uid=store_me_id();if(!uid)uid="";
+    long long t=now_ms();
+    if(strcmp(cid,vf_slow_cid)||strcmp(uid,vf_slow_uid)){snprintf(vf_slow_cid,24,"%s",cid);snprintf(vf_slow_uid,24,"%s",uid);vf_slow_active=vf_slow_known=0;vf_slow_until=vf_slow_poll_at=0;}
+    if(vf_slow_busy&&__atomic_load_n(&vf_slow_done,__ATOMIC_ACQUIRE)){
+        vf_slow_busy=0;
+        if(!strcmp(vf_slow_cid,vf_slow_job_cid)&&!strcmp(vf_slow_uid,vf_slow_job_uid)){
+            if(vf_slow_rc==0){vf_slow_known=1;vf_slow_active=vf_slow_sec;vf_slow_until=t+vf_slow_retry;}
+            else{vf_slow_known=0;vf_slow_active=0;vf_slow_until=0;}
+        }
+    }
+    if(!*cid||!*uid||vf_slow_busy||t<vf_slow_poll_at)return;
+    vf_slow_poll_at=t+15000;snprintf(vf_slow_job_cid,24,"%s",cid);snprintf(vf_slow_job_uid,24,"%s",uid);
+    SceUID th=sceKernelCreateThread("vf_slowmode",vf_slow_worker,0x65,0x40000,0,SCE_KERNEL_CPU_MASK_USER_1,NULL);
+    if(th<0)return;vf_slow_busy=1;__atomic_store_n(&vf_slow_done,0,__ATOMIC_RELEASE);
+    if(sceKernelStartThread(th,0,NULL)<0){sceKernelDeleteThread(th);vf_slow_busy=0;}
+}
+static int vf_slow_remaining(void){
+    long long t=now_ms();return vf_slow_known&&vf_slow_until>t?(int)((vf_slow_until-t+999)/1000):0;
+}
+static int submit_message(const char *text)
+{
+    if(!strcmp(s_compose_cid,vf_slow_cid)&&!strcmp(vf_slow_uid,store_me_id())&&vf_slow_remaining()){set_toast(TR("Slow mode: wait before sending","Modo lento: aguarde para enviar"));return 0;}''')
+gp_replace('    vf_social_poll();vf_social_typing_pump();vf_voice_preview_pump();','    vf_social_poll();vf_social_typing_pump();vf_voice_preview_pump();vf_slow_pump();')
+gp_replace('        int rc=__atomic_load_n(&s_send_result,__ATOMIC_RELAXED);','        int rc=__atomic_load_n(&s_send_result,__ATOMIC_RELAXED);vf_slow_poll_at=0;')
+gp_replace('    ui_rect(g_msg_x,COMPOSE_TOP,msg_w,COMPOSE_H,COL_CHAT);',r'''    if(vf_slow_known&&vf_slow_active&&s_have_open&&!strcmp(vf_slow_cid,s_open_ch.id)){
+        char slow[96];int remain=vf_slow_remaining();if(remain)snprintf(slow,sizeof slow,TR("Slow mode enabled · %ds","Modo lento ativado · %ds"),remain);
+        else snprintf(slow,sizeof slow,"%s",TR("Slow mode enabled","Modo lento ativado"));
+        int width=ui_text_w(FS_TINY,slow);int x=g_msg_x+msg_w-width-28;if(x<g_msg_x+20)x=g_msg_x+20;
+        ui_rect(x-20,CHAT_BOTTOM,msg_w-(x-g_msg_x)+20,28,COL_CHAT);ui_text_clip(x,CHAT_BOTTOM+3,FS_TINY,COL_TEXT_MUTED,slow,g_msg_x+msg_w-x-6);
+    }
+    ui_rect(g_msg_x,COMPOSE_TOP,msg_w,COMPOSE_H,COL_CHAT);''')
+p.write_text(s)
