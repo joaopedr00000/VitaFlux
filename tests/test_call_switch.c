@@ -10,5 +10,18 @@ int main(void){
  assert(!vf_switch_take(&s,1,0,&out));
  assert(vf_switch_queue(&s,&a));vf_switch_cancel(&s);assert(!vf_switch_take(&s,1,0,&out));
  assert(vf_switch_queue(&s,&a));vf_switch_cleanup_failed(&s);assert(!s.pending&&s.blocked&&!vf_switch_queue(&s,&b));
- puts("call switch queue: PASS");return 0;
+ assert(!vf_call_should_ring(1,1,0));
+ assert(!vf_call_should_ring(0,1,1));
+ assert(vf_call_should_ring(0,1,0));
+ assert(!vf_call_should_ring(0,0,0));
+ assert(vf_call_card(0,1,1,0,0)==2);
+ assert(vf_call_card(0,0,1,1,1)==2);
+ assert(vf_call_card(0,0,1,0,1)==1);
+ assert(vf_call_card(1,1,1,0,1)==3);
+ assert(!vf_call_ring_event(1,1,1,0,0));
+ assert(!vf_call_ring_event(0,0,1,0,0));
+ assert(!vf_call_ring_event(0,1,1,1,0));
+ assert(!vf_call_ring_event(0,1,1,0,1));
+ assert(vf_call_ring_event(0,1,1,0,0));
+ puts("call switch queue and invitation policy: PASS");return 0;
 }

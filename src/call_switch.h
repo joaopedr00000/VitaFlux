@@ -11,4 +11,11 @@ static inline int vf_switch_take(vf_call_switch *s,int idle,int worker_busy,vf_c
  if(!s->pending||s->blocked||!idle||worker_busy)return 0;
  *out=s->next;vf_switch_cancel(s);return 1;
 }
+static inline int vf_call_should_ring(int guild,int outgoing,int existing){return !guild&&outgoing&&!existing;}
+static inline int vf_call_card(int active,int consent,int ringing,int ignored,int existing){
+ return active?3:consent?2:ringing&&!ignored?1:existing?2:0;
+}
+static inline int vf_call_ring_event(int guild,int has_list,int ringing,int active,int ignored){
+ return !guild&&has_list&&ringing&&!active&&!ignored;
+}
 #endif
