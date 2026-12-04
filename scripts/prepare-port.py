@@ -1306,3 +1306,55 @@ gp_replace('    // Block / Unblock button (bottom-left), unless this is us.','''
 # Nine/ten options fit in the 544-pixel screen.
 gp_replace('r[2]=492;r[3]=44;','r[2]=492;r[3]=39;')
 p.write_text(s)
+
+
+# Context gesture phase 1: message long press, text-body double tap and exact reply jump.
+# Use the pinned input loop, not a second touch poller.
+p=Path("upstream/src/main.c")
+s=p.read_text()
+gp_replace('if (!tw_down) { tw_dx = tx; tw_dy = ty; tw_ly = ty; tw_moved = false; }','if (!tw_down) { tw_dx = tx; tw_dy = ty; tw_ly = ty; tw_moved = false; vf_hold_at=sceKernelGetProcessTimeWide(); vf_hold_done=0; }')
+gp_replace('                if (down) {\n                    if (!tw_down) { tw_dx', '                static uint64_t vf_hold_at; static int vf_hold_done;\n                if (down) {\n                    if (!tw_down) { tw_dx')
+gp_replace('                        if (tw_moved) {\n                            int ddy = ty - tw_ly;', '                        if(!tw_moved&&!vf_hold_done&&sceKernelGetProcessTimeWide()-vf_hold_at>=500000ull){vf_hold_done=1;if(browser_long_press(tw_dx,tw_dy))vf_hold_done=2;}\n                        if (tw_moved&&vf_hold_done!=2) {\n                            int ddy = ty - tw_ly;')
+gp_replace('} else if (tw_down && !tw_moved) {\n                    browser_touch(tw_dx, tw_dy, 0, true);','} else if (tw_down && !tw_moved && vf_hold_done!=2) {\n                    browser_touch(tw_dx, tw_dy, 0, true);')
+p.write_text(s)
+p=Path("upstream/src/ui/browser.h")
+p.write_text(p.read_text()+'\nbool browser_long_press(int x,int y);\n')
+p=Path("upstream/src/ui/browser.c")
+s=p.read_text()
+# Preserve all modal-specific controls. Scope phase 1 gestures to message pane and server rail.
+gp_replace('void browser_touch(int x, int y, int dy, bool tap)\n{',r'''static char vf_like_cid[24],vf_like_mid[24];
+static long long vf_like_at;
+static void vf_message_tap(const char *mid){
+    long long t=now_ms();const char *cid=s_have_open?s_open_ch.id:"";
+    int dbl=!strcmp(vf_like_cid,cid)&&!strcmp(vf_like_mid,mid)&&t>=vf_like_at&&t-vf_like_at<=350;
+    snprintf(vf_like_cid,24,"%s",cid);snprintf(vf_like_mid,24,"%s",mid);vf_like_at=t;
+    if(!dbl)return;vf_like_mid[0]=0;
+    const char *heart="\xe2\x9d\xa4\xef\xb8\x8f";int had=0,found=0,n=0;
+    store_lock();message *ms=store_messages(&n);
+    for(int i=0;i<n;i++)if(!strcmp(ms[i].id,mid)){found=1;for(int j=0;j<ms[i].reaction_count;j++){reaction *r=&ms[i].reactions[j];if(!r->emoji_id[0]&&(!strcmp(r->name,heart)||!strcmp(r->name,"\xe2\x9d\xa4"))&&r->me)had=1;}break;}
+    store_unlock();if(found&&!had)toggle_reaction(mid,heart,false);
+}
+bool browser_long_press(int x,int y){
+    char incoming[24];if(voice_incoming(incoming)||browser_video_modal_active()||audio_player_visible()||s_menu||vf_server_menu||vf_social_mode||vf_p2p_prompt||s_call_panel||s_pad_options||s_prof_open||s_lightbox_open||s_compose_active||s_attach_open||s_settings_open||s_discover_open||s_search_open||s_friends_open||s_confirm_open||s_forward_open||s_mention_open||s_pins_open||s_inbox_mode||s_addserver_open)return false;
+    vf_like_mid[0]=0;
+    if(x<RAIL_W&&y>=74&&y<SCREEN_H-112){for(int slot=0;slot<rail_n;slot++){int cy=RAIL_G0+slot*RAIL_PITCH-s_rail_scroll;if(cy>=76&&cy<=SCREEN_H-112&&y>cy-28&&y<cy+28&&rail_items[slot].gi>=0){return vf_server_open_context(rail_items[slot].gi);}}return false;}
+    if(!s_have_open||x<g_msg_x||y<=TOPBAR_H||y>=CHAT_BOTTOM)return false;
+    for(int i=0;i<s_nmhit;i++){msg_hit *hb=&s_mhit[i];if(y<hb->y0||y>=hb->y1)continue;
+        snprintf(s_act_msg,sizeof s_act_msg,"%s",hb->id);s_act_own=hb->own;s_menu=1;s_menu_sel=0;s_menu_x=x;s_menu_y=y;return true;}
+    return false;
+}
+void browser_touch(int x, int y, int dy, bool tap)
+{''')
+gp_replace('if(vf_server_double(gi))return;\n                        if (s_guild != gi)', 'if (s_guild != gi)')
+gp_replace('                    snprintf(s_act_msg, sizeof(s_act_msg), "%s", hb->id);\n                    s_act_own = hb->own;\n                    s_menu = 1; s_menu_sel = 0; s_menu_x = x; s_menu_y = y;', '                    vf_message_tap(hb->id);')
+gp_replace('    // Modal while composing: the inline keyboard owns input;', '    if(!tap)vf_like_mid[0]=0;\n    // Modal while composing: the inline keyboard owns input;')
+# Fix menu clipping and add a simple dim/focus overlay, no extra framebuffer.
+gp_replace('int w = 340, rowh = 30, h = n * rowh + 12;', 'int w = 340, rowh = 30; if(n>0&&n*rowh+12>SCREEN_H-TOPBAR_H-12)rowh=(SCREEN_H-TOPBAR_H-24)/n;int h=n*rowh+12;')
+gp_replace('        ui_rect(x + 3, yy + 4, w, h, RGBA8(0,0,0,0x60));  // shadow','        ui_rect(0,0,SCREEN_W,SCREEN_H,RGBA8(0,0,0,120));\n        for(int k=0;k<s_nmhit;k++)if(!strcmp(s_mhit[k].id,s_act_msg)){int y0=s_mhit[k].y0>TOPBAR_H?s_mhit[k].y0:TOPBAR_H,y1=s_mhit[k].y1<CHAT_BOTTOM?s_mhit[k].y1:CHAT_BOTTOM;if(y1>y0){ui_rect(g_msg_x,y0,3,y1-y0,COL_BLURPLE);ui_rect(g_msg_x,y0,SCREEN_W-g_msg_x,1,COL_BLURPLE);ui_rect(g_msg_x,y1-1,SCREEN_W-g_msg_x,1,COL_BLURPLE);}break;}\n        ui_rect(x + 3, yy + 4, w, h, RGBA8(0,0,0,0x60));  // shadow')
+# Existing jump already loads around the original message. Add a one-shot highlight
+# when it is found, and explicit failure if the completed history lacks it.
+gp_replace('static char     s_pin_anchor[24];', 'static long long vf_jump_highlight_until;\nstatic char vf_jump_highlight[24];\nstatic char     s_pin_anchor[24];')
+gp_replace('if (!found) return;\n    snprintf(s_jump_to, sizeof(s_jump_to), "%s", mid);','if (!found){set_toast(TR("Message unavailable","Mensagem indisponível"));return;}\n    vf_jump_highlight[0]=0;vf_jump_highlight_until=0;\n    snprintf(s_jump_to, sizeof(s_jump_to), "%s", mid);')
+gp_replace('s_msg_scroll = above - 40; found = 1; break;\n            }\n            above += s_bh[i];\n        }\n        if (found)', 's_msg_scroll = above - 40; found = 1;if(strcmp(vf_jump_highlight,s_pin_anchor)){snprintf(vf_jump_highlight,24,"%s",s_pin_anchor);vf_jump_highlight_until=now_ms()+2200;}break;\n            }\n            above += s_bh[i];\n        }\n        if (found)')
+gp_replace('            // Gold tint + left border when the message @-mentions you.', '            if(vf_jump_highlight_until>now_ms()&&!strcmp(vf_jump_highlight,msgs[i].id)){ui_rect(g_msg_x,y-2,msg_w,block_h,RGBA8(57,48,103,255));ui_rect(g_msg_x,y-2,3,block_h,COL_BLURPLE);}\n            // Gold tint + left border when the message @-mentions you.')
+p.write_text(s)
