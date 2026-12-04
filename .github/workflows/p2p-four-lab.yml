@@ -1,0 +1,14 @@
+name: Four-person P2P protocol lab
+on:
+  push:
+    branches: [experimental/p2p-four]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  peer-isolation:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y libjansson-dev
+      - run: cc -std=c11 -Wall -Wextra -Werror -Isrc tests/test_mesh_group.c -ljansson -o /tmp/group-test && /tmp/group-test
