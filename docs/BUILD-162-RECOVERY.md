@@ -201,3 +201,6 @@ CMakeLists.txt add_executable uses src/main.c, not upstream/src/main.c. Previous
 
 ### Build #169 validation failure — run 47374766683
 Host tests passed; actual src/main.c compiled and linker/SELF/VPK generation completed. ZIP integrity passed. Validate exited 1 without shell trace after listing required entries; exact failing silent assertion cannot be proven from that log. Replace fragile host object string search with direct VitaSDK nm proof: active main object must reference browser_long_press and linked executable must define it. Keep all original VPK content/identity/checksum checks; enable shell tracing and retain symbol evidence with failure artifacts. No source gesture, voice or video changes in this increment. Next build still requires hardware test.
+
+### Build #170 — confirmed script corruption
+Run 47379641456 passed host tests and linked the VitaFlux executable, but failed in the new post-link shell check. Inspection of scripts/build-vita.sh confirmed duplicated script tails inside the two grep regular expressions (replacement-string handling of dollar/apostrophe). Reconstructed the tail from scratch, preserving the active-main undefined reference, linked definition, original RTC symbol validation, relocation output and VPK build. CI now checks shell syntax before compilation. No changes to runtime gesture code or other features.
