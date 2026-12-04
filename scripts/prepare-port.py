@@ -1315,28 +1315,33 @@ gp_replace('#include "ui/browser.h"','#include "ui/browser.h"\n#include "touch_g
 gp_replace('                SceTouchData td;\n                sceTouchPeek(SCE_TOUCH_PORT_FRONT, &td, 1);\n                bool down = td.reportNum > 0;', '                SceTouchData td={0};\n                int touch_rc=sceTouchPeek(SCE_TOUCH_PORT_FRONT, &td, 1);\n                if(touch_rc<=0)break; /* no fresh sample is not a release */\n                bool down = td.reportNum > 0;')
 gp_replace('                if (down) {\n                    if (!tw_down) { tw_dx = tx; tw_dy = ty; tw_ly = ty; tw_moved = false; }\n                    else {\n                        if (abs(tx - tw_dx) > 10 || abs(ty - tw_dy) > 10) tw_moved = true;\n                        // Scroll only on moves of 3px+; the anchor (tw_ly) advances only when we scroll.\n                        if (tw_moved) {\n                            int ddy = ty - tw_ly;\n                            if (ddy <= -3 || ddy >= 3) {\n                                browser_touch(tx, ty, ddy, false);\n                                tw_ly = ty;\n                            }\n                        }\n                    }\n                } else if (tw_down && !tw_moved) {\n                    browser_touch(tw_dx, tw_dy, 0, true);  // tap\n                }',r'''                static vf_touch_gesture hold;
                 uint64_t touch_now=clock_ms();
+                if(!tw_down)hold.release_at=0;
+                if(down)hold.release_at=0;
+                else if(tw_down&&!vf_touch_release_ready(&hold,touch_now))break;
                 if(down){
                     if(!tw_down){tw_dx=tx;tw_dy=ty;tw_ly=ty;tw_moved=false;vf_touch_begin(&hold,tx,ty,touch_now);}
                     else if(!tw_moved&&!hold.opened){
                         if(vf_touch_move(&hold,tx,ty)){tw_moved=true;}
                         else if(vf_touch_due(&hold,touch_now)){
                             hold.next_attempt=touch_now+100;
-                            if(browser_long_press(hold.x,hold.y)){hold.opened=1;console_logf("[touch] long press opened ms=%u",(unsigned)(touch_now-hold.started));}
+                            int result=browser_long_press(hold.x,hold.y);if(!hold.attempted){console_logf("[touch] hold dispatch result=%d",result);hold.attempted=1;}
+                            if(result>0){hold.opened=1;console_logf("[touch] long press opened ms=%u",(unsigned)(touch_now-hold.started));}
                         }
                     }
                     if(tw_moved&&!hold.opened){int ddy=ty-tw_ly;if(ddy<=-3||ddy>=3){browser_touch(tx,ty,ddy,false);tw_ly=ty;}}
                 }else if(tw_down&&!tw_moved){
                     if(!hold.opened&&vf_touch_elapsed(&hold,touch_now)>=VF_TOUCH_HOLD_MS){
-                        hold.opened=browser_long_press(hold.x,hold.y);
+                        hold.opened=browser_long_press(hold.x,hold.y)>0;
                         console_logf("[touch] release hold ms=%u opened=%d",(unsigned)vf_touch_elapsed(&hold,touch_now),hold.opened);
                     }
-                    if(!hold.opened)browser_touch(tw_dx,tw_dy,0,true);
+                    if(!hold.opened&&vf_touch_elapsed(&hold,touch_now)<VF_TOUCH_HOLD_MS)browser_touch(tw_dx,tw_dy,0,true);
                 }else if(tw_down&&tw_moved&&vf_touch_elapsed(&hold,touch_now)>=VF_TOUCH_HOLD_MS&&!hold.opened){
                     console_logf("[touch] hold cancelled by drag ms=%u",(unsigned)vf_touch_elapsed(&hold,touch_now));
                 }''')
+gp_replace('                SceTouchData tdw={0};\n                int touch_read=sceTouchRead(SCE_TOUCH_PORT_FRONT, &tdw, 1);\n                if (touch_read>0 && tdw.reportNum == 0) { perf_idle++;browser_ime_pump(); continue; }','                sceKernelDelayThread(8000);perf_idle++;browser_ime_pump();continue;')
 p.write_text(s)
 p=Path("upstream/src/ui/browser.h")
-p.write_text(p.read_text()+'\nbool browser_long_press(int x,int y);\n')
+p.write_text(p.read_text()+'\nint browser_long_press(int x,int y);\n')
 p=Path("upstream/src/ui/browser.c")
 s=p.read_text()
 # Preserve all modal-specific controls. Scope phase 1 gestures to message pane and server rail.
@@ -1352,14 +1357,63 @@ static void vf_message_tap(const char *mid){
     for(int i=0;i<n;i++)if(!strcmp(ms[i].id,mid)){found=1;for(int j=0;j<ms[i].reaction_count;j++){reaction *r=&ms[i].reactions[j];if(!r->emoji_id[0]&&(!strcmp(r->name,heart)||!strcmp(r->name,"\xe2\x9d\xa4"))&&r->me)had=1;}break;}
     store_unlock();if(found&&!had)toggle_reaction(mid,heart,false);
 }
-bool browser_long_press(int x,int y){
-    char incoming[24];if(voice_incoming(incoming)||browser_video_modal_active()||audio_player_visible()||s_menu||vf_server_menu||vf_social_mode||vf_p2p_prompt||s_call_panel||s_pad_options||s_prof_open||s_lightbox_open||s_compose_active||s_attach_open||s_settings_open||s_discover_open||s_search_open||s_friends_open||s_confirm_open||s_forward_open||s_mention_open||s_pins_open||s_inbox_mode||s_addserver_open)return false;
+/* Context target snapshots are independent of the selected chat. */
+static int vf_side_sel,vf_side_is_friend;
+static channel vf_side_ch;
+static char vf_side_gid[24],vf_side_uid[24];
+static void vf_side_close(void){vf_side_context=0;}
+static int vf_side_count(void){return vf_side_is_friend?2:(vf_side_ch.type==CH_DM?4:3);}
+static const char *vf_side_label(int i){
+ if(vf_side_is_friend)return i==0?TR("View profile","Ver perfil"):TR("Copy user ID","Copiar ID do usuário");
+ if(i==0)return TR("Open chat","Abrir conversa");
+ if(i==1)return TR("Copy link","Copiar link");
+ if(i==2)return TR("Copy channel ID","Copiar ID do canal");
+ return TR("View profile","Ver perfil");
+}
+static void vf_side_action(int i){
+ if(strcmp(vf_side_uid,store_me_id())){vf_side_close();return;}
+ channel ch=vf_side_ch;char gid[24];snprintf(gid,24,"%s",vf_side_gid);vf_side_close();
+ if(vf_side_is_friend){if(i==0){s_friends_open=false;open_profile(ch.recipient_id,ch.name,ch.avatar);return;}set_toast(clipboard_set_utf8(ch.recipient_id)==0?TR("Copied to clipboard.","Copiado."):TR("Nothing to copy.","Nada para copiar."));return;}
+ if(i==0){open_channel(&ch);return;}
+ if(i==3&&ch.type==CH_DM){open_profile(ch.recipient_id,ch.name,ch.avatar);return;}
+ char url[160];if(i==1)snprintf(url,sizeof url,"https://fluxer.com/channels/%s/%s",gid[0]?gid:"@me",ch.id);
+ set_toast(clipboard_set_utf8(i==1?url:ch.id)==0?TR("Copied to clipboard.","Copiado."):TR("Nothing to copy.","Nada para copiar."));
+}
+static void vf_side_input(unsigned p){
+ int n=vf_side_count();if(p&SCE_CTRL_CIRCLE){vf_side_close();return;}
+ if(p&SCE_CTRL_UP)vf_side_sel=(vf_side_sel+n-1)%n;
+ if(p&SCE_CTRL_DOWN)vf_side_sel=(vf_side_sel+1)%n;
+ if(p&SCE_CTRL_CROSS)vf_side_action(vf_side_sel);
+}
+static void vf_side_touch(int x,int y,bool tap){
+ if(!tap)return;int n=vf_side_count();if(x<230||x>=730||y<126||y>=190+n*54){vf_side_close();return;}
+ if(y>=190)vf_side_action((y-190)/54);
+}
+static void vf_side_draw(void){
+ int n=vf_side_count();ui_rect(0,0,SCREEN_W,SCREEN_H,RGBA8(0,0,0,160));ui_rounded_rect(230,126,500,64+n*54,12,COL_SIDEBAR);
+ ui_text_bold_clip(250,146,FS_HEADER,COL_TEXT_BRIGHT,vf_side_ch.name,460);
+ for(int i=0;i<n;i++){int y=190+i*54;ui_rounded_rect(242,y,476,48,8,i==vf_side_sel?COL_SELECTED:COL_ELEVATED);ui_text_clip(258,y+12,FS_BODY,COL_TEXT_BRIGHT,vf_side_label(i),438);}
+}
+static int vf_side_open(const channel *ch,int is_friend){
+ if(!ch||ch->hidden||(!is_friend&&ch->type==CH_CATEGORY))return 0;
+ vf_side_ch=*ch;vf_side_is_friend=is_friend;vf_side_sel=0;vf_side_context=1;
+ snprintf(vf_side_uid,24,"%s",store_me_id());snprintf(vf_side_gid,24,"%s",s_cur_guild_id);return 1;
+}
+int browser_long_press(int x,int y){
+    char incoming[24];if(voice_incoming(incoming)||browser_video_modal_active()||audio_player_visible()||s_menu||vf_server_menu||vf_social_mode||vf_p2p_prompt||s_call_panel||s_pad_options||s_prof_open||s_lightbox_open||s_compose_active||s_attach_open||s_settings_open||s_discover_open||s_search_open||s_confirm_open||s_forward_open||s_mention_open||s_pins_open||s_inbox_mode||s_addserver_open||s_srvinfo_open||s_thr_open||s_rolepick_open||s_np_open)return -1;
+    if(s_friends_open){if(s_friend_tab||s_group_mode||s_friend_edit)return -1;for(int i=0;i<s_friends_n;i++)if(x>=s_friend_hit_x0[i]&&x<s_friend_hit_x1[i]&&y>=s_friends_hit_y0[i]&&y<s_friends_hit_y1[i]){channel ch={0};snprintf(ch.recipient_id,24,"%s",s_friends[i].id);snprintf(ch.name,sizeof ch.name,"%s",s_friends[i].name);snprintf(ch.avatar,sizeof ch.avatar,"%s",s_friends[i].avatar);return vf_side_open(&ch,1)?4:-2;}return -2;}
     vf_like_mid[0]=0;
-    if(x<RAIL_W&&y>=74&&y<SCREEN_H-112){for(int slot=0;slot<rail_n;slot++){int cy=RAIL_G0+slot*RAIL_PITCH-s_rail_scroll;if(cy>=76&&cy<=SCREEN_H-112&&y>cy-28&&y<cy+28&&rail_items[slot].gi>=0){return vf_server_open_context(rail_items[slot].gi);}}return false;}
-    if(!s_have_open||x<g_msg_x||x>=SCREEN_W-s_member_w||y<TOPBAR_H||y>=CHAT_BOTTOM)return false;
+    if(x<RAIL_W&&y>=74&&y<SCREEN_H-112){for(int slot=0;slot<rail_n;slot++){int cy=RAIL_G0+slot*RAIL_PITCH-s_rail_scroll;if(cy>=76&&cy<=SCREEN_H-112&&y>cy-28&&y<cy+28&&rail_items[slot].gi>=0){return vf_server_open_context(rail_items[slot].gi)?2:-2;}}return false;}
+    if(x>=RAIL_W&&x<g_msg_x&&!s_channels_collapsed){
+        bool home=s_guild<0;int ry=LIST_TOP(home)-s_side_scroll;
+        if(y<LIST_TOP(home)||y>=sidebar_bottom())return -2;
+        for(int r=0;r<s_row_count;r++){int rh=sidebar_rowh(r,home);if(y>=ry&&y<ry+rh&&!s_rows[r].is_cat)return vf_side_open(s_rows[r].ch,0)?3:-2;ry+=rh;}
+        return -2;
+    }
+    if(!s_have_open||x<g_msg_x||x>=SCREEN_W-s_member_w||y<TOPBAR_H||y>=CHAT_BOTTOM)return -2;
     for(int i=0;i<s_nmhit;i++){msg_hit *hb=&s_mhit[i];if(y<hb->y0||y>=hb->y1)continue;
-        snprintf(s_act_msg,sizeof s_act_msg,"%s",hb->id);s_act_own=hb->own;s_menu=1;s_menu_sel=0;s_menu_x=x;s_menu_y=y;console_logf("[touch] message context opened");return true;}
-    return false;
+        snprintf(s_act_msg,sizeof s_act_msg,"%s",hb->id);s_act_own=hb->own;s_menu=1;s_menu_sel=0;s_menu_x=x;s_menu_y=y;console_logf("[touch] message context opened");return 1;}
+    return -3;
 }
 void browser_touch(int x, int y, int dy, bool tap)
 {''')
@@ -1438,7 +1492,7 @@ gp_replace('void browser_draw(void)\n{','void browser_draw(void)\n{')
 # Draw over existing chat rather than blanking it. Put this above the existing action menu.
 gp_replace('    draw_action_menu();','    draw_action_menu();if(vf_voice_preview)vf_voice_preview_draw();')
 gp_replace('    vf_social_poll();vf_social_typing_pump();','    vf_social_poll();vf_social_typing_pump();vf_voice_preview_pump();')
-gp_replace('||s_menu||vf_server_menu||vf_social_mode','||s_menu||vf_voice_preview||vf_server_menu||vf_social_mode')
+gp_replace('||s_menu||vf_server_menu||vf_social_mode','||s_menu||vf_voice_preview||vf_side_context||vf_server_menu||vf_social_mode')
 # Refresh and reply navigation in voice text chat must not reopen voice confirmation.
 gp_replace('void vf_browser_refresh(void){if(s_have_open){channel c=s_open_ch;open_channel(&c);}','void vf_browser_refresh(void){if(s_have_open){channel c=s_open_ch;vf_voice_chat_open=c.type==CH_VOICE;open_channel(&c);vf_voice_chat_open=0;}')
 gp_replace('    open_channel(&pc);\n}', '    vf_voice_chat_open=pc.type==CH_VOICE;open_channel(&pc);vf_voice_chat_open=0;\n}')
@@ -1488,4 +1542,17 @@ gp_replace('    ui_rect(g_msg_x,COMPOSE_TOP,msg_w,COMPOSE_H,COL_CHAT);',r'''    
         ui_rect(x-20,CHAT_BOTTOM,msg_w-(x-g_msg_x)+20,28,COL_CHAT);ui_text_clip(x,CHAT_BOTTOM+3,FS_TINY,COL_TEXT_MUTED,slow,g_msg_x+msg_w-x-6);
     }
     ui_rect(g_msg_x,COMPOSE_TOP,msg_w,COMPOSE_H,COL_CHAT);''')
+p.write_text(s)
+
+
+# Context overlay supports sidebar channels, DMs and the full friend list.
+p=Path("upstream/src/ui/browser.c")
+s=p.read_text()
+gp_replace('static int  s_menu = 0;', 'static int vf_side_context;\nstatic void vf_side_input(unsigned p);\nstatic void vf_side_touch(int x,int y,bool tap);\nstatic void vf_side_draw(void);\nstatic int  s_menu = 0;')
+gp_replace('void browser_input(unsigned pressed, unsigned held, int ly)\n{','void browser_input(unsigned pressed, unsigned held, int ly)\n{\n    if(vf_side_context){vf_side_input(pressed);return;}')
+gp_replace('void browser_touch(int x, int y, int dy, bool tap)\n{','void browser_touch(int x, int y, int dy, bool tap)\n{\n    if(vf_side_context){vf_side_touch(x,y,tap);return;}')
+gp_replace('    if (s_menu)           return true;','    if (s_menu||vf_side_context) return true;')
+gp_replace('        draw_friends();draw_confirm();draw_toast();','        draw_friends();draw_confirm();if(vf_side_context)vf_side_draw();draw_toast();')
+gp_replace('    draw_action_menu();if(vf_voice_preview)vf_voice_preview_draw();','    draw_action_menu();if(vf_voice_preview)vf_voice_preview_draw();')
+gp_replace('    draw_inline_composer();  // on top: the live message box under the keyboard','    if(vf_side_context)vf_side_draw();\n    draw_inline_composer();  // on top: the live message box under the keyboard')
 p.write_text(s)
