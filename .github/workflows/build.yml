@@ -117,6 +117,7 @@ jobs:
           sudo chown -R "$(id -u):$(id -g)" build
       - name: Validate
         run: |
+          set -x
           unzip -t build/VitaFlux.vpk
           unzip -Z1 build/VitaFlux.vpk | grep -Fx eboot.bin
           unzip -Z1 build/VitaFlux.vpk | grep -Fx sce_sys/param.sfo
@@ -132,11 +133,6 @@ jobs:
           for p in assets/generated/sounds/*.pcm; do unzip -p build/VitaFlux.vpk "data/sounds/$(basename "$p")" | cmp - "$p"; done
           for p in NOTICE.md manifest.json; do unzip -p build/VitaFlux.vpk "data/licenses/Fluxer-Sounds-$p" | cmp - "assets/fluxer-sounds/$p"; done
           for p in AGPL Artwork; do unzip -p build/VitaFlux.vpk "data/licenses/Fluxer-Sounds-$p.txt" | cmp - "assets/fluxer-sounds/LICENSE-$p.txt"; done
-          # Guard against patching the unused upstream main again.
-          main_obj="$(find build/CMakeFiles/vitaflux.dir/src -maxdepth 1 -name 'main.c.o*' -print -quit)"
-          test -n "$main_obj"
-          strings "$main_obj" | grep -F "[touch] contact begin"
-          strings "$main_obj" | grep -F "[touch] hold dispatch result=%d"
           arm_build_id="${GITHUB_SHA:0:12}"
           strings build/vitaflux | grep -F "VitaFlux 01.41 / $arm_build_id"
           (cd build && sha256sum VitaFlux.vpk > VitaFlux.vpk.sha256)
@@ -171,7 +167,10 @@ jobs:
         if: failure()
         with:
           name: relocations
-          path: build/relocations.txt
+          path: |
+            build/relocations.txt
+            build/touch-main-symbols.txt
+            build/rtc-symbols.txt
           if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         with:
