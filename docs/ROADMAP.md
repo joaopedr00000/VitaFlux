@@ -39,3 +39,8 @@ One installed VitaParty stack maintained in ThePurpleChat; no duplicate VitaFlux
 
 ### Call UI and share audio follow-up
 Single native Accept for incoming calls, P2P label and explicit consent preserved. Separate share volume 0–200% with mute/restore, independent of voice mix. Share audio prefill 60ms, rebuffer rather than advancing RTP cursor on empty queue, per-track playout counters at teardown. Live audio gaps not yet attributed to a measured cause; validate on hardware with 540p24, simultaneous camera and voice. No release.
+
+### Standard call and four-person mesh follow-up
+- Prefer H264 payload order in subscriber SDP offer/answer without stripping VP9 or other codecs. Server/publisher ultimately chooses encoding; 540p24 only if H264 negotiated and actual source permits. Keep VP9 360p cap; normal VP9 single worker to reserve audio CPU, validate quality. Standard audio bounded 12-packet queue, 40ms voice/80ms share prefill, recover near live edge, RX priority. Validate physical Vita with normal share and audio counters.
+- Overlay: tap blank space to hide immediately, tap again to show; functions only act when visible; retain five-second timeout. 
+- Four-person P2P experimental target: 3 authenticated remote peers, isolated per-peer SDP/ICE queues, common Opus capture and mix, one selected video, independent peer join/leave; confirm Fluxer group grant support. Existing one-peer global media and RTC teardown must be refactored before enabling group P2P; no live group support in this build. No release.

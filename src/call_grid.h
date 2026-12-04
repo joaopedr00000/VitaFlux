@@ -17,4 +17,4 @@ static inline vf_grid_rect vf_grid_tile(unsigned count,unsigned i){
  return (vf_grid_rect){left+(int)at*(w+8),top+(int)row*(h+8),w,h};
 }
 static inline int vf_grid_hit(vf_grid_rect r,int x,int y){return r.w>0&&r.h>0&&x>=r.x&&x<r.x+r.w&&y>=r.y&&y<r.y+r.h;}
-static inline int vf_controls_visible(uint64_t last,uint64_t now,int menu){return menu||now<last||now-last<VF_CONTROLS_US;}
+static inline int vf_controls_visible(uint64_t last,uint64_t now,int menu){return menu||(last&&(now<last||now-last<VF_CONTROLS_US));}

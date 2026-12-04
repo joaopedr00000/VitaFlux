@@ -13,3 +13,5 @@ static inline void vf_voice_pcm_set(vf_voice_pcm *p,unsigned n){p->pos=0;p->coun
 
 /* 60ms startup for share audio; do not stall on small packets filling queue. */
 static inline int vf_stream_prefill(unsigned samples,unsigned count,unsigned capacity){return count&&(samples>=2880u||count>=capacity);}
+
+static inline int vf_audio_prefill(unsigned samples,unsigned count,unsigned cap,unsigned target){return count&&(samples>=target||count>=cap);}

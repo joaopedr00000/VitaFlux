@@ -1,3 +1,4 @@
+#include "video_sdp_preference.h"
 #include "rtc_signal.h"
 #include <assert.h>
 int main(void){
@@ -11,5 +12,8 @@ int main(void){
  unsigned char rtp[]={0x90,111,0,1,0,0,0,0,0,0,0,1,0xbe,0xde,0,1,0,0,0,0,0xaa,0xbb};
  vf_span out;uint16_t seq;assert(vf_rtp_payload(rtp,sizeof rtp,111,&out,&seq)&&seq==1&&out.n==2&&out.p[0]==0xaa);
  assert(!vf_rtp_payload(rtp,sizeof rtp,112,&out,&seq));assert(!vf_rtp_payload(rtp,16,111,&out,&seq));
+ char offer[]="v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF 98 125 99 108\r\na=rtpmap:98 VP9/90000\r\na=rtpmap:125 H264/90000\r\na=rtpmap:108 H264/90000\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n";
+ assert(vf_sdp_prefer_h264(offer,sizeof offer)==1&&strstr(offer,"SAVPF 125 108 98 99\r\n")&&strstr(offer,"m=audio 9 UDP/TLS/RTP/SAVPF 111"));
+ assert(vf_sdp_prefer_h264(offer,sizeof offer)==0);
  return 0;
 }

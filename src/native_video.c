@@ -550,7 +550,7 @@ static int soft_worker(SceSize n,void *arg){
   if(key<0){console_logf("[video] async guard reject codec=%d bytes=%u epoch=%u",codec,(unsigned)len,g);goto recover;}
   if(!opened){
    if(!key)continue;
-   vpx_codec_dec_cfg_t cfg={.threads=is9?2:1,.w=w,.h=h};
+   vpx_codec_dec_cfg_t cfg={.threads=is9&&L(&mesh_mode)?2:1,.w=w,.h=h};
    if(vpx_codec_dec_init(&ctx,is9?vpx_codec_vp9_dx():vpx_codec_vp8_dx(),&cfg,0)!=VPX_CODEC_OK){
     memset(&ctx,0,sizeof ctx);cfg.threads=1;
     if(vpx_codec_dec_init(&ctx,is9?vpx_codec_vp9_dx():vpx_codec_vp8_dx(),&cfg,0)!=VPX_CODEC_OK)goto recover;
@@ -721,7 +721,7 @@ static void video_modal(const char *initial_uid,const char *initial_sid){
    if(focused){
     if(visible&&options&&y>=410&&y<456&&x>=270&&x<690){
      if(x<410)press|=SCE_CTRL_DOWN;else if(x<550){int g=L(&stream_gain);if(g){S(&stream_previous_gain,g);S(&stream_gain,0);}else S(&stream_gain,L(&stream_previous_gain));}else press|=SCE_CTRL_UP;
-    }else if(visible&&options&&y>=352&&y<410){
+    }else if(visible&&options&&y>=352&&y<410&&x>=270&&x<690){
      if(x>=270&&x<410)press|=SCE_CTRL_LTRIGGER;
      else if(x>=410&&x<550)press|=SCE_CTRL_RTRIGGER;
      else if(x>=550&&x<690)press|=SCE_CTRL_TRIANGLE;
@@ -733,6 +733,7 @@ static void video_modal(const char *initial_uid,const char *initial_sid){
      else if(i==3)options=!options;
      else if(i==4){voice_leave();exit_view=1;}
     }else if(visible&&x<78&&y<65)press|=SCE_CTRL_CIRCLE;
+    else if(visible){options=0;controls_at=0;}
    }else if(y>=474){if(x<240)press|=SCE_CTRL_SQUARE;else if(x<480)press|=SCE_CTRL_TRIANGLE;else if(x<720)press|=focused?SCE_CTRL_CIRCLE:SCE_CTRL_CROSS;else press|=SCE_CTRL_CIRCLE;}
    else if(!focused&&y>=76&&y<442&&x>=24&&x<936){int row=(y-76)/61;if(row<6&&offset+row<(int)list.count){sel=offset+row;press|=SCE_CTRL_CROSS;}}
   }prev_touch=touch;

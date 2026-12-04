@@ -2,6 +2,7 @@
 #include "native_video.h"
 #include "video_360.h"
 #include "rtc_signal.h"
+#include "video_sdp_preference.h"
 #include "voice_pcm.h"
 #include "echo_lab.h"
 #include "fluxer.h"
@@ -22,7 +23,7 @@
 #define SDP_MAX 32768
 #define TRACK_MAX 8
 #define PACKET_MAX 4096
-#define QMAX 8
+#define QMAX 12
 #define FRAME 960
 #define LOAD(p) __atomic_load_n((p),__ATOMIC_ACQUIRE)
 #define SAVE(p,v) __atomic_store_n((p),(v),__ATOMIC_RELEASE)
@@ -100,7 +101,7 @@ static void on_description(int pc,const char *sdp,const char *type,void *ptr){
  int t=target(c,pc);size_t n=strlen(sdp);
  if(t<0||n>=SDP_MAX||!n||strcmp(type,t?"answer":"offer")){SAVE(&c->overflow,1);return;}
  event e={.field=t?2:1,.target=t,.sdp_id=t?LOAD(&c->answer_id):0};e.sdp=malloc(n+1);
- if(!e.sdp){SAVE(&c->overflow,1);return;}memcpy(e.sdp,sdp,n+1);if(!push(c,&e))clear_event(&e);
+ if(!e.sdp){SAVE(&c->overflow,1);return;}memcpy(e.sdp,sdp,n+1);if(t&&!c->mesh)vf_sdp_prefer_h264(e.sdp,n+1);if(!push(c,&e))clear_event(&e);
 }
 static void on_candidate(int pc,const char *cand,const char *mid,void *ptr){
  call *c=ptr;if(!c||LOAD(&c->stop))return;int t=target(c,pc);
@@ -142,7 +143,11 @@ static void on_rtp(int id,const char *message,int n,void *ptr){
   if(s->started&&(int16_t)(seq-s->next)<0){__atomic_add_fetch(&c->audio_late[s->source==4],1,__ATOMIC_RELAXED);break;}
   unsigned k=0;while(k<s->count&&(int16_t)(s->q[k].seq-seq)<0)k++;
   if(k<s->count&&s->q[k].seq==seq)break;
-  if(s->count==QMAX){__atomic_add_fetch(&c->audio_full[s->source==4],1,__ATOMIC_RELAXED);if(k==QMAX)break;s->count--;}
+  unsigned cap=c->mesh?8u:QMAX;
+  if(s->count>=cap){__atomic_add_fetch(&c->audio_full[s->source==4],1,__ATOMIC_RELAXED);
+   if(!c->mesh&&k>0){s->count--;memmove(s->q,s->q+1,s->count*sizeof(packet));k--;s->started=0;}
+   else{if(k>=cap)break;s->count--;}
+  }
   memmove(s->q+k+1,s->q+k,(s->count-k)*sizeof(packet));s->count++;
   s->q[k].seq=seq;s->q[k].ts=ts;s->q[k].samples=(unsigned)samples;s->q[k].n=(unsigned)b.n;memcpy(s->q[k].data,b.p,b.n);
   break;
@@ -223,7 +228,8 @@ static int rx_worker(SceSize n,void *arg){
    for(unsigned i=0;i<c->nsp;i++){
     speaker *s=&c->sp[i];if(!s->dec){int err;s->dec=opus_decoder_create(48000,1,&err);if(!s->dec)continue;}
     if(!s->started){
-     if(s->source==4){unsigned buffered=0;for(unsigned k=0;k<s->count;k++)buffered+=s->q[k].samples;if(!vf_stream_prefill(buffered,s->count,QMAX))continue;}
+     if(!c->mesh){unsigned buffered=0;for(unsigned k=0;k<s->count;k++)buffered+=s->q[k].samples;if(!vf_audio_prefill(buffered,s->count,QMAX,s->source==4?3840u:1920u))continue;opus_decoder_ctl(s->dec,OPUS_RESET_STATE);vf_voice_pcm_set(&s->pcm,0);}
+     else if(s->source==4){unsigned buffered=0;for(unsigned k=0;k<s->count;k++)buffered+=s->q[k].samples;if(!vf_stream_prefill(buffered,s->count,8))continue;}
      else if(s->count<2&&(!s->count||s->q[0].samples<FRAME))continue;
      s->started=1;s->next=s->q[0].seq;s->next_ts=s->q[0].ts;s->last_samples=FRAME;s->losses=0;
     }
@@ -241,8 +247,8 @@ static int rx_worker(SceSize n,void *arg){
       s->count--;memmove(s->q,s->q+1,s->count*sizeof(packet));s->losses=0;
       if(got>0){__atomic_add_fetch(&c->audio_played[s->source==4],1,__ATOMIC_RELAXED);c->decoded++;__atomic_add_fetch(&received,1,__ATOMIC_RELAXED);}
       else __atomic_add_fetch(&c->rtp_decode,1,__ATOMIC_RELAXED);
-     }else if(s->source==4&&!s->count){
-      __atomic_add_fetch(&c->audio_refill[1],1,__ATOMIC_RELAXED);s->started=0;opus_decoder_ctl(s->dec,OPUS_RESET_STATE);break;
+     }else if((s->source==4||!c->mesh)&&!s->count){
+      __atomic_add_fetch(&c->audio_refill[s->source==4],1,__ATOMIC_RELAXED);s->started=0;opus_decoder_ctl(s->dec,OPUS_RESET_STATE);break;
      }else if(s->losses++<3){
       __atomic_add_fetch(&c->audio_plc[s->source==4],1,__ATOMIC_RELAXED);
       unsigned missing=s->last_samples;
@@ -423,7 +429,7 @@ static void video_pump(call *c,ws_client *w){
   char current[128];vf_video_selected(current);if(!strcmp(current,c->viewing))vf_video_track(c->viewing,tr,&pts);
   /* REMB is advisory: it cannot create a lower spatial layer if the publisher
    * has only one encoding. Apply only to the selected video track. */
-  unsigned bps=q<=144?150000u:q<=240?350000u:q<=360?(fps<=15?650000u:900000u):q<=480?(fps<=15?800000u:1200000u):fps<=15?1000000u:1500000u;
+  unsigned bps=q<=144?150000u:q<=240?350000u:q<=360?(fps<=15?650000u:900000u):q<=480?(fps<=15?800000u:1200000u):fps<=15?1000000u:1300000u;
   if(tr>=0&&!strcmp(current,c->viewing)&&(c->video_remb_track!=tr||c->video_remb_bps!=bps||now()-c->video_remb_at>=5000)){
    int rr=rtcRequestBitrate(tr,bps);c->video_remb_at=now();c->video_remb_track=tr;c->video_remb_bps=bps;
    console_logf("[video] REMB requested_bps=%u rc=%d",bps,rr);
@@ -502,6 +508,7 @@ static int desc(call *c,vf_span body,int target){
  if(k<0||!*sdp||strcmp(type,target?"offer":"answer")||!strstr(sdp,"a=fingerprint:sha-256 "))ok=0;
  console_logf("[rtc] remote SDP target=%d candidates=%d",target,candidate_count(sdp));
  console_logf("[rtc] SDP media target=%d audio=%d application=%d video=%d",target,strstr(sdp,"m=audio ")!=NULL,strstr(sdp,"m=application ")!=NULL,strstr(sdp,"m=video ")!=NULL);
+ if(ok&&target){int changed=vf_sdp_prefer_h264(sdp,SDP_MAX);console_logf("[video] SDP H264 preference sections=%d",changed);}
  if(ok){int rc=rtcSetRemoteDescription(c->pc[target],sdp,type);ok=rc>=0;console_logf("[rtc] remote SDP apply target=%d rc=%d",target,rc);}
  if(ok&&!target&&c->video_track>=0&&strstr(sdp,"m=video "))c->video_answered=1;
  vf_clear(sdp,SDP_MAX);free(sdp);if(!ok)return 0;c->remote[target]=1;
@@ -548,7 +555,7 @@ static int handle(call *c,ws_client *w,const unsigned char *p,size_t n){
  }return k==0;
 }
 static int spawn(call *c,SceUID *t,const char *name,SceKernelThreadEntry f){
- *t=sceKernelCreateThread(name,f,0x70,0x20000,0,SCE_KERNEL_CPU_MASK_USER_2,NULL);
+ *t=sceKernelCreateThread(name,f,f==rx_worker?0x60:0x70,0x20000,0,SCE_KERNEL_CPU_MASK_USER_2,NULL);
  if(*t<0)return 0;if(sceKernelStartThread(*t,sizeof c,&c)<0){sceKernelDeleteThread(*t);*t=-1;return 0;}return 1;
 }
 static void stop_thread(SceUID t){if(t>=0){sceKernelWaitThreadEnd(t,NULL,NULL);sceKernelDeleteThread(t);}}

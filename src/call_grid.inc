@@ -88,14 +88,15 @@ static void vf_grid_input(unsigned pressed){
 static void vf_grid_touch(int x,int y,bool tap){
  if(!tap)return;int visible=vf_grid_is_visible();vf_grid_at=sceKernelGetProcessTimeWide();
  /* First touch on hidden controls wakes them, never accidentally hangs up. */
- if(!visible&&y>=430)return;
+ if(!visible)return;
  if(x>=888&&y<60){if(vf_grid_zoom[0])vf_grid_zoom[0]=0;else{s_call_panel=false;vf_grid_cid[0]=0;}return;}
  if(vf_grid_menu&&y>=390&&y<460&&x>=260&&x<700){vf_grid_menu=0;vf_video_grid_prepare(NULL,0);vf_video_modal();vf_grid_at=sceKernelGetProcessTimeWide();return;}
  if(y>=474&&y<536&&x>=300&&x<660){vf_grid_action((unsigned)(x-300)/72);return;}
- if(y>=430&&y<465){if(x<100)vf_grid_page_step(-1);else if(x>860)vf_grid_page_step(1);return;}
- if(vf_grid_zoom[0]){if(y>=60&&y<414)vf_grid_zoom[0]=0;return;}
+ if(y>=430&&y<465&&vf_grid_pages(vf_grid_n)>1&&(x<100||x>860)){vf_grid_page_step(x<100?-1:1);return;}
+ if(vf_grid_zoom[0]){vf_grid_menu=0;vf_grid_at=0;return;}
  unsigned n=vf_grid_page_count(vf_grid_n,vf_grid_page);
  for(unsigned i=0;i<n;i++)if(vf_grid_hit(vf_grid_rects[i],x,y)){vf_grid_focus=vf_grid_page*VF_GRID_PAGE+i;vf_grid_controls=0;vf_grid_open(vf_grid_focus);return;}
+ vf_grid_menu=0;vf_grid_at=0;
 }
 static int vf_grid_zoom_index(void){if(vf_grid_zoom[0])for(unsigned i=0;i<vf_grid_n;i++)if(!vf_grid_entries[i].media&&!strcmp(vf_grid_entries[i].person.id,vf_grid_zoom))return (int)i;return -1;}
 /* Called before vita2d_start_drawing, so texture allocation/decode is never
