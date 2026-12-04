@@ -417,7 +417,7 @@ int settings_apply_mic_source(void){
 p.write_text(s)
 p=root/'ui/browser.c'
 s=p.read_text().replace('g_settings.mic_source=old==1?2:1;','g_settings.mic_source=(old+1)%3;')
-s=s.replace('TR("Echo cancel: on","Cancelar eco: ligado")','TR("Echo lab: on","Eco experimental: ligado")').replace('TR("Echo cancel: off","Cancelar eco: desligado")','TR("Echo lab: off","Eco experimental: desligado")')
+s=s.replace('TR("Echo cancel: on","Cancelar eco: ligado")','TR("Adaptive echo reduction: on","Redução adaptativa de eco: ligada")').replace('TR("Echo cancel: off","Cancelar eco: desligado")','TR("Adaptive echo reduction: off","Redução adaptativa de eco: desligada")')
 # Align hit rectangles with the smaller navigation row height.
 s=s.replace('SETTINGS_NAV_W-16,48,9,COL_SELECTED','SETTINGS_NAV_W-16,SETTINGS_NAV_STEP,9,COL_SELECTED')
 p.write_text(s)

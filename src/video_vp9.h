@@ -22,14 +22,16 @@ static inline int vf_vp9_payload_layer(const uint8_t *p,size_t n,size_t *off,int
 static inline int vf_vp9_payload(const uint8_t *p,size_t n,size_t *off,int *begin,int *end){unsigned sid;return vf_vp9_payload_layer(p,n,off,begin,end,&sid)&&sid==0;}
 /* Report a damaged previous picture separately from a complete new one.
  * Ignore orphan fragments of the same damaged picture, never feed a partial AU. */
-static inline int vf_vp9_push_ex(vf_h264_au *a,const uint8_t *p,size_t n,uint16_t seq,uint32_t ts,int marker,int *lost){
- size_t off=0;int b=0,e=0;unsigned sid=0;*lost=0;
+static inline int vf_vp9_push_policy(vf_h264_au *a,const uint8_t *p,size_t n,uint16_t seq,uint32_t ts,int marker,int base_only,int *lost,int *filtered){
+ size_t off=0;int b=0,e=0;unsigned sid=0;*lost=0;*filtered=0;
  if(a->fu&&(int16_t)(seq-a->next)<0)return 0;
  int gap=a->fu&&seq!=a->next;
  if(!vf_vp9_payload_layer(p,n,&off,&b,&e,&sid)||(marker&&!e)){
   *lost=!(a->bad&&a->ts==ts);vf_au_reset(a);a->bad=1;a->ts=ts;a->fu=1;a->next=(uint16_t)(seq+1);return 0;
  }
- if(sid){
+ unsigned tid=0;if(base_only&&(p[0]&32)){size_t k=1;if(p[0]&128){unsigned pic=p[k++];if(pic&128)k++;}tid=p[k]>>5;}
+ if(sid||tid){
+  if(tid)*filtered=1;
   if(a->started||gap){*lost=1;vf_au_reset(a);}
   a->fu=1;a->next=(uint16_t)(seq+1);return 0;
  }
@@ -42,6 +44,7 @@ static inline int vf_vp9_push_ex(vf_h264_au *a,const uint8_t *p,size_t n,uint16_
  if(!vf_au_put(a,p+off,n-off)){*lost=1;vf_au_reset(a);a->bad=1;a->ts=ts;a->fu=1;a->next=(uint16_t)(seq+1);return 0;}
  if(e){a->started=0;return a->n?1:0;}return 0;
 }
+static inline int vf_vp9_push_ex(vf_h264_au *a,const uint8_t *p,size_t n,uint16_t seq,uint32_t ts,int marker,int *lost){int filtered=0;return vf_vp9_push_policy(a,p,n,seq,ts,marker,0,lost,&filtered);}
 static inline int vf_vp9_push(vf_h264_au *a,const uint8_t *p,size_t n,uint16_t seq,uint32_t ts,int marker){
  int lost=0;int rc=vf_vp9_push_ex(a,p,n,seq,ts,marker,&lost);return lost?-1:rc;
 }

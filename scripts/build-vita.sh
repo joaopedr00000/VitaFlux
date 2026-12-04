@@ -26,6 +26,12 @@ if [ ! -f "$VITASDK/arm-vita-eabi/lib/libvpx.a" ]; then
   else echo "VitaSDK libvpx package required"; exit 1; fi
 fi
 test -f "$VITASDK/arm-vita-eabi/include/vpx/vpx_decoder.h"
+# Fixed-point SpeexDSP 1.2.1; checksum pinned to the VitaSDK package source.
+curl -fL --retry 3 https://downloads.xiph.org/releases/speex/speexdsp-1.2.1.tar.gz -o /tmp/vf-speexdsp.tar.gz
+echo "8c777343e4a6399569c72abc38a95b24db56882c83dbdb6c6424a5f4aeb54d3d  /tmp/vf-speexdsp.tar.gz" | sha256sum -c -
+tar -xf /tmp/vf-speexdsp.tar.gz -C /tmp
+(cd /tmp/speexdsp-1.2.1 && CC=arm-vita-eabi-gcc AR=arm-vita-eabi-ar RANLIB=arm-vita-eabi-ranlib CFLAGS="-O2" ./configure --host=arm-vita-eabi --prefix="$VITASDK/arm-vita-eabi" --enable-fixed-point --disable-shared --enable-static && make -j2 && make install)
+test -f "$VITASDK/arm-vita-eabi/lib/libspeexdsp.a"
 # Report internal library SIMD symbols independently from our explicit NEON conversion.
 arm-vita-eabi-nm "$VITASDK/arm-vita-eabi/lib/libvpx.a" > /tmp/vf-libvpx-symbols.txt
 printf "libvpx defined NEON symbols: "

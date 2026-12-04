@@ -30,5 +30,9 @@ int main(void){
  assert(vf_vp9_push_ex(a,end,sizeof end,30,11,0,&lost)==0&&lost);
  assert(vf_vp9_push_ex(a,end,sizeof end,31,11,1,&lost)==0&&!lost);
  assert(vf_vp9_push_ex(a,single,sizeof single,32,12,1,&lost)==1&&!lost);
+ vf_au_reset(a);int filtered=0;uint8_t t0[]={0x2c,0,0,0x82},t1[]={0x2c,0x20,0,0x82};
+ assert(vf_vp9_push_policy(a,t0,sizeof t0,50,1,1,1,&lost,&filtered)==1&&!lost&&!filtered);
+ assert(vf_vp9_push_policy(a,t1,sizeof t1,51,2,1,1,&lost,&filtered)==0&&!lost&&filtered);
+ assert(vf_vp9_push_policy(a,t0,sizeof t0,52,3,1,1,&lost,&filtered)==1&&!lost&&!filtered);
  free(a);return 0;
 }

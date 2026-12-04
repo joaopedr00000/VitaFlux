@@ -5,6 +5,7 @@
 #include "video_sdp_preference.h"
 #include "voice_pcm.h"
 #include "echo_lab.h"
+#include "voice_dsp.h"
 #include "fluxer.h"
 #include "console.h"
 #include "model/settings.h"
@@ -42,7 +43,7 @@ typedef struct {
  struct {int id;vf_video_pts pts;char sid[128];} videos[32];unsigned nv,last_video_roster;char viewing[128];int video_quality,video_fps,video_track,video_requested,video_mute,video_answered;char video_cid[40],video_sid[128];uint32_t video_ssrc;unsigned long long video_pli,video_remb_at;int video_remb_track;unsigned video_remb_bps;
  char self_sid[128],stream_uid[24];int subscribe_permission,subscription_dirty,leave_retry;
  void (*participant)(void *,const char *,const char *,int,int);void *opaque;
- vf_echo_history echo;
+ vf_echo_history echo;unsigned aec_frames,ns_frames,dsp_max_us;
  char ice[8][768];const char *ice_ptr[8];int ice_n;
  char trackid[40],sid[128];uint32_t ssrc;int last_mute;
 } call;
@@ -272,6 +273,7 @@ static int rx_worker(SceSize n,void *arg){
  SAVE(&c->rx_port,0);sceAudioOutReleasePort(port);return 0;
 }
 static void playout_log(call *c){
+ console_logf("[rtc] DSP frames echo=%u noise=%u max_us=%u",LOAD(&c->aec_frames),LOAD(&c->ns_frames),LOAD(&c->dsp_max_us));
  for(unsigned i=0;i<2;i++)console_logf("[rtc] playout stream=%u packets=%u late=%u full=%u plc=%u refill=%u",i,LOAD(&c->audio_played[i]),LOAD(&c->audio_late[i]),LOAD(&c->audio_full[i]),LOAD(&c->audio_plc[i]),LOAD(&c->audio_refill[i]));
 }
 static int tx_worker(SceSize n,void *arg){
@@ -279,29 +281,37 @@ static int tx_worker(SceSize n,void *arg){
  int err=0;OpusEncoder *enc=opus_encoder_create(16000,1,OPUS_APPLICATION_VOIP,&err);
  if(!enc){SAVE(&c->overflow,1);return 0;}
  opus_encoder_ctl(enc,OPUS_SET_BITRATE(24000));opus_encoder_ctl(enc,OPUS_SET_COMPLEXITY(3));opus_encoder_ctl(enc,OPUS_SET_INBAND_FEC(1));opus_encoder_ctl(enc,OPUS_SET_PACKET_LOSS_PERC(5));
- int mic=-1,fill=0;uint32_t ts=0;if(!rng(&ts,sizeof ts)){opus_encoder_destroy(enc);SAVE(&c->overflow,1);return 0;}
+ vf_dsp dsp={0};int dsp_ok=0;int mic=-1,fill=0;uint32_t ts=0;if(!rng(&ts,sizeof ts)){opus_encoder_destroy(enc);SAVE(&c->overflow,1);return 0;}
  int16_t input[256] __attribute__((aligned(64))),frame[320];unsigned char bytes[PACKET_MAX];
  while(!LOAD(&c->stop)){
   if(LOAD(&muted)||LOAD(&deafened)||vf_native_voice_ptt_blocked()||!LOAD(&media_ready)||(c->mesh&&!LOAD(&c->mesh_want))){
    SAVE(&local_speaking,0);fill=0;
-   if(mic>=0){sceAudioInReleasePort(mic);mic=-1;SAVE(&mic_available,0);}
+   if(mic>=0){sceAudioInReleasePort(mic);mic=-1;SAVE(&mic_available,0);vf_dsp_close(&dsp);dsp_ok=0;}
    sceKernelDelayThread(20000);continue;
   }
-  if(mic<0){settings_apply_mic_source();mic=sceAudioInOpenPort(SCE_AUDIO_IN_PORT_TYPE_VOICE,256,16000,SCE_AUDIO_IN_PARAM_FORMAT_S16_MONO);console_logf("[rtc] mic open=%d",mic);if(mic<0){SAVE(&muted,1);continue;}SAVE(&mic_available,1);opus_encoder_ctl(enc,OPUS_RESET_STATE);}
+  if(mic<0){settings_apply_mic_source();mic=sceAudioInOpenPort(SCE_AUDIO_IN_PORT_TYPE_VOICE,256,16000,SCE_AUDIO_IN_PARAM_FORMAT_S16_MONO);console_logf("[rtc] mic open=%d",mic);if(mic<0){SAVE(&muted,1);continue;}SAVE(&mic_available,1);opus_encoder_ctl(enc,OPUS_RESET_STATE);dsp_ok=vf_dsp_open(&dsp);console_logf("[rtc] adaptive DSP ready=%d",dsp_ok);}
   int capture=sceAudioInInput(mic,input);if(capture<0){console_logf("[rtc] microphone capture rc=%d",capture);SAVE(&muted,1);continue;}__atomic_add_fetch(&c->captured,1,__ATOMIC_RELAXED);
   for(int i=0;i<256;i++){
-   frame[fill++]=(int16_t)gain_sample(input[i],__atomic_load_n(&g_settings.mic_gain,__ATOMIC_RELAXED));if(fill!=320)continue;fill=0;
+   frame[fill++]=input[i];if(fill!=320)continue;fill=0;
    if(LOAD(&c->stop)||LOAD(&muted)||LOAD(&deafened))continue;
-   if(__atomic_load_n(&g_settings.echo_cancel,__ATOMIC_RELAXED)){vf_echo_history snapshot;if(lock(c)){snapshot=c->echo;unlock(c);vf_echo_reduce(&snapshot,frame);}}
+   int aec=!!__atomic_load_n(&g_settings.echo_cancel,__ATOMIC_RELAXED),ns=!!__atomic_load_n(&g_settings.noise_reduction,__ATOMIC_RELAXED);
+   if(dsp_ok){int16_t far[320]={0};if(aec&&lock(c)){if(c->echo.used>=320)memcpy(far,c->echo.data+VF_ECHO_HISTORY-320,sizeof far);unlock(c);}
+    uint64_t start=sceKernelGetProcessTimeWide();vf_dsp_process(&dsp,frame,far,aec,ns);
+    unsigned elapsed=(unsigned)(sceKernelGetProcessTimeWide()-start);
+    if(elapsed>LOAD(&c->dsp_max_us))SAVE(&c->dsp_max_us,elapsed);
+    if(aec)__atomic_add_fetch(&c->aec_frames,1,__ATOMIC_RELAXED);
+    if(ns)__atomic_add_fetch(&c->ns_frames,1,__ATOMIC_RELAXED);
+   }else if(aec){vf_echo_history snapshot;if(lock(c)){snapshot=c->echo;unlock(c);vf_echo_reduce(&snapshot,frame);}}
+   int mic_gain=__atomic_load_n(&g_settings.mic_gain,__ATOMIC_RELAXED);for(int k=0;k<320;k++)frame[k]=(int16_t)gain_sample(frame[k],mic_gain);
    int peak=0;for(int k=0;k<320;k++){int v=frame[k];if(v<0)v=-v;if(v>peak)peak=v;}
    int sensitivity=__atomic_load_n(&g_settings.mic_sensitivity,__ATOMIC_RELAXED);if(sensitivity<0)sensitivity=0;if(sensitivity>100)sensitivity=100;int threshold=160+(100-sensitivity)*16;
    SAVE(&local_speaking,peak>threshold);
-   if(__atomic_load_n(&g_settings.noise_reduction,__ATOMIC_RELAXED)&&peak<threshold)memset(frame,0,sizeof frame);
+   /* Sensitivity drives speaking indication only; denoise must not hard-mute quiet syllables. */
    int z=opus_encode(enc,frame,320,bytes,sizeof bytes);ts+=960;
    if(z>0&&!LOAD(&muted)&&!LOAD(&deafened)&&!vf_native_voice_ptt_blocked()&&(!c->mesh||LOAD(&c->mesh_want))&&rtcSetTrackRtpTimestamp(c->track,ts)>=0&&rtcSendMessage(c->track,(const char*)bytes,z)>=0)__atomic_add_fetch(&c->sent,1,__ATOMIC_RELAXED);
   }
  }
- SAVE(&mic_available,0);SAVE(&local_speaking,0);if(mic>=0)sceAudioInReleasePort(mic);opus_encoder_destroy(enc);vf_clear(frame,sizeof frame);vf_clear(input,sizeof input);return 0;
+ SAVE(&mic_available,0);SAVE(&local_speaking,0);if(mic>=0)sceAudioInReleasePort(mic);vf_dsp_close(&dsp);opus_encoder_destroy(enc);vf_clear(frame,sizeof frame);vf_clear(input,sizeof input);return 0;
 }
 static int vf_rtc_send_signal(ws_client *w,unsigned field,const void *data,size_t n){
  if(n>SDP_MAX+512)return 0;
