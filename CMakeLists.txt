@@ -126,3 +126,27 @@ if(EXISTS "${VP9_LAB_ASSETS}/motion360.ivf" AND EXISTS "${VP9_LAB_ASSETS}/detail
   FILE assets/licenses/libvpx-LICENSE.txt data/licenses/libvpx-LICENSE.txt
   FILE assets/licenses/libvpx-PATENTS.txt data/licenses/libvpx-PATENTS.txt)
 endif()
+
+# Independent AVC + VPx latency laboratory. No client state or network dependencies.
+set(VIDEO_LAB_ASSETS "${CMAKE_SOURCE_DIR}/assets/generated/video-lab")
+if(EXISTS "${VIDEO_LAB_ASSETS}/SHA256SUMS")
+ add_executable(video_lab src/video_lab.c)
+ target_include_directories(video_lab PRIVATE src)
+ target_compile_definitions(video_lab PRIVATE VF_BUILD_ID="${VF_BUILD_ID}")
+ target_compile_options(video_lab PRIVATE -O2 -Wall -fno-pic -fno-pie -mfpu=neon)
+ target_link_options(video_lab PRIVATE "-Wl,--defsym=__sce_headroom=0x4000")
+ target_link_libraries(video_lab PRIVATE -Wl,--start-group vpx vita2d freetype png jpeg z m SceLibKernel_stub SceKernelThreadMgr_stub SceSysmem_stub SceIofilemgr_stub SceDisplay_stub SceCtrl_stub SceGxm_stub ScePgf_stub ScePvf_stub SceRtc_stub SceProcessmgr_stub ScePower_stub SceSysmodule_stub SceAppMgr_stub SceCommonDialog_stub SceVideodec_stub SceCodecEngine_stub -Wl,--whole-archive pthread -Wl,--no-whole-archive -Wl,--end-group)
+ vita_create_self(video_lab_eboot.bin video_lab)
+ file(GLOB clips "${VIDEO_LAB_ASSETS}/*.vfl")
+ set(lab_resources "")
+ foreach(clip IN LISTS clips)
+  get_filename_component(name "${clip}" NAME)
+  list(APPEND lab_resources FILE "${clip}" "data/video-lab/${name}")
+ endforeach()
+ vf_create_vpk(VitaFlux-Video-Lab.vpk VFVIDLAB1 video_lab_eboot.bin VERSION "01.00" NAME "VitaFlux Video Lab"
+  ${lab_resources}
+  FILE ${VIDEO_LAB_ASSETS}/SHA256SUMS data/video-lab/SHA256SUMS
+  FILE assets/licenses/VitaIPTV.txt data/licenses/VitaIPTV.txt
+  FILE assets/licenses/libvpx-LICENSE.txt data/licenses/libvpx-LICENSE.txt
+  FILE assets/licenses/libvpx-PATENTS.txt data/licenses/libvpx-PATENTS.txt)
+endif()
