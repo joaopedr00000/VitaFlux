@@ -15,3 +15,6 @@ void vf_typing_send(const char *cid);
 #include "favorites_wire.h"
 int vf_favorite_list(vf_favorite_row *rows,int cap);
 int vf_favorite_change(const char *cid,const char *gid,int add);
+
+/* Official per-user slowmode state; -1 means unknown. */
+int vf_slowmode_state(const char *cid,int *seconds,int *retry_ms,int *bypass);
