@@ -10,5 +10,6 @@ int main(void){
  g.opened=1;assert(!vf_touch_due(&g,2000));
  vf_touch_begin(&g,100,100,2000);assert(!vf_touch_move(&g,119,100));assert(vf_touch_move(&g,120,100));
  vf_touch_begin(&g,100,100,3000);assert(vf_touch_move(&g,140,100));assert(vf_touch_elapsed(&g,2999)==0);
+ assert(!vf_touch_release_ready(&g,4000));assert(!vf_touch_release_ready(&g,4054));assert(vf_touch_release_ready(&g,4055));
  return 0;
 }
