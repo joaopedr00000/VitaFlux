@@ -189,3 +189,6 @@ All newly requested post-161 UI changes start pending until code commit and test
 
 ### Touch hotfix — user hardware report build 4a9116181ed5
 Long press did not work on hardware. Uploaded session has no gesture logs, so exact cause unconfirmed. Fix sample failure handling, increase slop to 18px with brief excursion tolerance, use monotonic ms, retry rejected hold and check on release, suppress release tap when menu opens. Add privacy-safe duration/outcome logs and host gesture test. Preserve all existing functionality. Current implemented long press targets remain messages and servers; DM/channel expanded menus remain pending. Hardware test required. No background voice changes.
+
+### Second touch correction — hardware report after #166
+CI #166 passed but owner still cannot use long press. No new log supplied, so exact failed route not established. Remove competing idle touch read, debounce brief no-contact samples, avoid converting rejected long holds to normal taps, classify dispatch result (1 message, 2 server, 3 sidebar, 4 friend; negative means rejected). Add initial sidebar and friends context panels with actual open/profile/copy actions only; remaining official actions still pending. Full menu parity not claimed. Keep #166 as previous successful compile. No voice/video changes.
