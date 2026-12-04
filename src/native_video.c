@@ -580,6 +580,7 @@ static int soft_worker(SceSize n,void *arg){
     console_logf("[video] VP9 row_mt=%d loop_filter_opt=%d",row,lf);
    }
    opened=1;console_logf("[video] async decoder ready codec=%d %ux%u threads=%u epoch=%u",codec,w,h,cfg.threads,g);
+    if(is9)console_logf("[video] VP9 SIMD conversion NEON=%d libvpx=%s",VF_YUV_NEON,vpx_codec_version_str());
   }
   {int rc=is9?vf_cap_decode(&cap,&ctx,au,(unsigned)len):vpx_codec_decode(&ctx,au,(unsigned)len,NULL,0);if(rc!=VPX_CODEC_OK){console_logf("[video] async decode error=%d",rc);goto recover;}}
   __atomic_add_fetch(&rx_decoded,1,__ATOMIC_RELAXED);
