@@ -1,4 +1,5 @@
 #include "video_360.h"
+#include "video_yuv.h"
 #include <assert.h>
 int main(void){
  unsigned w,h;
@@ -37,5 +38,14 @@ int main(void){
  assert(!memcmp(cached,scaled,sizeof cached));
  vf_rgba_fit_cached(cached,12,3,3,odd,28,7,5,scratch,1);
  assert(!memcmp(cached,scaled,sizeof cached));
+ uint8_t yy[64*16],uu[32*8],vv[32*8],nv[32*8*3/2];
+ for(unsigned i=0;i<sizeof yy;i++)yy[i]=(uint8_t)i;
+ for(unsigned i=0;i<sizeof uu;i++){uu[i]=(uint8_t)(i+17);vv[i]=(uint8_t)(255-i);}
+ vf_i420_scale_nv12(nv,32,8,yy,uu,vv,64,64,16);
+ for(unsigned j=0;j<8;j++)for(unsigned i=0;i<32;i++)assert(nv[j*32+i]==yy[j*2*64+i*2]);
+ for(unsigned j=0;j<4;j++)for(unsigned i=0;i<16;i++){assert(nv[256+j*32+2*i]==uu[j*2*32+i*2]);assert(nv[257+j*32+2*i]==vv[j*2*32+i*2]);}
+ uint8_t other[26*10*3/2];vf_i420_scale_nv12(other,26,10,yy,uu,vv,64,64,16);
+ for(unsigned j=0;j<10;j++)for(unsigned i=0;i<26;i++)assert(other[j*26+i]==yy[(j*16/10)*64+i*64/26]);
+ for(unsigned j=0;j<5;j++)for(unsigned i=0;i<13;i++){assert(other[260+j*26+2*i]==uu[(j*8/5)*32+i*32/13]);assert(other[261+j*26+2*i]==vv[(j*8/5)*32+i*32/13]);}
  return 0;
 }

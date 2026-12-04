@@ -68,3 +68,25 @@ static inline void vf_yuv_rgba_neon(uint8_t *dst,unsigned ds,const uint8_t *yp,u
  vf_yuv_rgba_pair(dst,ds,yp,ys,up,us,vp,vs,w,h);
 #endif
 }
+
+/* Planar AVC output -> reduced NV12. Preserve chroma phase, sample visible
+ * dimensions only, and use sequential NEON loads for exact half scale. */
+static inline void vf_i420_scale_nv12(uint8_t *dst,unsigned dw,unsigned dh,const uint8_t *yp,const uint8_t *up,const uint8_t *vp,unsigned pitch,unsigned sw,unsigned sh){
+ for(unsigned j=0;j<dh;j++){
+  const uint8_t *r=yp+(size_t)(j*sh/dh)*pitch;uint8_t *d=dst+(size_t)j*dw;unsigned i=0;
+#if VF_YUV_NEON
+  if(sw==2*dw)for(;i+16<=dw;i+=16){uint8x16x2_t a=vld2q_u8(r+2*i);vst1q_u8(d+i,a.val[0]);}
+#endif
+  unsigned pos=i*sw/dw,rem=i*sw%dw,step=sw/dw,rest=sw%dw;
+  for(;i<dw;i++){d[i]=r[pos];pos+=step;rem+=rest;if(rem>=dw){rem-=dw;pos++;}}
+ }
+ unsigned cw=dw/2,ch=dh/2,scw=sw/2,sch=sh/2;uint8_t *uv=dst+(size_t)dw*dh;
+ for(unsigned j=0;j<ch;j++){
+  const uint8_t *u=up+(size_t)(j*sch/ch)*(pitch/2),*v=vp+(size_t)(j*sch/ch)*(pitch/2);uint8_t *d=uv+(size_t)j*dw;unsigned i=0;
+#if VF_YUV_NEON
+  if(scw==2*cw)for(;i+8<=cw;i+=8){uint8x8x2_t a=vld2_u8(u+2*i),b=vld2_u8(v+2*i),pair;pair.val[0]=a.val[0];pair.val[1]=b.val[0];vst2_u8(d+2*i,pair);}
+#endif
+  unsigned pos=i*scw/cw,rem=i*scw%cw,step=scw/cw,rest=scw%cw;
+  for(;i<cw;i++){d[2*i]=u[pos];d[2*i+1]=v[pos];pos+=step;rem+=rest;if(rem>=cw){rem-=cw;pos++;}}
+ }
+}
