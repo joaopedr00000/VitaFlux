@@ -1250,20 +1250,23 @@ s=p.read_text()
 s='#include "social_features.h"\nstatic void vf_social_poll(void);\nstatic void vf_social_typing_pump(void);\nstatic void vf_social_open(void);\nstatic void vf_favorite_open(void);\nstatic int vf_prof_report_r[4];\nstatic void vf_social_bookmark(const char *,const char *,int);\nstatic void vf_social_report(const char *,const char *,const char *);\nstatic void vf_p2p_ask(const char *,int);\nextern int vf_dm_call_state(const char *);\nextern int vf_incoming_p2p(const char *);\n'+s
 a=s.index('static void menu_do(int sel)')
 s=s[:a]+Path('src/social_ui.inc').read_text()+'\n'+s[a:]
-gp_replace('ACT_PUBLISH, ACT_EDIT, ACT_DELETE, ACT_AUDIO, ACT_DOWNLOAD };','ACT_PUBLISH, ACT_EDIT, ACT_DELETE, ACT_AUDIO, ACT_DOWNLOAD, ACT_SAVE, ACT_UNSAVE, ACT_REPORT, ACT_JOIN_HISTORY };')
+gp_replace('ACT_PUBLISH, ACT_EDIT, ACT_DELETE, ACT_AUDIO, ACT_DOWNLOAD };','ACT_PUBLISH, ACT_EDIT, ACT_DELETE, ACT_AUDIO, ACT_DOWNLOAD, ACT_SAVE, ACT_UNSAVE, ACT_REPORT, ACT_JOIN_HISTORY, ACT_BOOKMARK_CHECK };')
 gp_replace('static int s_menu_acts[12];','static int s_menu_acts[16];')
 gp_replace('const char *items[12]; int n = 0;','const char *items[16]; int n = 0;')
 gp_replace('switch (s_menu_acts[sel]) {','''switch (s_menu_acts[sel]) {
+    case ACT_BOOKMARK_CHECK:if(!vf_social_busy)vf_bookmark_seen=0;return;
     case ACT_SAVE:s_menu=0;vf_social_bookmark(cid,s_act_msg,1);return;
     case ACT_UNSAVE:s_menu=0;vf_social_bookmark(cid,s_act_msg,0);return;
     case ACT_REPORT:s_menu=0;vf_social_report("message",cid,s_act_msg);return;
     case ACT_JOIN_HISTORY:s_menu=0;if(!vf_history_joinable(cid,s_act_msg)){set_toast(TR("Call ended","Chamada encerrada"));return;}if(voice_active()&&!strcmp(voice_channel_id(),cid)){s_call_panel=true;vf_grid_wake();return;}if(vf_incoming_p2p(cid)){vf_p2p_ask(cid,0);return;}if(voice_accept(cid,s_token,s_cacert)<0)set_toast(TR("Could not join call","Não foi possível entrar na chamada"));return;''')
-gp_replace('#undef ADD_ACT','''ADD_ACT(TR("Save message","Salvar mensagem"),ACT_SAVE);
-        ADD_ACT(TR("Remove bookmark","Remover favorito"),ACT_UNSAVE);
+gp_replace('#undef ADD_ACT','''int saved=s_have_open?vf_bookmark_menu(s_open_ch.id,s_act_msg):-1;
+        if(saved==0)ADD_ACT(TR("Add to favorites","Adicionar aos favoritos"),ACT_SAVE);
+        else if(saved==1)ADD_ACT(TR("Remove from favorites","Remover dos favoritos"),ACT_UNSAVE);
+        else ADD_ACT(saved==-2?TR("Checking bookmark...","Verificando favorito..."):TR("Retry bookmark check","Verificar favorito novamente"),ACT_BOOKMARK_CHECK);
         if(!s_act_own)ADD_ACT(TR("Report message","Denunciar mensagem"),ACT_REPORT);
         if(s_have_open&&(s_open_ch.type==CH_DM||s_open_ch.type==CH_GROUP_DM)&&vf_history_joinable(s_open_ch.id,s_act_msg))ADD_ACT(TR("Join this call","Entrar nesta chamada"),ACT_JOIN_HISTORY);
         #undef ADD_ACT''')
-gp_replace('int w = 250, rowh = 36, h = n * rowh + 12;','int w = 250, rowh = 32, h = n * rowh + 12;')
+gp_replace('int w = 250, rowh = 36, h = n * rowh + 12;','int w = 340, rowh = 30, h = n * rowh + 12;')
 gp_replace('static int pad_options_count(void){return (pad_has_call_option()?5:4)+(s_have_open?1:0)+vf_p2p_option();}','static int pad_options_count(void){return (pad_has_call_option()?5:4)+(s_have_open?1:0)+vf_p2p_option()+3;}')
 gp_replace('static int pad_option_action(int row){if(vf_p2p_option()&&row==pad_options_count()-1)return 6;return row+(pad_has_call_option()?0:1);}','static int pad_option_action(int row){if(row==pad_options_count()-1)return 9;if(row==pad_options_count()-2)return 8;if(row==pad_options_count()-3)return 7;if(vf_p2p_option()&&row==pad_options_count()-4)return 6;return row+(pad_has_call_option()?0:1);}')
 gp_replace('s_pad_option_rect[7][4]','s_pad_option_rect[10][4]')
