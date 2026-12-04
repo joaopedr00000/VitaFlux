@@ -83,6 +83,7 @@ static const char *vf_server_action(int i){
  case 5:return TR("Mark as read","Marcar como lido");
  case 6:return TR("Server information / invite / leave","Informações / convite / sair");
  case 7:return TR("Copy server ID","Copiar ID do servidor");
+ case 9:return TR("Report server","Denunciar servidor");
  default:return TR("Import local folders (no overwrite)","Importar pastas locais (sem sobrescrever)");
  }
 }
@@ -95,6 +96,7 @@ static void vf_server_action_do(int i){
   if(i==1&&!ime_get_text(TR("Rename folder","Renomear pasta"),"",next,sizeof next))return;
   vf_folder_spawn(i==1?VF_FOLDER_RENAME:VF_FOLDER_REMOVE,ids,1,next);return;
  }
+ if(i==9){vf_social_report("guild","",vf_server_gid);return;}
  if(i==8){vf_folder_spawn(VF_FOLDER_IMPORT,NULL,0,NULL);return;}
  if(i==3||i==4){vf_mute_start(i==3);return;}
  if(i==5){s_guild=gi;mark_guild_read();return;}
@@ -104,8 +106,8 @@ static void vf_server_action_do(int i){
 static void vf_server_input(unsigned p){
  if(p&SCE_CTRL_CIRCLE){vf_server_menu=0;return;}
  if(vf_server_menu==1){
-  if(p&SCE_CTRL_UP)vf_server_sel=(vf_server_sel+8)%9;
-  if(p&SCE_CTRL_DOWN)vf_server_sel=(vf_server_sel+1)%9;
+  if(p&SCE_CTRL_UP)vf_server_sel=(vf_server_sel+9)%10;
+  if(p&SCE_CTRL_DOWN)vf_server_sel=(vf_server_sel+1)%10;
   if(p&SCE_CTRL_CROSS)vf_server_action_do(vf_server_sel);return;
  }
  if(p&SCE_CTRL_START){vf_folder_commit();return;}
@@ -117,7 +119,7 @@ static void vf_server_input(unsigned p){
 }
 static void vf_server_touch(int x,int y,int dy,bool tap){
  if(vf_server_menu==1){if(!tap)return;if(x<220||x>=740||y<36||y>=508){vf_server_menu=0;return;}
-  if(y>=87&&y<87+9*45)vf_server_action_do((y-87)/45);else if(y<88&&x>690)vf_server_menu=0;return;}
+  if(y>=87&&y<87+10*41)vf_server_action_do((y-87)/41);else if(y<88&&x>690)vf_server_menu=0;return;}
  if(!tap){int max=vf_folder_n-VF_FOLDER_VISIBLE;if(max<0)max=0;vf_folder_scroll-=dy/20;if(vf_folder_scroll<0)vf_folder_scroll=0;if(vf_folder_scroll>max)vf_folder_scroll=max;return;}
  if(x<200||x>=760||y<16||y>=528){vf_server_menu=0;return;}
  if(y>=92&&y<92+VF_FOLDER_VISIBLE*44){int i=vf_folder_scroll+(y-92)/44;if(i<vf_folder_n){vf_folder_sel=i;vf_folder_rows[i].selected^=1;}return;}
@@ -129,7 +131,7 @@ static void vf_server_draw(void){
  ui_rect(0,0,SCREEN_W,SCREEN_H,RGBA8(0,0,0,176));
  if(vf_server_menu==1){
   ui_rounded_rect(220,36,520,472,12,COL_SIDEBAR);ui_text_bold_clip(238,50,FS_HEADER,COL_TEXT_BRIGHT,vf_server_name,438);pi_draw(PI_X,714,62,22,COL_TEXT_MUTED);
-  for(int i=0;i<9;i++){int y=87+i*45;ui_rounded_rect(232,y,496,41,7,i==vf_server_sel?COL_SELECTED:COL_ELEVATED);ui_text_clip(250,y+11,FS_BODY,COL_TEXT_BRIGHT,vf_server_action(i),460);}
+  for(int i=0;i<10;i++){int y=87+i*41;ui_rounded_rect(232,y,496,37,7,i==vf_server_sel?COL_SELECTED:COL_ELEVATED);ui_text_clip(250,y+11,FS_BODY,COL_TEXT_BRIGHT,vf_server_action(i),460);}
   return;
  }
  ui_rounded_rect(200,16,560,512,12,COL_SIDEBAR);ui_text_bold_clip(218,28,FS_HEADER,COL_TEXT_BRIGHT,TR("Create server folder","Criar pasta de servidores"),518);
