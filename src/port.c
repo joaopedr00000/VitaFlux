@@ -1579,14 +1579,14 @@ int vf_guild_mentions(const char *uid,const char *gid,vf_guild_mention *rows,int
 int vf_saved_list(const char *before,vf_saved_row *rows,int cap){
  if(!rows||cap<1||cap>25||(before&&*before&&!vf_id(before)))return -1;
  char path[128];snprintf(path,sizeof path,"/v1/users/@me/saved-messages?limit=%d%s%s",cap,before&&*before?"&before=":"",before?before:"");
- int rc,n=0;json_t *j=call("GET",path,NULL,&rc);if(rc!=200||!json_is_array(j)){if(j)json_decref(j);return -1;}
- size_t i;json_t *v;json_array_foreach(j,i,v){
+ int rc,n=0;json_t *j=call("GET",path,NULL,&rc);if(rc!=200||!json_is_array(j)){console_logf("[saved] list HTTP=%d rows=-1",rc);if(j)json_decref(j);return -1;}
+ int raw=(int)json_array_size(j);size_t i;json_t *v;json_array_foreach(j,i,v){
   if(n>=cap)break;const char *mid=str(v,"message_id"),*cid=str(v,"channel_id");if(!vf_id(mid)||!vf_id(cid))continue;
   vf_saved_row *r=&rows[n++];memset(r,0,sizeof *r);cp(r->cid,24,cid);cp(r->mid,24,mid);
   json_t *m=json_object_get(v,"message");r->available=!strcmp(str(v,"status"),"available")&&json_is_object(m)&&!strcmp(str(m,"id"),mid)&&!strcmp(str(m,"channel_id"),cid);
   if(r->available){cp(r->author,sizeof r->author,name(json_object_get(m,"author")));cp(r->preview,sizeof r->preview,str(m,"content"));}
  }
- json_decref(j);return n;
+ console_logf("[saved] list HTTP=%d rows=%d",rc,n);console_logf("[saved] raw rows=%d",raw);json_decref(j);return n;
 }
 /* Query once per menu opening; do not infer absence from a short page.
  * Official saved-message pagination uses the message snowflake as before. */
@@ -1609,7 +1609,7 @@ int vf_saved_contains(const char *cid,const char *mid){
 }
 int vf_saved_change(const char *cid,const char *mid,int save){
  if(!vf_id(mid)||(save&&!vf_id(cid)))return -1;
- if(save)return owned_body("POST","/v1/users/@me/saved-messages",json_pack("{s:s,s:s}","channel_id",cid,"message_id",mid));
+ if(save){int rc=owned_body("POST","/v1/users/@me/saved-messages",json_pack("{s:s,s:s}","channel_id",cid,"message_id",mid));console_logf("[saved] change save=1 HTTP=%d",rc);return rc;}
  char path[112];snprintf(path,sizeof path,"/v1/users/@me/saved-messages/%s",mid);return request_status("DELETE",path,NULL);
 }
 int vf_slowmode_state(const char *cid,int *seconds,int *retry_ms,int *bypass){
