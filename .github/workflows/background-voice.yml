@@ -1,0 +1,26 @@
+name: VitaFlux Background Voice Lab
+on:
+  push:
+    branches: [experimental/background-voice]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  bridge:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build isolated SceShell probe
+        run: |
+          docker run --rm -v "$PWD:/workspace" -w /workspace vitasdk/vitasdk:2026.08 bash -ec 'cmake -S labs/background-voice -B build-bg -DCMAKE_BUILD_TYPE=Release && cmake --build build-bg -j2'
+          sudo chown -R "$(id -u):$(id -g)" build-bg
+          test -s build-bg/VitaFluxPartyBridge.suprx
+          mkdir -p dist-bg
+          cp build-bg/VitaFluxPartyBridge.suprx labs/background-voice/README.md labs/background-voice/LICENSE dist-bg/
+          (cd dist-bg && sha256sum VitaFluxPartyBridge.suprx > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VitaFlux-Background-Voice-Lab-1.0-${{ github.run_number }}
+          path: dist-bg/
+          if-no-files-found: error
