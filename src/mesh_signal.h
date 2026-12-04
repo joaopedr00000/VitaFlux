@@ -36,6 +36,11 @@ static inline int vf_mesh_layout(const char *s,vf_mesh_line out[4]){
  for(int i=0;i<4;i++){if(!out[i].mid[0]||out[i].pt<0)return 0;for(int k=0;k<i;k++)if(!strcmp(out[i].mid,out[k].mid))return 0;}
  return 1;
 }
+/* A newer authenticated offer requires a fresh transport; never mix ICE
+ * candidates across generations. Same-generation ICE restarts are separate. */
+static inline int vf_mesh_new_generation(int offerer,int remote,json_int_t current,json_int_t incoming){
+ return !offerer&&remote&&incoming>current;
+}
 static inline int vf_mesh_offerer(const char *self,const char *peer){return strcmp(self,peer)<0;}
 static inline int vf_mesh_conn_ok(const char *s){return s&&*s&&strlen(s)<129&&strspn(s,"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")==strlen(s);}
 static inline int vf_mesh_signal_ok(json_t *j){
