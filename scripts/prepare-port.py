@@ -1564,3 +1564,39 @@ gp_replace('                    ui_text_clip(rx + raw + 8, y, FS_SMALL, COL_TEXT
                     ui_text_clip(rx + raw + 8, y, FS_SMALL, COL_TEXT_MUTED,
                                  preview,''')
 p.write_text(s)
+
+
+# Large touch-first contextual message menu; fixed 54px hitboxes, scroll instead of compress.
+p=Path("upstream/src/ui/browser.c")
+s=p.read_text()
+gp_replace('static int  s_menu = 0;', 'static int vf_menu_scroll;\nstatic int  s_menu = 0;')
+gp_replace('s_menu=1;s_menu_sel=0;s_menu_x=x;s_menu_y=y;', 's_menu=1;s_menu_sel=0;vf_menu_scroll=0;s_menu_x=x;s_menu_y=y;')
+gp_replace('int w = 340, rowh = 30; if(n>0&&n*rowh+12>SCREEN_H-TOPBAR_H-12)rowh=(SCREEN_H-TOPBAR_H-24)/n;int h=n*rowh+12;', 'int w=620,rowh=54,visible=n<7?n:7,h=visible*rowh+68;')
+gp_replace('        int x = s_menu_x, yy = s_menu_y;\n        if (x + w > SCREEN_W - 8) x = SCREEN_W - 8 - w;\n        if (yy + h > SCREEN_H - 8) yy = SCREEN_H - 8 - h;\n        if (yy < TOPBAR_H + 4) yy = TOPBAR_H + 4;\n        s_menu_rx = x;', '        int x=(SCREEN_W-w)/2,yy=(SCREEN_H-h)/2;\n        s_menu_rx = x;') if s.count('        int x = s_menu_x, yy = s_menu_y;\n        if (x + w > SCREEN_W - 8) x = SCREEN_W - 8 - w;\n        if (yy + h > SCREEN_H - 8) yy = SCREEN_H - 8 - h;\n        if (yy < TOPBAR_H + 4) yy = TOPBAR_H + 4;\n        s_menu_rx = x;')==1 else None
+a=s.index('int w=620,rowh=54')
+b=s.index('s_menu_rx = x;',a)
+if 'int x = s_menu_x' in s[a:b]:
+    z=s.index('int x = s_menu_x',a)
+    s=s[:z]+'int x=(SCREEN_W-w)/2,yy=(SCREEN_H-h)/2;\n        '+s[b:]
+gp_replace('        if (s_menu_sel >= n) s_menu_sel = n - 1;\n        for (int i = 0; i < n; i++) {\n            int ry = yy + 6 + i * rowh;\n            if (i == s_menu_sel) ui_rounded_rect(x + 4, ry, w - 8, rowh - 2, 6, COL_SELECTED);\n            unsigned col = (s_menu_acts[i]==ACT_DELETE) ? COL_RED : COL_TEXT;\n            ui_text_clip(x+14,ry+7,FS_CHANNEL,col,items[i],w-28);\n        }',r'''        if(s_menu_sel>=n)s_menu_sel=n-1;
+        int max=(n-visible)*rowh;if(vf_menu_scroll<0)vf_menu_scroll=0;if(vf_menu_scroll>max)vf_menu_scroll=max;
+        int first=vf_menu_scroll/rowh;
+        ui_text_bold_clip(x+20,yy+14,FS_HEADER,COL_TEXT_BRIGHT,TR("Message actions","Ações da mensagem"),w-80);
+        for(int k=0;k<visible&&first+k<n;k++){
+            int i=first+k,ry=yy+58+k*rowh;
+            unsigned col=s_menu_acts[i]==ACT_DELETE||s_menu_acts[i]==ACT_REPORT?COL_RED:COL_TEXT_BRIGHT;
+            ui_rounded_rect(x+12,ry,w-24,49,9,i==s_menu_sel?COL_SELECTED:COL_SIDEBAR);
+            pi_draw(s_menu_acts[i]==ACT_REACT?PI_SMILEY:s_menu_acts[i]==ACT_REPLY?PI_CHAT_CIRCLE:s_menu_acts[i]==ACT_PIN?PI_PUSH_PIN:PI_LIST,x+38,ry+25,24,col);
+            ui_text_clip(x+62,ry+12,FS_BODY,col,items[i],w-88);
+        }
+        if(n>visible){int bh=visible*rowh,th=bh*visible/n;ui_rect(x+w-7,yy+58+(bh-th)*first/(n-visible),3,th,COL_TEXT_MUTED);}''')
+gp_replace('            int row = (y - (s_menu_ry + 6)) / s_menu_rowh;\n            if (row >= 0 && row < s_menu_rows) menu_do(row);','            if(y>=s_menu_ry+58&&y<s_menu_ry+58+7*s_menu_rowh){int row=vf_menu_scroll/s_menu_rowh+(y-s_menu_ry-58)/s_menu_rowh;if(row>=0&&row<s_menu_rows)menu_do(row);}')
+gp_replace('    if (!tap && s_menu == 3)', '    if(!tap&&s_menu==1){vf_menu_scroll-=dy;int max=(s_menu_rows>7?s_menu_rows-7:0)*54;if(vf_menu_scroll<0)vf_menu_scroll=0;if(vf_menu_scroll>max)vf_menu_scroll=max;return;}\n    if (!tap && s_menu == 3)')
+gp_replace('        if (pressed & SCE_CTRL_CROSS) {\n            if (s_menu == 1) menu_do(s_menu_sel);','        if(s_menu==1&&(pressed&(SCE_CTRL_UP|SCE_CTRL_DOWN|SCE_CTRL_LEFT|SCE_CTRL_RIGHT))){int first=vf_menu_scroll/54;if(s_menu_sel<first)vf_menu_scroll=s_menu_sel*54;else if(s_menu_sel>=first+7)vf_menu_scroll=(s_menu_sel-6)*54;}\n        if (pressed & SCE_CTRL_CROSS) {\n            if (s_menu == 1) menu_do(s_menu_sel);')
+# Widen side context menus and use large icons.
+gp_replace('if(x<230||x>=730||y<126||y>=190+n*54)', 'if(x<170||x>=790||y<96||y>=164+n*64)')
+gp_replace('if(y>=190)vf_side_action((y-190)/54);','if(y>=164)vf_side_action((y-164)/64);')
+gp_replace('ui_rounded_rect(230,126,500,64+n*54,12,COL_SIDEBAR);','ui_rounded_rect(170,96,620,68+n*64,14,COL_SIDEBAR);')
+gp_replace('ui_text_bold_clip(250,146,FS_HEADER,COL_TEXT_BRIGHT,vf_side_ch.name,460);','ui_text_bold_clip(192,116,FS_HEADER,COL_TEXT_BRIGHT,vf_side_ch.name,576);')
+gp_replace('for(int i=0;i<n;i++){int y=190+i*54;ui_rounded_rect(242,y,476,48,8,i==vf_side_sel?COL_SELECTED:COL_ELEVATED);ui_text_clip(258,y+12,FS_BODY,COL_TEXT_BRIGHT,vf_side_label(i),438);}', 'for(int i=0;i<n;i++){int y=164+i*64;ui_rounded_rect(182,y,596,58,9,i==vf_side_sel?COL_SELECTED:COL_ELEVATED);pi_draw(i==0?PI_CHAT_CIRCLE:PI_LIST,210,y+29,26,COL_TEXT_BRIGHT);ui_text_clip(238,y+17,FS_BODY,COL_TEXT_BRIGHT,vf_side_label(i),520);}')
+p.write_text(s)
