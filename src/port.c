@@ -1092,7 +1092,10 @@ static int vl_mesh_member(char peer[129],char uid[24]){
 }
 static int vl_mesh_alive(void *arg){
  vl_probe_job *j=arg;char peer[129]="",uid[24]="";vl_lock();
- int ok=vl_epoch==j->epoch&&vl_p2p&&vl_mesh_granted&&(vl_state==VL_PROBE||vl_state==VL_SIGNAL_OK)&&vl_mesh_member(peer,uid)==1&&!strcmp(peer,vl_mesh_peer)&&!strcmp(uid,vl_mesh_uid);vl_unlock();return ok;
+ int count=vl_mesh_member(peer,uid);
+ int reason=vl_epoch!=j->epoch?1:!vl_p2p||!vl_mesh_granted?2:vl_state!=VL_PROBE&&vl_state!=VL_SIGNAL_OK?3:count!=1?4:strcmp(peer,vl_mesh_peer)||strcmp(uid,vl_mesh_uid)?5:0;
+ if(reason)console_logf("[p2p] session ended reason=%d state=%d roster=%d",reason,vl_state,count);
+ vl_unlock();return !reason;
 }
 static int vl_mesh_send(void *arg,json_t *data){
  vl_probe_job *j=arg;if(!vf_mesh_signal_ok(data))return 0;vl_lock();
@@ -1107,10 +1110,10 @@ static json_t *vl_mesh_recv(void *arg){
 }
 static void vl_mesh_signal(json_t *d){
  const char *peer=str(d,"from"),*uid=str(d,"user_id");
- if(!vl_mesh_granted||!vl_p2p||strcmp(str(d,"channel_id"),vl_channel)||*str(d,"guild_id")||!vf_mesh_conn_ok(peer))return;
- char p[129]="",u[24]="";if(vl_mesh_member(p,u)!=1||strcmp(peer,p)||strcmp(uid,u))return;
+ if(!vl_mesh_granted||!vl_p2p||strcmp(str(d,"channel_id"),vl_channel)||*str(d,"guild_id")||!vf_mesh_conn_ok(peer)){console_logf("[p2p] signal ignored reason=%d",1);return;}
+ char p[129]="",u[24]="";if(vl_mesh_member(p,u)!=1||strcmp(peer,p)||strcmp(uid,u)){console_logf("[p2p] signal ignored reason=%d",2);return;}
  if(vl_mesh_peer[0]&&strcmp(peer,vl_mesh_peer))return;
- json_t *data=json_object_get(d,"data");if(!vf_mesh_signal_ok(data))return;
+ json_t *data=json_object_get(d,"data");if(!vf_mesh_signal_ok(data)){console_logf("[p2p] signal ignored reason=%d",3);return;}
  if(vl_mesh_ni>=VF_MESH_QUEUE){vl_state=VL_FAILED;vl_deadline=gw_now()+1000;return;}
  vl_mesh_in[vl_mesh_ni++]=json_incref(data);
 }
@@ -1172,7 +1175,7 @@ static void vf_voice_event(const char *event,json_t *d){
  vl_lock();
  roster_event(event,d);vl_observe_remote();
  if(!strcmp(event,"VOICE_SIGNAL")){vl_mesh_signal(d);vl_unlock();return;}
- if(!strcmp(event,"VOICE_SERVER_UPDATE")&&vl_mesh_granted&&!strcmp(cid,vl_channel)&&!strcmp(str(d,"connection_id"),vl_conn)&&!json_is_true(json_object_get(d,"p2p"))){vl_error=3;vl_state=VL_FAILED;vl_deadline=gw_now()+1000;vl_unlock();return;}
+ if(!strcmp(event,"VOICE_SERVER_UPDATE")&&vl_mesh_granted&&!strcmp(cid,vl_channel)&&!strcmp(str(d,"connection_id"),vl_conn)&&!json_is_true(json_object_get(d,"p2p"))){console_logf("[p2p] server revoked direct grant");vl_error=3;vl_state=VL_FAILED;vl_deadline=gw_now()+1000;vl_unlock();return;}
  if(!strcmp(event,"CALL_CREATE")||!strcmp(event,"CALL_UPDATE")){
   if(vf_id(cid)){
    int ring=0;size_t i;json_t *v;json_array_foreach(json_object_get(d,"ringing"),i,v)if(json_is_string(v)&&!strcmp(json_string_value(v),me))ring=1;
@@ -1188,13 +1191,13 @@ static void vf_voice_event(const char *event,json_t *d){
   if(!strcmp(vl_consent_cid,cid))vl_consent_cid[0]=0;
   if(!strcmp(vl_ignored,cid))vl_ignored[0]=0;
   if(!strcmp(vl_incoming,cid))vl_incoming[0]=0;
-  if(vl_state!=VL_IDLE&&!strcmp(cid,vl_channel)){vl_pending=2;vl_state=VL_LEAVING;}
+  if(vl_state!=VL_IDLE&&!strcmp(cid,vl_channel)){if(vl_p2p)console_logf("[p2p] gateway call deleted");vl_pending=2;vl_state=VL_LEAVING;}
  }else if(!strcmp(event,"VOICE_STATE_UPDATE")){
   const char *conn=str(d,"connection_id");
   if(vl_state!=VL_IDLE&&vf_id(uid)){
    if(!strcmp(cid,vl_channel)){
     if(!strcmp(uid,vl_me)&&*vl_conn&&!strcmp(conn,vl_conn))console_logf("[voice] membership confirmed");
-   }else if(!strcmp(uid,vl_me)&&*vl_conn&&!strcmp(conn,vl_conn)){vl_reset();}
+   }else if(!strcmp(uid,vl_me)&&*vl_conn&&!strcmp(conn,vl_conn)){if(vl_p2p)console_logf("[p2p] gateway removed own membership");vl_reset();}
    
   }
  }else if(!strcmp(event,"VOICE_SERVER_UPDATE")&&vl_state==VL_JOINING&&!strcmp(cid,vl_channel)&&!strcmp(str(d,"guild_id"),vl_guild)){

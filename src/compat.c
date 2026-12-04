@@ -105,6 +105,7 @@ static void append_locked(const char *line,unsigned n){
 static void emit(const char *fmt,va_list ap){
  if(vf_log_health()<0)return;
  static const char *const safe[]={
+ "[p2p] local SDP layout=%d bytes=%u","[p2p] remote offer layout=%d","[p2p] remote answer layout=%d","[p2p] remote SDP applied=%d","[p2p] session ended reason=%d state=%d roster=%d","[p2p] signal ignored reason=%d","[p2p] server revoked direct grant","[p2p] gateway call deleted","[p2p] gateway removed own membership",
  "[video] AVC NV12 decode fallback rc=%d","[video] AVC NV12 unsupported output","[video] AVC NV12 stages decode_us=%u copy_us=%u source=%ux%u","[video] AVC NV12 texture fallback","[video] AVC NV12 GPU active %ux%u",
  "[video] AVC stages decode_us=%u scale_us=%u output=%ux%u","[video] AVC adaptive fps=15 total_us=%u","[p2p] SDP retry role=%d attempt=%d","[p2p] gateway signal send rc=%d",
  "[video] AVC inputs=%u no_output=%u opens=%u","[p2p] signal tx type=%d ok=%d","[p2p] role offerer=%d stun_count=%u","[p2p] signal rx type=%d","[p2p] candidate apply rc=%d","[p2p] selected ICE pair present=1","[p2p] negotiation remote_sdp=%d ice_tx=%u ice_rx=%u selected_pair=%d",

@@ -14,13 +14,15 @@ static int mesh_send(const vf_mesh_io *io,json_t *j){
 }
 static int mesh_add(call *c,const vf_mesh_line lines[4],int offer,int tr[4],const char *uid){
  for(int i=0;i<4;i++){
-  rtcTrackInit t={0};t.direction=i==0?RTC_DIRECTION_SENDRECV:RTC_DIRECTION_INACTIVE;
+  /* Match the official four-transceiver SDP layout. Only the microphone
+   * has a packetizer or subscription; placeholders never send media. */
+  rtcTrackInit t={0};t.direction=RTC_DIRECTION_SENDRECV;
   /* For the offerer, provide a VP8 placeholder. In answers mirror the
      remote selected video codec through its full media description below. */
   t.codec=(i==0||i==3)?RTC_CODEC_OPUS:lines[i].codec==2?RTC_CODEC_H264:RTC_CODEC_VP8;t.payloadType=lines[i].pt;
   if(t.codec==RTC_CODEC_H264)t.profile="level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f";
   uint32_t seed[3];if(!rng(seed,sizeof seed))return 0;
-  t.ssrc=seed[0]?seed[0]:1;t.mid=lines[i].mid;t.name="vita";t.msid="vita";t.trackId=i==0?"microphone":"unused";
+  t.ssrc=seed[0]?seed[0]:1;t.mid=lines[i].mid;t.name="vita";t.msid="vita";static const char *const ids[]={"microphone","camera","screen_share","screen_share_audio"};t.trackId=ids[i];
   tr[i]=rtcAddTrackEx(c->pc[0],&t);if(tr[i]<0)return 0;
   if(i==0){
    c->track=tr[i];c->ssrc=t.ssrc;
@@ -34,6 +36,8 @@ static int mesh_add(call *c,const vf_mesh_line lines[4],int offer,int tr[4],cons
 }
 static void mesh_description(int pc,const char *sdp,const char *type,void *ptr){
  call *c=ptr;if(!c||LOAD(&c->stop)||pc!=c->pc[0])return;
+ vf_mesh_line lines[4];int layout=vf_mesh_layout(sdp,lines);console_logf("[p2p] local SDP layout=%d bytes=%u",layout,(unsigned)strlen(sdp));
+ if(!layout){SAVE(&c->overflow,1);return;}
  size_t n=strlen(sdp);if(n>=VF_MESH_SDP_MAX||!n||(strcmp(type,"offer")&&strcmp(type,"answer"))){SAVE(&c->overflow,1);return;}
  event e={.field=!strcmp(type,"offer")?1:2};e.sdp=malloc(n+1);if(!e.sdp){SAVE(&c->overflow,1);return;}memcpy(e.sdp,sdp,n+1);if(!push(c,&e))clear_event(&e);
 }
@@ -75,10 +79,11 @@ int vf_native_mesh_run(const vf_mesh_io *io,const char *self,const char *peer,co
     /* Only the exact four sections, with Opus and compatible video placeholder
        codecs, are supported by the first lab. */
     ok=vf_mesh_layout(sdp,lines);
-    if(ok){gen=g;ok=mesh_add(c,lines,0,tr,uid)&&rtcSetRemoteDescription(c->pc[0],sdp,"offer")>=0&&rtcSetLocalDescription(c->pc[0],"answer")>=0;remote=ok;}
+    console_logf("[p2p] remote offer layout=%d",ok);
+    if(ok){gen=g;ok=mesh_add(c,lines,0,tr,uid)&&rtcSetRemoteDescription(c->pc[0],sdp,"offer")>=0&&rtcSetLocalDescription(c->pc[0],"answer")>=0;remote=ok;console_logf("[p2p] remote SDP applied=%d",ok);}
    }else if(!strcmp(t,"answer")&&offer&&!remote&&g==gen){
     vf_mesh_line lines[4];const char *sdp=json_string_value(json_object_get(j,"sdp"));
-    ok=vf_mesh_layout(sdp,lines)&&lines[0].pt==111&&rtcSetRemoteDescription(c->pc[0],sdp,"answer")>=0;remote=ok;
+    int layout=vf_mesh_layout(sdp,lines);console_logf("[p2p] remote answer layout=%d",layout);ok=layout&&lines[0].pt==111&&rtcSetRemoteDescription(c->pc[0],sdp,"answer")>=0;remote=ok;console_logf("[p2p] remote SDP applied=%d",ok);
    }else if(!strcmp(t,"ice")&&g>0){
     json_t *ice=json_object_get(j,"c");
     if(!json_is_null(ice)){
@@ -132,7 +137,8 @@ int vf_native_mesh_run(const vf_mesh_io *io,const char *self,const char *peer,co
   if(now()-last>=5000){last=now();console_logf("[p2p] negotiation remote_sdp=%d ice_tx=%u ice_rx=%u selected_pair=%d",remote,ice_sent,ice_received,pair_reported);console_logf("[p2p] state=%d tx=%u rx=%u capture=%u want=%d",st,LOAD(&c->sent),LOAD(&received),LOAD(&c->captured),LOAD(&c->mesh_want));}
   sceKernelDelayThread(10000);
  }
- if(!io->alive(io->opaque))result=0;
+ if(!io->alive(io->opaque))result=c->media?0:-8;
+ else if(LOAD(&c->overflow))result=-6;
 cleanup:
  if(local_offer){vf_clear(local_offer,strlen(local_offer));free(local_offer);}
  SAVE(&media_ready,0);SAVE(&muted,1);SAVE(&deafened,1);SAVE(&c->stop,1);stop_thread(c->tx);stop_thread(c->rx);
