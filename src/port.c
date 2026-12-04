@@ -1602,6 +1602,17 @@ int vf_saved_change(const char *cid,const char *mid,int save){
  if(save)return owned_body("POST","/v1/users/@me/saved-messages",json_pack("{s:s,s:s}","channel_id",cid,"message_id",mid));
  char path[112];snprintf(path,sizeof path,"/v1/users/@me/saved-messages/%s",mid);return request_status("DELETE",path,NULL);
 }
+int vf_slowmode_state(const char *cid,int *seconds,int *retry_ms,int *bypass){
+ if(!vf_id(cid)||!seconds||!retry_ms||!bypass)return -1;
+ char path[112];snprintf(path,sizeof path,"/v1/channels/%s/slowmode",cid);
+ int rc=0;json_t *j=call("GET",path,NULL,&rc);
+ if(rc!=200||!json_is_object(j)){if(j)json_decref(j);return -1;}
+ json_t *a=json_object_get(j,"rate_limit_per_user"),*b=json_object_get(j,"retry_after_ms"),*c=json_object_get(j,"can_bypass");
+ json_int_t sec=json_integer_value(a),ms=json_integer_value(b);
+ int ok=json_is_integer(a)&&json_is_integer(b)&&json_is_boolean(c)&&sec>=0&&sec<=21600&&ms>=0&&ms<=21600000;
+ if(ok){*seconds=(int)sec;*bypass=json_is_true(c);*retry_ms=*bypass?0:(int)ms;}
+ json_decref(j);return ok?0:-1;
+}
 static int vf_report_target(const char *t){return t&&(!strcmp(t,"message")||!strcmp(t,"user")||!strcmp(t,"guild"));}
 static int vf_report_locale(const char *l){return l&&(!strcmp(l,"en-US")||!strcmp(l,"pt-BR"));}
 json_t *vf_report_flow(const char *target,const char *locale,int *status){
