@@ -1,6 +1,6 @@
 # VitaFlux roadmap
 
-Status: planned, not implemented by this documentation update. Preserve the working client and collect Video Lab 1.0 results before selecting further video changes.
+Status: release frozen pending complete background voice and foreground call restoration.
 
 ## Next UI milestone — automatic incoming call mode
 
@@ -23,3 +23,13 @@ See [Video Lab](VIDEO_LAB.md) and [previous VP9 experiments](VP9_LAB.md).
 - [x] Offline 1080p30 -> 540p30 paced: NV12 29.07 FPS, direct planar 29.19 FPS, zero decode errors, P95 local latency 24.241 / 6.913 ms at 500 MHz. Short synthetic test, not sustained or live validation. The unpaced planar cases were incomplete (hardware output count), not a valid throughput pass.
 - [x] User chose a conservative 540p24 live target. Use the existing validated NV12 mailbox path, deadline-based rate limiter (30->24 without systematic half-rate), sustained adaptation 24->15->10 and recovery. Preserve non-HD lower profiles. Direct mapped YUV remains experimental until cross-thread ownership and long-run visual correctness are verified.
 - [ ] Validate live 540p24 (including actual presented FPS, memory, audio, latency and stock clocks). No release until checked.
+
+## Release freeze — mandatory owner approval
+
+No GitHub Release, prerelease, tag-driven publication, updater distribution, or public launch until the owner explicitly approves after all mandatory checks pass. CI artifacts are test builds only. Background voice is a release blocker, not a post-release optional milestone. Existing releases are not changed.
+
+- [ ] Integrate the opt-in ThePurpleChat-derived resident plugin with the native Fluxer audio engine; confirm real incoming/outgoing standard and P2P calls, bidirectional audio, microphone/mute/deafen, stable connection and game audio compatibility.
+- [ ] Explicit handoff to background and return to foreground: opening VitaFlux during an active resident call must restore the exact account/channel/peer and open the call UI directly, not login or initiate another call. Allow viewing shared screens and webcams immediately, including 540p24 experimental profile. Preserve consent, mute/deafen, and call identity. Avoid double gateway/RTC/audio ownership; use authenticated local session state, atomic ownership transfer, timeout/rollback, no token on disk, and fail safely. Prefer continuity without audible interruption; if reconnect is unavoidable, measure it and require owner acceptance.
+- [ ] Test the round trip repeatedly (VitaFlux → game → VitaFlux → game), including a friend asking to view their screen, long sessions, reconnects, low memory, stopped plugin, app close/reopen, and cleanup. Verify incoming P2P recognition and persistent warning preference as part of the same release gate.
+- [ ] Validate real hardware and resolve all reproducible blocking call regressions; "100%" means all agreed acceptance tests pass, not a guarantee against every possible future failure.
+- [ ] Owner explicitly approves release after reviewing results. Until then only downloadable CI artifacts; automatic GitHub publishing disabled.
