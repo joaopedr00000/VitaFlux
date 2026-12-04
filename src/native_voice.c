@@ -230,7 +230,11 @@ static int rx_worker(SceSize n,void *arg){
   memset(mix,0,sizeof mix);memset(stream_mix,0,sizeof stream_mix);int active=0;
   if(lock(c)){
    for(unsigned i=0;i<c->nsp;i++){
-    speaker *s=&c->sp[i];if(!s->dec){int err;s->dec=opus_decoder_create(48000,1,&err);if(!s->dec)continue;}
+    speaker *s=&c->sp[i];
+    /* Idle tracks need no decoder or concealment work. Unselected screen
+     * audio must not retain old packets when the viewer changes. */
+    if(s->source==4&&(!c->stream_uid[0]||strcmp(c->stream_uid,s->uid))){s->count=0;s->started=0;vf_voice_pcm_set(&s->pcm,0);if(s->dec){opus_decoder_destroy(s->dec);s->dec=NULL;}continue;}
+    if(!s->dec){if(!s->count)continue;int err;s->dec=opus_decoder_create(48000,1,&err);if(!s->dec)continue;}
     if(!s->started){
      if(!c->mesh){unsigned buffered=0;for(unsigned k=0;k<s->count;k++)buffered+=s->q[k].samples;if(!vf_audio_prefill(buffered,s->count,QMAX,s->source==4?3840u:1920u))continue;opus_decoder_ctl(s->dec,OPUS_RESET_STATE);vf_voice_pcm_set(&s->pcm,0);}
      else if(s->source==4){unsigned buffered=0;for(unsigned k=0;k<s->count;k++)buffered+=s->q[k].samples;if(!vf_stream_prefill(buffered,s->count,8))continue;}
