@@ -33,3 +33,8 @@ No GitHub Release, prerelease, tag-driven publication, updater distribution, or 
 - [ ] Test the round trip repeatedly (VitaFlux → game → VitaFlux → game), including a friend asking to view their screen, long sessions, reconnects, low memory, stopped plugin, app close/reopen, and cleanup. Verify incoming P2P recognition and persistent warning preference as part of the same release gate.
 - [ ] Validate real hardware and resolve all reproducible blocking call regressions; "100%" means all agreed acceptance tests pass, not a guarantee against every possible future failure.
 - [ ] Owner explicitly approves release after reviewing results. Until then only downloadable CI artifacts; automatic GitHub publishing disabled.
+
+## Shared VitaParty requirement
+- [x] Adopt ThePurpleChat's existing shared diagnostic ABI and eliminate the separate VitaFluxPartyBridge build from the experimental branch.
+- [ ] Test using the same installed VitaParty/QuickMenuReborn stack (shared-lab 01.61 or compatible update via existing installer), then adapt provider-specific audio backend inside that single distribution. No separate plugin installation or shared credentials.
+- [ ] Verify same-call return, cross-provider exclusion, mute and cleanup. Release remains frozen.

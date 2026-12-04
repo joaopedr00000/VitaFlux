@@ -1,4 +1,5 @@
 #include "native_video.h"
+#include "vitaparty_presence_vita.h"
 #include <psp2/ctrl.h>
 #include <psp2/kernel/processmgr.h>
 #include <psp2/kernel/threadmgr.h>
@@ -240,7 +241,7 @@ draw_handoff_qr();}else ui_text(150,245,FS_BODY,COL_TEXT_MUTED,auth_auto?"Connec
 extern void vf_rtc_pthread_boot(void);
 int main(void){
  if(!update_recover_startup()){sceKernelExitProcess(0);return 0;}
- vf_log_init();console_logf("[ui] startup");
+ vf_log_init();console_logf("[ui] startup");vf_party_presence_publish(0);
  vf_rtc_pthread_boot();vf_native_voice_init_controls();vf_video_cap_init();
  sceKernelChangeThreadCpuAffinityMask(sceKernelGetThreadId(),SCE_KERNEL_CPU_MASK_USER_0);
  if(vita2d_init_advanced_with_msaa(16*1024*1024,SCE_GXM_MULTISAMPLE_2X)<0){console_logf("[gpu] init failed");return 1;}
@@ -249,6 +250,9 @@ int main(void){
  int call_locked=0,call_guard=0;uint64_t power_next=0,unlock_start=0;
  while(run){SceCtrlData p={0};sceCtrlPeekBufferPositive(0,&p,1);unsigned e=p.buttons&~prev;prev=p.buttons;
  uint64_t power_now=sceKernelGetSystemTimeWide();
+ static unsigned party_prev;static uint64_t party_next;
+ unsigned party_state=stage==2&&voice_active()?(voice_media_ready()?2u:1u):0u;
+ if(party_state!=party_prev||(party_state&&power_now>=party_next)){int ok=vf_party_presence_publish(party_state);if(!ok&&party_state!=party_prev)console_logf("[party] presence publish failed");party_prev=party_state;party_next=power_now+2000000ULL;}
  if(stage==2&&voice_active()){if(power_now>=power_next){sceKernelPowerTick(SCE_KERNEL_POWER_TICK_DISABLE_AUTO_SUSPEND);power_next=power_now+10000000ULL;}}else power_next=0;
  if(stage==2&&browser_wants_call_screen_lock()&&voice_media_ready()&&!browser_video_modal_active()&&!inlinekbd_active()){call_locked=1;unlock_start=0;down=0;voice_audio_ptt_set(0);vita2d_start_drawing();vita2d_clear_screen();vita2d_draw_rectangle(0,0,960,544,0xff000000);vita2d_end_drawing();vita2d_swap_buffers();scePowerRequestDisplayOff();}
  if(call_locked){voice_audio_ptt_set(0);down=0;if(p.buttons&SCE_CTRL_START){if(!unlock_start)unlock_start=power_now;}else unlock_start=0;if(!voice_active()||(unlock_start&&power_now-unlock_start>=1000000ULL)){call_locked=0;call_guard=1;scePowerRequestDisplayOn();browser_notify(TR("Screen unlocked","Tela desbloqueada"));}else{sceKernelDelayThread(20000);continue;}}
@@ -287,6 +291,7 @@ int main(void){
  if(browser_wants_logout()){char check[512]={0},uid[24];store_lock();snprintf(uid,sizeof uid,"%s",store_me_id());store_unlock();if(tokenstore_unlocked()){accounts_remove(uid);tokenstore_clear();}if(tokenstore_unlocked()&&tokenstore_load(check,sizeof check)){vf_clear(check,sizeof check);browser_notify("Could not clear saved session; try again");}else{vf_clear(check,sizeof check);console_logf("[vault] explicit logout");json_t *j=vf_request(&s,"POST","/v1/auth/logout",NULL,1);if(j)json_decref(j);run=0;}}else if(browser_wants_add_account()){if(voice_active())browser_notify(TR("Leave the call before adding an account","Saia da chamada antes de adicionar conta"));else if(tokenstore_unlocked()&&request_add_account()){relaunch=1;run=0;}else browser_notify(TR("Could not start account linking","Não foi possível iniciar vínculo da conta"));}
  }
  draw();if(stage==2&&!vf_loading_pending()){browser_ime_pump();if(g_settings.perf_overlay||console_perf_logging())perf_sample();if(g_settings.low_battery&&!p.buttons&&!down&&!voice_active()&&!browser_video_modal_active()&&!inlinekbd_active()&&!browser_wants_redraw())sceKernelDelayThread(40000);}}
+ vf_party_presence_publish(0);
  if(stage==2){tokenstore_lock();vf_clear(&s,sizeof s);console_logf("[ui] exit");if(relaunch)sceAppMgrLoadExec("app0:eboot.bin",NULL,NULL);sceKernelExitProcess(0);return 0;}
  if(auth_thread>=0){auth_cancelled=1;sceKernelWaitThreadEnd(auth_thread,NULL,NULL);sceKernelDeleteThread(auth_thread);vf_clear(&auth_copy,sizeof auth_copy);}if(stage==1)cancel();if(vf_loading_tried)vf_loading_release();tokenstore_lock();vf_clear(&s,sizeof s);reset(&guilds,NULL);reset(&channels,NULL);reset(&messages,NULL);inlinekbd_close();if(net>=0)net_finish();ui_fini();vita2d_fini();console_logf("[ui] exit");sceKernelExitProcess(0);return 0;
 }

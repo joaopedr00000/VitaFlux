@@ -1,7 +1,7 @@
 name: VitaFlux CI
 on:
   push:
-    branches: [main, native-voice, next-0141]
+    branches: [main, native-voice, next-0141, experimental/background-voice]
   pull_request:
   workflow_dispatch:
     inputs:
@@ -53,6 +53,7 @@ jobs:
       - run: cc -std=c11 -Wall -Wextra -Werror -Isrc tests/test_voice_security.c -o /tmp/test-voice-security && /tmp/test-voice-security
       - run: python3 tests/test_instance_build.py
       - run: cc -std=c11 -Wall -Wextra -Werror -Isrc tests/test_login_url.c -o /tmp/test-login && /tmp/test-login && cc -std=c11 -Wall -Wextra -Werror -Isrc '-DVF_SELFHOST_ORIGIN="https://example.org"' tests/test_login_url.c -o /tmp/test-login-instance && /tmp/test-login-instance
+      - run: cc -std=c11 -Wall -Wextra -Werror -Isrc tests/test_vitaparty_presence.c -o /tmp/test-party-presence && /tmp/test-party-presence
       - run: cc -std=c11 -Wall -Wextra -Werror -Isrc tests/test_video_360.c -o /tmp/test-video-360 && /tmp/test-video-360
       - run: cc -std=c11 -Wall -Wextra -Werror -Isrc tests/test_video_selection.c -o /tmp/test-video-selection && /tmp/test-video-selection
       - run: cc -std=c11 -Wall -Wextra -Werror -Isrc tests/test_video_payload.c -o /tmp/test-video-payload && /tmp/test-video-payload
