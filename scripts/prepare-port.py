@@ -1312,16 +1312,19 @@ p.write_text(s)
 p=Path("upstream/src/main.c")
 s=p.read_text()
 gp_replace('#include "ui/browser.h"','#include "ui/browser.h"\n#include "touch_gesture.h"')
-gp_replace('                SceTouchData td;\n                sceTouchPeek(SCE_TOUCH_PORT_FRONT, &td, 1);\n                bool down = td.reportNum > 0;', '                SceTouchData td={0};\n                int touch_rc=sceTouchPeek(SCE_TOUCH_PORT_FRONT, &td, 1);\n                if(touch_rc<=0)break; /* no fresh sample is not a release */\n                bool down = td.reportNum > 0;')
+gp_replace('                SceTouchData td;\n                sceTouchPeek(SCE_TOUCH_PORT_FRONT, &td, 1);\n                bool down = td.reportNum > 0;', '                SceTouchData td={0};\n                static int vf_touch_started,vf_touch_first_sample,vf_touch_error;\n                static uint64_t vf_touch_stats_at;\n                static unsigned vf_touch_samples,vf_touch_contacts,vf_touch_changes;\n                static uint64_t vf_touch_last_stamp;\n                if(!vf_touch_started){vf_touch_started=1;int rc=sceTouchSetSamplingState(SCE_TOUCH_PORT_FRONT,SCE_TOUCH_SAMPLING_STATE_START);console_logf("[touch] home sampling start rc=%d",rc);}\n                int touch_rc=tw_down?sceTouchRead(SCE_TOUCH_PORT_FRONT,&td,1):sceTouchPeek(SCE_TOUCH_PORT_FRONT,&td,1);\n                if(touch_rc<=0){if(touch_rc!=vf_touch_error||!vf_touch_first_sample){console_logf("[touch] sample rc=%d",touch_rc);vf_touch_error=touch_rc;vf_touch_first_sample=1;}break;}\n                bool down = td.reportNum > 0;\n                if(!vf_touch_first_sample){vf_touch_first_sample=1;console_logf("[touch] first sample contacts=%u",(unsigned)td.reportNum);}\n                vf_touch_samples++;if(down)vf_touch_contacts++;if(td.timeStamp!=vf_touch_last_stamp){vf_touch_changes++;vf_touch_last_stamp=td.timeStamp;}\n                uint64_t sample_now=clock_ms();if(!vf_touch_stats_at)vf_touch_stats_at=sample_now;\n                if(sample_now-vf_touch_stats_at>=5000){console_logf("[touch] samples=%u contact=%u fresh=%u",vf_touch_samples,vf_touch_contacts,vf_touch_changes);vf_touch_samples=vf_touch_contacts=vf_touch_changes=0;vf_touch_stats_at=sample_now;}')
 gp_replace('                if (down) {\n                    if (!tw_down) { tw_dx = tx; tw_dy = ty; tw_ly = ty; tw_moved = false; }\n                    else {\n                        if (abs(tx - tw_dx) > 10 || abs(ty - tw_dy) > 10) tw_moved = true;\n                        // Scroll only on moves of 3px+; the anchor (tw_ly) advances only when we scroll.\n                        if (tw_moved) {\n                            int ddy = ty - tw_ly;\n                            if (ddy <= -3 || ddy >= 3) {\n                                browser_touch(tx, ty, ddy, false);\n                                tw_ly = ty;\n                            }\n                        }\n                    }\n                } else if (tw_down && !tw_moved) {\n                    browser_touch(tw_dx, tw_dy, 0, true);  // tap\n                }',r'''                static vf_touch_gesture hold;
                 uint64_t touch_now=clock_ms();
                 if(!tw_down)hold.release_at=0;
                 if(down)hold.release_at=0;
                 else if(tw_down&&!vf_touch_release_ready(&hold,touch_now))break;
                 if(down){
-                    if(!tw_down){tw_dx=tx;tw_dy=ty;tw_ly=ty;tw_moved=false;vf_touch_begin(&hold,tx,ty,touch_now);}
+                    if(!tw_down){tw_dx=tx;tw_dy=ty;tw_ly=ty;tw_moved=false;vf_touch_begin(&hold,tx,ty,touch_now);hold.contact_id=td.report[0].id;console_logf("[touch] contact begin");}
                     else if(!tw_moved&&!hold.opened){
-                        if(vf_touch_move(&hold,tx,ty)){tw_moved=true;}
+                        /* Follow the original finger, not a changing report array index. */
+                        int original=-1;for(unsigned k=0;k<td.reportNum&&k<SCE_TOUCH_MAX_REPORT;k++)if(td.report[k].id==hold.contact_id){original=(int)k;break;}
+                        if(original<0||td.reportNum!=1){tw_moved=true;console_logf("[touch] contact cancelled multi_or_changed");}
+                        else if(vf_touch_move(&hold,td.report[original].x/2,td.report[original].y/2)){tw_moved=true;console_logf("[touch] contact became drag ms=%u",(unsigned)vf_touch_elapsed(&hold,touch_now));}
                         else if(vf_touch_due(&hold,touch_now)){
                             hold.next_attempt=touch_now+100;
                             int result=browser_long_press(hold.x,hold.y);if(!hold.attempted){console_logf("[touch] hold dispatch result=%d",result);hold.attempted=1;}
@@ -1330,13 +1333,15 @@ gp_replace('                if (down) {\n                    if (!tw_down) { tw_
                     }
                     if(tw_moved&&!hold.opened){int ddy=ty-tw_ly;if(ddy<=-3||ddy>=3){browser_touch(tx,ty,ddy,false);tw_ly=ty;}}
                 }else if(tw_down&&!tw_moved){
-                    if(!hold.opened&&vf_touch_elapsed(&hold,touch_now)>=VF_TOUCH_HOLD_MS){
+                    uint64_t duration=vf_touch_elapsed(&hold,hold.release_at?hold.release_at:touch_now);
+                    if(!hold.opened&&duration>=VF_TOUCH_HOLD_MS){
                         hold.opened=browser_long_press(hold.x,hold.y)>0;
                         console_logf("[touch] release hold ms=%u opened=%d",(unsigned)vf_touch_elapsed(&hold,touch_now),hold.opened);
                     }
-                    if(!hold.opened&&vf_touch_elapsed(&hold,touch_now)<VF_TOUCH_HOLD_MS)browser_touch(tw_dx,tw_dy,0,true);
-                }else if(tw_down&&tw_moved&&vf_touch_elapsed(&hold,touch_now)>=VF_TOUCH_HOLD_MS&&!hold.opened){
-                    console_logf("[touch] hold cancelled by drag ms=%u",(unsigned)vf_touch_elapsed(&hold,touch_now));
+                    console_logf("[touch] contact end ms=%u opened=%d",(unsigned)duration,hold.opened);
+                    if(!hold.opened&&duration<VF_TOUCH_HOLD_MS)browser_touch(tw_dx,tw_dy,0,true);
+                }else if(tw_down&&tw_moved&&!hold.opened){
+                    console_logf("[touch] hold cancelled by drag ms=%u",(unsigned)vf_touch_elapsed(&hold,hold.release_at?hold.release_at:touch_now));
                 }''')
 gp_replace('                SceTouchData tdw={0};\n                int touch_read=sceTouchRead(SCE_TOUCH_PORT_FRONT, &tdw, 1);\n                if (touch_read>0 && tdw.reportNum == 0) { perf_idle++;browser_ime_pump(); continue; }','                sceKernelDelayThread(8000);perf_idle++;browser_ime_pump();continue;')
 p.write_text(s)
