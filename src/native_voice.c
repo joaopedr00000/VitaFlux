@@ -44,6 +44,7 @@ typedef struct {
  char self_sid[128],stream_uid[24];int subscribe_permission,subscription_dirty,leave_retry;
  void (*participant)(void *,const char *,const char *,int,int);void *opaque;
  vf_echo_history echo;unsigned aec_frames,ns_frames,dsp_max_us;
+ unsigned echo_seq,aec_ref_missing,aec_ref_repeat,aec_ref_skipped;
  char ice[8][768];const char *ice_ptr[8];int ice_n;
  char trackid[40],sid[128];uint32_t ssrc;int last_mute;
 } call;
@@ -267,13 +268,14 @@ static int rx_worker(SceSize n,void *arg){
   }
   int16_t *out=pcm[index++&1];int d=LOAD(&deafened);
   for(int i=0;i<FRAME;i++){int v=d?0:mix[i]/(active>1?active:1)+stream_mix[i];out[i]=(int16_t)gain_sample(v,__atomic_load_n(&g_settings.output_gain,__ATOMIC_RELAXED));}
-  if(lock(c)){vf_echo_push(&c->echo,out);unlock(c);}
+  if(lock(c)){vf_echo_push(&c->echo,out);c->echo_seq++;unlock(c);}
   if(sceAudioOutOutput(port,out)<0){SAVE(&c->overflow,1);break;}
  }
  SAVE(&c->rx_port,0);sceAudioOutReleasePort(port);return 0;
 }
 static void playout_log(call *c){
  console_logf("[rtc] DSP frames echo=%u noise=%u max_us=%u",LOAD(&c->aec_frames),LOAD(&c->ns_frames),LOAD(&c->dsp_max_us));
+ console_logf("[rtc] DSP reference missing=%u repeat=%u skipped=%u",LOAD(&c->aec_ref_missing),LOAD(&c->aec_ref_repeat),LOAD(&c->aec_ref_skipped));
  for(unsigned i=0;i<2;i++)console_logf("[rtc] playout stream=%u packets=%u late=%u full=%u plc=%u refill=%u",i,LOAD(&c->audio_played[i]),LOAD(&c->audio_late[i]),LOAD(&c->audio_full[i]),LOAD(&c->audio_plc[i]),LOAD(&c->audio_refill[i]));
 }
 static int tx_worker(SceSize n,void *arg){
@@ -281,12 +283,12 @@ static int tx_worker(SceSize n,void *arg){
  int err=0;OpusEncoder *enc=opus_encoder_create(16000,1,OPUS_APPLICATION_VOIP,&err);
  if(!enc){SAVE(&c->overflow,1);return 0;}
  opus_encoder_ctl(enc,OPUS_SET_BITRATE(24000));opus_encoder_ctl(enc,OPUS_SET_COMPLEXITY(3));opus_encoder_ctl(enc,OPUS_SET_INBAND_FEC(1));opus_encoder_ctl(enc,OPUS_SET_PACKET_LOSS_PERC(5));
- vf_dsp dsp={0};int dsp_ok=0;int mic=-1,fill=0;uint32_t ts=0;if(!rng(&ts,sizeof ts)){opus_encoder_destroy(enc);SAVE(&c->overflow,1);return 0;}
+ vf_dsp dsp={0};int dsp_ok=0;unsigned last_ref_seq=0;int have_ref_seq=0;int mic=-1,fill=0;uint32_t ts=0;if(!rng(&ts,sizeof ts)){opus_encoder_destroy(enc);SAVE(&c->overflow,1);return 0;}
  int16_t input[256] __attribute__((aligned(64))),frame[320];unsigned char bytes[PACKET_MAX];
  while(!LOAD(&c->stop)){
   if(LOAD(&muted)||LOAD(&deafened)||vf_native_voice_ptt_blocked()||!LOAD(&media_ready)||(c->mesh&&!LOAD(&c->mesh_want))){
    SAVE(&local_speaking,0);fill=0;
-   if(mic>=0){sceAudioInReleasePort(mic);mic=-1;SAVE(&mic_available,0);vf_dsp_close(&dsp);dsp_ok=0;}
+   if(mic>=0){sceAudioInReleasePort(mic);mic=-1;SAVE(&mic_available,0);vf_dsp_close(&dsp);dsp_ok=0;have_ref_seq=0;}
    sceKernelDelayThread(20000);continue;
   }
   if(mic<0){settings_apply_mic_source();mic=sceAudioInOpenPort(SCE_AUDIO_IN_PORT_TYPE_VOICE,256,16000,SCE_AUDIO_IN_PARAM_FORMAT_S16_MONO);console_logf("[rtc] mic open=%d",mic);if(mic<0){SAVE(&muted,1);continue;}SAVE(&mic_available,1);opus_encoder_ctl(enc,OPUS_RESET_STATE);dsp_ok=vf_dsp_open(&dsp);console_logf("[rtc] adaptive DSP ready=%d",dsp_ok);}
@@ -295,7 +297,15 @@ static int tx_worker(SceSize n,void *arg){
    frame[fill++]=input[i];if(fill!=320)continue;fill=0;
    if(LOAD(&c->stop)||LOAD(&muted)||LOAD(&deafened))continue;
    int aec=!!__atomic_load_n(&g_settings.echo_cancel,__ATOMIC_RELAXED),ns=!!__atomic_load_n(&g_settings.noise_reduction,__ATOMIC_RELAXED);
-   if(dsp_ok){int16_t far[320]={0};if(aec&&lock(c)){if(c->echo.used>=320)memcpy(far,c->echo.data+VF_ECHO_HISTORY-320,sizeof far);unlock(c);}
+   if(dsp_ok){int16_t far[320]={0};unsigned ref_seq=0;int ref_valid=0;
+    if(aec&&lock(c)){if(c->echo.used>=320){memcpy(far,c->echo.data+VF_ECHO_HISTORY-320,sizeof far);ref_seq=c->echo_seq;ref_valid=1;}unlock(c);}
+    /* Observe capture/playout cadence without changing the reference or DSP. */
+    if(!aec)have_ref_seq=0;
+    else if(!ref_valid){__atomic_add_fetch(&c->aec_ref_missing,1,__ATOMIC_RELAXED);have_ref_seq=0;}
+    else{if(have_ref_seq){unsigned delta=ref_seq-last_ref_seq;
+      if(!delta)__atomic_add_fetch(&c->aec_ref_repeat,1,__ATOMIC_RELAXED);
+      else if(delta>1)__atomic_add_fetch(&c->aec_ref_skipped,delta-1,__ATOMIC_RELAXED);}
+     last_ref_seq=ref_seq;have_ref_seq=1;}
     uint64_t start=sceKernelGetProcessTimeWide();vf_dsp_process(&dsp,frame,far,aec,ns);
     unsigned elapsed=(unsigned)(sceKernelGetProcessTimeWide()-start);
     if(elapsed>LOAD(&c->dsp_max_us))SAVE(&c->dsp_max_us,elapsed);
