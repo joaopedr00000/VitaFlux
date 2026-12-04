@@ -173,22 +173,4 @@ jobs:
             build/VitaFlux.vpk.sha256
           if-no-files-found: error
 
-  publish-experimental-0141:
-    needs: vita-build
-    if: github.event_name == 'push' && github.ref == 'refs/heads/native-voice' && contains(github.event.head_commit.message, '[publish 01.41]')
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: VitaFlux-Native-Voice-01.41-${{ github.run_number }}
-          path: dist
-      - name: Verify and publish experimental build
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          cd dist
-          sha256sum -c VitaFlux.vpk.sha256
-          unzip -t VitaFlux.vpk
-          gh release create v0.1.41-experimental VitaFlux.vpk VitaFlux.vpk.sha256 --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "VitaFlux 01.41 Experimental" --notes "Experimental VP8 receive with libvpx at up to 360p, keeping native H.264 and the existing webcam encoder. No hardware performance guarantee."
+  # Release publication intentionally disabled pending owner approval.
