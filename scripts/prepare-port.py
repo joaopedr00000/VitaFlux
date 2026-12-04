@@ -1247,7 +1247,7 @@ p.write_text(s)
 # Social tools: integrate into the already patched browser, preserving upstream controls.
 p=Path("upstream/src/ui/browser.c")
 s=p.read_text()
-s='#include "social_features.h"\nstatic void vf_social_poll(void);\nstatic void vf_social_typing_pump(void);\nstatic void vf_social_open(void);\nstatic void vf_social_bookmark(const char *,const char *,int);\nstatic void vf_social_report(const char *,const char *,const char *);\nstatic void vf_p2p_ask(const char *,int);\nextern int vf_dm_call_state(const char *);\nextern int vf_incoming_p2p(const char *);\n'+s
+s='#include "social_features.h"\nstatic void vf_social_poll(void);\nstatic void vf_social_typing_pump(void);\nstatic void vf_social_open(void);\nstatic void vf_favorite_open(void);\nstatic int vf_prof_report_r[4];\nstatic void vf_social_bookmark(const char *,const char *,int);\nstatic void vf_social_report(const char *,const char *,const char *);\nstatic void vf_p2p_ask(const char *,int);\nextern int vf_dm_call_state(const char *);\nextern int vf_incoming_p2p(const char *);\n'+s
 a=s.index('static void menu_do(int sel)')
 s=s[:a]+Path('src/social_ui.inc').read_text()+'\n'+s[a:]
 gp_replace('ACT_PUBLISH, ACT_EDIT, ACT_DELETE, ACT_AUDIO, ACT_DOWNLOAD };','ACT_PUBLISH, ACT_EDIT, ACT_DELETE, ACT_AUDIO, ACT_DOWNLOAD, ACT_SAVE, ACT_UNSAVE, ACT_REPORT, ACT_JOIN_HISTORY };')
@@ -1264,13 +1264,13 @@ gp_replace('#undef ADD_ACT','''ADD_ACT(TR("Save message","Salvar mensagem"),ACT_
         if(s_have_open&&(s_open_ch.type==CH_DM||s_open_ch.type==CH_GROUP_DM)&&vf_history_joinable(s_open_ch.id,s_act_msg))ADD_ACT(TR("Join this call","Entrar nesta chamada"),ACT_JOIN_HISTORY);
         #undef ADD_ACT''')
 gp_replace('int w = 250, rowh = 36, h = n * rowh + 12;','int w = 250, rowh = 32, h = n * rowh + 12;')
-gp_replace('static int pad_options_count(void){return (pad_has_call_option()?5:4)+(s_have_open?1:0)+vf_p2p_option();}','static int pad_options_count(void){return (pad_has_call_option()?5:4)+(s_have_open?1:0)+vf_p2p_option()+2;}')
-gp_replace('static int pad_option_action(int row){if(vf_p2p_option()&&row==pad_options_count()-1)return 6;return row+(pad_has_call_option()?0:1);}','static int pad_option_action(int row){if(row==pad_options_count()-1)return 8;if(row==pad_options_count()-2)return 7;if(vf_p2p_option()&&row==pad_options_count()-3)return 6;return row+(pad_has_call_option()?0:1);}')
-gp_replace('s_pad_option_rect[7][4]','s_pad_option_rect[9][4]')
-gp_replace('if(action==6){vf_p2p_ask(s_open_ch.id,1);return;}','if(action==7){vf_social_open();return;}if(action==8){int ok=vf_p2p_warning_set(0);set_toast(ok?TR("P2P warning restored","Aviso P2P restaurado"):TR("Could not save preference","Não foi possível salvar preferência"));return;}if(action==6){vf_p2p_ask(s_open_ch.id,1);return;}')
-gp_replace('TR("P2P call","Chamada P2P")};','TR("P2P call","Chamada P2P"),TR("Saved messages","Mensagens salvas"),TR("Reset P2P warning","Restaurar aviso P2P")};')
-gp_replace('PI_CHAT_CIRCLE,PI_LIST,PI_IMAGE,PI_PHONE};','PI_CHAT_CIRCLE,PI_LIST,PI_IMAGE,PI_PHONE,PI_LIST,PI_PHONE};')
-gp_replace('int action=pad_option_action(i),y=105+i*49;','int action=pad_option_action(i),y=80+i*46;')
+gp_replace('static int pad_options_count(void){return (pad_has_call_option()?5:4)+(s_have_open?1:0)+vf_p2p_option();}','static int pad_options_count(void){return (pad_has_call_option()?5:4)+(s_have_open?1:0)+vf_p2p_option()+3;}')
+gp_replace('static int pad_option_action(int row){if(vf_p2p_option()&&row==pad_options_count()-1)return 6;return row+(pad_has_call_option()?0:1);}','static int pad_option_action(int row){if(row==pad_options_count()-1)return 9;if(row==pad_options_count()-2)return 8;if(row==pad_options_count()-3)return 7;if(vf_p2p_option()&&row==pad_options_count()-4)return 6;return row+(pad_has_call_option()?0:1);}')
+gp_replace('s_pad_option_rect[7][4]','s_pad_option_rect[10][4]')
+gp_replace('if(action==6){vf_p2p_ask(s_open_ch.id,1);return;}','if(action==9){vf_favorite_open();return;}if(action==7){vf_social_open();return;}if(action==8){int ok=vf_p2p_warning_set(0);set_toast(ok?TR("P2P warning restored","Aviso P2P restaurado"):TR("Could not save preference","Não foi possível salvar preferência"));return;}if(action==6){vf_p2p_ask(s_open_ch.id,1);return;}')
+gp_replace('TR("P2P call","Chamada P2P")};','TR("P2P call","Chamada P2P"),TR("Saved messages","Mensagens salvas"),TR("Reset P2P warning","Restaurar aviso P2P"),TR("Favorite channels","Canais favoritos")};')
+gp_replace('PI_CHAT_CIRCLE,PI_LIST,PI_IMAGE,PI_PHONE};','PI_CHAT_CIRCLE,PI_LIST,PI_IMAGE,PI_PHONE,PI_LIST,PI_PHONE,PI_LIST};')
+gp_replace('int action=pad_option_action(i),y=105+i*49;','int action=pad_option_action(i),y=75+i*42;')
 gp_replace('if(vf_p2p_prompt){vf_p2p_draw();return;}','if(vf_social_mode){vf_social_draw();return;}if(vf_p2p_prompt){vf_p2p_draw();return;}')
 gp_replace('if(vf_p2p_prompt){if(pressed&SCE_CTRL_CIRCLE)','if(vf_social_mode){vf_social_input(pressed);return;}if(vf_p2p_prompt){if(pressed&SCE_CTRL_SQUARE)vf_p2p_skip=!vf_p2p_skip;else if(pressed&SCE_CTRL_CIRCLE)')
 gp_replace('if(vf_p2p_prompt){if(tap){if(x>=890&&y<80)','if(vf_social_mode){vf_social_touch(x,y,dy,tap);return;}if(vf_p2p_prompt){if(tap){if(y>=420&&y<465){vf_p2p_skip=!vf_p2p_skip;return;}if(x>=890&&y<80)')
@@ -1289,4 +1289,17 @@ s=s[:a]+'''    char typ_name[170]="";int typ_count=vf_typing_names_locked(store_
     if(typ_count){char t[220];if(typ_count>2)snprintf(t,sizeof t,TR("Several people are typing...","Várias pessoas estão digitando..."));else snprintf(t,sizeof t,typ_count==1?TR("%s is typing...","%s está digitando..."):TR("%s are typing...","%s estão digitando..."),typ_name);ui_text_clip(g_msg_x+12,CHAT_BOTTOM+3,FS_TINY,COL_TEXT_MUTED,t,msg_w-24);}
     
 '''+s[b:]
+p.write_text(s)
+
+# Report account profiles, and keep the existing moderation buttons.
+p=Path("upstream/src/ui/browser.c")
+s=p.read_text()
+gp_replace('s_prof_timeout_btn};if(modal_rects(5,r,7,pressed))','s_prof_timeout_btn,vf_prof_report_r};if(modal_rects(5,r,8,pressed))')
+gp_replace('s_prof_timeout_btn};modal_outline(5,focus,7);','s_prof_timeout_btn,vf_prof_report_r};modal_outline(5,focus,8);')
+gp_replace('int *r = s_prof_block_btn;','if(vf_prof_report_r[2]&&x>=vf_prof_report_r[0]&&x<vf_prof_report_r[0]+vf_prof_report_r[2]&&y>=vf_prof_report_r[1]&&y<vf_prof_report_r[1]+vf_prof_report_r[3]){s_prof_open=false;vf_social_report("user",s_prof_guild,s_prof_id);return;}\n            int *r = s_prof_block_btn;')
+gp_replace('    // Block / Unblock button (bottom-left), unless this is us.','''    vf_prof_report_r[2]=0;
+    if(!is_self){int x=cx+540,y=cy+ch-38;ui_rounded_rect(x,y,160,30,6,COL_ELEVATED);ui_text_clip(x+10,y+5,FS_TINY,COL_TEXT_BRIGHT,TR("Report user","Denunciar usuário"),140);vf_prof_report_r[0]=x;vf_prof_report_r[1]=y;vf_prof_report_r[2]=160;vf_prof_report_r[3]=30;}
+    // Block / Unblock button (bottom-left), unless this is us.''')
+# Nine/ten options fit in the 544-pixel screen.
+gp_replace('r[2]=492;r[3]=44;','r[2]=492;r[3]=39;')
 p.write_text(s)
