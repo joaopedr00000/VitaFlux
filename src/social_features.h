@@ -3,6 +3,7 @@
 typedef struct {char cid[24],mid[24],author[80],preview[256];int available;} vf_saved_row;
 int vf_saved_list(const char *before,vf_saved_row *rows,int cap);
 int vf_saved_change(const char *cid,const char *mid,int save);
+int vf_saved_contains(const char *cid,const char *mid);
 json_t *vf_report_flow(const char *target,const char *locale,int *status);
 int vf_report_submit(const char *target,const char *cid,const char *id,const char *revision,const char *locale,json_t *steps);
 int vf_p2p_warning_hidden(void);
