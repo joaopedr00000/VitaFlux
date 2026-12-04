@@ -192,6 +192,8 @@ int vf_expression_list(int stickers,const char *gid,const char *query,vf_express
   if(strlen(id)>=sizeof e->id||strlen(url)>=sizeof e->url)continue;
   cp(e->id,sizeof e->id,id);cp(e->url,sizeof e->url,url);
   cp(e->title,sizeof e->title,str(x,stickers?"name":"title"));cp(e->provider,sizeof e->provider,str(x,"provider"));
+  if(stickers){snprintf(e->preview,sizeof e->preview,"https://fluxerusercontent.com/stickers/%s.%s",id,json_is_true(json_object_get(x,"animated"))?"gif":"png");}
+  else{const char *formats[]={"tinygif","nanogif","gif"};json_t *media=json_object_get(x,"media");for(unsigned k=0;k<sizeof formats/sizeof formats[0];k++){const char *preview=str(json_object_get(media,formats[k]),"proxy_src");if(vf_public_media_url(preview)&&strlen(preview)<sizeof e->preview){cp(e->preview,sizeof e->preview,preview);break;}}}
   if(!e->title[0])cp(e->title,sizeof e->title,stickers?"Sticker":"GIF");n++;
  }
  json_decref(j);return n;
