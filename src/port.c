@@ -39,6 +39,7 @@
 #include "flux_expressions.h"
 #include "voice_roster.h"
 #include "call_switch.h"
+#include "social_features.h"
 #include "model/settings.h"
 #include "media/sounds.h"
 #include <pthread.h>
@@ -587,6 +588,19 @@ static unsigned gp_color(json_t *m,const char *gid){
 }
 
 static unsigned long long gw_now(void){return sceKernelGetProcessTimeWide()/1000ull;}
+static struct {char cid[24],uid[24],name[80];unsigned long long until;} vf_typers[32];
+/* Caller holds store mutex. Expire independently; never mix channels. */
+static void vf_typing_event(const char *cid,const char *uid,const char *label){
+ unsigned at=0;for(unsigned i=0;i<32;i++){if(!strcmp(vf_typers[i].cid,cid)&&!strcmp(vf_typers[i].uid,uid)){at=i;break;}if(vf_typers[i].until<vf_typers[at].until)at=i;}
+ cp(vf_typers[at].cid,24,cid);cp(vf_typers[at].uid,24,uid);cp(vf_typers[at].name,80,label);vf_typers[at].until=gw_now()+10000;
+ store_set_typing(cid,label,gw_now());store_touch();
+}
+static void vf_typing_stop(const char *cid,const char *uid){for(unsigned i=0;i<32;i++)if(!strcmp(vf_typers[i].cid,cid)&&!strcmp(vf_typers[i].uid,uid))vf_typers[i].until=0;}
+int vf_typing_names_locked(const char *cid,char *out,unsigned cap){
+ if(!out||!cap)return 0;out[0]=0;int count=0;unsigned long long now=gw_now();
+ for(unsigned i=0;i<32;i++)if(vf_typers[i].until>now&&!strcmp(cid,vf_typers[i].cid)){if(count<2){size_t k=strlen(out);snprintf(out+k,cap-k,"%s%s",count?", ":"",vf_typers[i].name);}count++;}
+ return count;
+}
 /* Disk I/O stays on the gateway worker, not the render thread or store lock. */
 static void gp_cache_load(const char *gid,const char *cid){
  char scope[50];snprintf(scope,sizeof scope,"%s-%s",gid,cid);
@@ -680,7 +694,7 @@ static void gw_dispatch(const char *event,json_t *d){
  vf_voice_event(event,d);
  const char *cid=str(d,"channel_id"),*mid=str(d,"id");
  if(!strcmp(event,"READY")){
-  json_t *u=json_object_get(d,"user");if(vf_id(str(u,"id")))store_set_me(str(u,"username"),str(u,"global_name"),str(u,"id"),str(u,"avatar"));
+  memset(vf_typers,0,sizeof vf_typers);json_t *u=json_object_get(d,"user");if(vf_id(str(u,"id")))store_set_me(str(u,"username"),str(u,"global_name"),str(u,"id"),str(u,"avatar"));
   json_t *arr=json_object_get(d,"private_channels");size_t i;json_t *v;json_array_foreach(arr,i,v)if(vf_id(str(v,"id"))&&!store_find_channel(str(v,"id")))add_dm(v);
   read_states(json_object_get(d,"read_states"));arr=json_object_get(d,"presences");json_array_foreach(arr,i,v)apply_presence(v);
   arr=json_object_get(d,"relationships");if(json_is_array(arr))apply_relationships(arr);
@@ -688,7 +702,7 @@ static void gw_dispatch(const char *event,json_t *d){
   store_touch();
  }else if(!strcmp(event,"GUILD_CREATE")&&vf_id(mid)){vf_merge_joined_guild(d,json_object_get(d,"channels"));
  }else if(!strcmp(event,"MESSAGE_CREATE")&&vf_id(cid)&&vf_id(mid)){
-  message m;parse_message(d,&m);channel *c=store_find_channel(cid);int own=!strcmp(m.author_id,store_me_id());if(!own&&!__atomic_load_n(&g_settings.mute_message_sounds,__ATOMIC_RELAXED)&&(c&&(c->type==CH_DM||c->type==CH_GROUP_DM||!strcmp(cid,store_open_channel()))))sounds_play(SOUND_MESSAGE);
+  message m;parse_message(d,&m);vf_typing_stop(cid,m.author_id);channel *c=store_find_channel(cid);int own=!strcmp(m.author_id,store_me_id());if(!own&&!__atomic_load_n(&g_settings.mute_message_sounds,__ATOMIC_RELAXED)&&(c&&(c->type==CH_DM||c->type==CH_GROUP_DM||!strcmp(cid,store_open_channel()))))sounds_play(SOUND_MESSAGE);
   if(!strcmp(cid,store_open_channel())&&!store_msg_loading()){upsert_msg(&m);if(c&&idcmp(mid,c->last_message_id)>0)cp(c->last_message_id,sizeof c->last_message_id,mid);}
   else if(c&&!own&&idcmp(mid,c->last_message_id)>0){store_bump_unread(cid,mid,false);if(c->type==CH_DM||c->type==CH_GROUP_DM)store_notice_set(cid,mid,m.author,m.content);}
  }else if(!strcmp(event,"MESSAGE_UPDATE")&&vf_id(mid)&&!strcmp(cid,store_open_channel())){
@@ -700,7 +714,7 @@ static void gw_dispatch(const char *event,json_t *d){
  else if(!strcmp(event,"CHANNEL_UPDATE")&&vf_id(mid)){channel *ch=store_find_channel(mid);if(ch){if(json_is_string(json_object_get(d,"name")))cp(ch->name,sizeof ch->name,str(d,"name"));if(json_object_get(d,"icon"))cp(ch->avatar,sizeof ch->avatar,str(d,"icon"));vf_visual_channel_note(mid,str(d,"guild_id"),d);store_touch();}}
  else if(!strcmp(event,"GUILD_MEMBER_LIST_UPDATE"))gp_apply(d);
  else if(!strcmp(event,"PRESENCE_UPDATE")){apply_presence(d);const char *uid=str(json_object_get(d,"user"),"id");if(!vf_id(uid))uid=str(d,"user_id");if(vf_id(uid))for(int k=0;k<VF_GUILD_ROWS;k++)if(gp_rows[k].kind==2&&!strcmp(gp_rows[k].id,uid)){gp_rows[k].status=presence_num(str(d,"status"));cp(gp_rows[k].activity,sizeof gp_rows[k].activity,str(json_object_get(d,"custom_status"),"text"));}store_touch();}
- else if(!strcmp(event,"TYPING_START")&&vf_id(cid)&&!strcmp(cid,store_open_channel())){const char *uid=str(d,"user_id");if(vf_id(uid)&&strcmp(uid,store_me_id())){char nick[80]="",avatar[40]="";store_user_identity(uid,nick,avatar);store_set_typing(cid,*nick?nick:"Someone",gw_now());}}
+ else if(!strcmp(event,"TYPING_START")&&vf_id(cid)){const char *uid=str(d,"user_id");if(vf_id(uid)&&strcmp(uid,store_me_id())){char nick[80]="",avatar[40]="";store_user_identity(uid,nick,avatar);json_t *member=json_object_get(d,"member");const char *n=str(member,"nick");if(!*n)n=name(json_object_get(member,"user"));vf_typing_event(cid,uid,*n?n:*nick?nick:"Someone");}}
  else if((!strcmp(event,"CHANNEL_CREATE")||!strcmp(event,"THREAD_CREATE"))&&vf_id(mid)&&!store_find_channel(mid)){int type=(int)json_integer_value(json_object_get(d,"type"));if(type==CH_DM||type==CH_GROUP_DM)add_dm(d);else{guild *g=store_find_guild(str(d,"guild_id"));if(g){store_add_channel(g,mid,str(d,"name"),type,(int)json_integer_value(json_object_get(d,"position")),str(d,"parent_id"),str(d,"last_message_id"));vf_visual_channel_note(mid,g->id,d);channel *ch=store_find_channel(mid);if(ch)cp(ch->avatar,sizeof ch->avatar,str(d,"icon"));}}store_touch();}
  else if(!strcmp(event,"USER_UPDATE")&&vf_id(mid)){
   if(!strcmp(mid,store_me_id()))store_set_me(str(d,"username"),str(d,"global_name"),mid,str(d,"avatar"));
@@ -857,10 +871,19 @@ static unsigned vl_mesh_ni,vl_mesh_no;
 static char vl_mesh_peer[129],vl_mesh_uid[24];
 static void vl_mesh_clear(void){for(unsigned i=0;i<vl_mesh_ni;i++)json_decref(vl_mesh_in[i]);for(unsigned i=0;i<vl_mesh_no;i++)json_decref(vl_mesh_out[i]);vl_mesh_ni=vl_mesh_no=0;vl_mesh_peer[0]=vl_mesh_uid[0]=0;vl_mesh_granted=0;}
 static vf_voice_roster gw_roster,lk_roster;
+static struct {char cid[24],mid[24];int available;} vf_call_history[128];
+static void vf_call_history_update(const char *cid,const char *mid,int available){
+ int at=-1;for(int i=0;i<128;i++){if(!strcmp(cid,vf_call_history[i].cid)){at=i;break;}if(at<0&&!vf_call_history[i].cid[0])at=i;}
+ if(at<0)return;if(mid&&vf_id(mid)){cp(vf_call_history[at].cid,24,cid);cp(vf_call_history[at].mid,24,mid);vf_call_history[at].available=available;}else if(!available)memset(&vf_call_history[at],0,sizeof vf_call_history[at]);
+}
 static vf_call_switch vl_switch;
 static unsigned vl_retry_count;static unsigned long long vl_retry_at;
 static void vl_lock(void){sceKernelLockMutex(gw_commands,1,NULL);}
 static void vl_unlock(void){sceKernelUnlockMutex(gw_commands,1);}
+int vf_history_joinable(const char *cid,const char *mid){
+ if(gw_commands<0||!vf_id(cid)||!vf_id(mid)||!__atomic_load_n(&gw_ready,__ATOMIC_ACQUIRE))return 0;
+ int ok=0;vl_lock();for(int i=0;i<128;i++)if(vf_call_history[i].available&&!strcmp(cid,vf_call_history[i].cid)&&!strcmp(mid,vf_call_history[i].mid)){ok=1;break;}vl_unlock();return ok;
+}
 static void vl_reset(void){vl_mesh_clear();vl_p2p=0;vl_clock=0;vl_state=VL_IDLE;vl_pending=0;vl_flags_dirty=0;vl_last_mute=vl_last_deaf=1;vl_last_video=0;vl_last_watch[0]=0;vl_outgoing=vl_ring_sent=vl_ring_answered=0;vl_channel[0]=vl_guild[0]=vl_conn[0]=0;vf_roster_clear(&lk_roster);vl_epoch++;}
 static int vl_is_ready(void){return gw_commands>=0&&__atomic_load_n(&gw_ready,__ATOMIC_ACQUIRE);}
 /* Consent is a join requirement, not an incoming call notification. */
@@ -1194,6 +1217,9 @@ static void vf_voice_event(const char *event,json_t *d){
  const char *cid=str(d,"channel_id"),*uid=str(d,"user_id"),*me=store_me_id();
  vl_lock();
  roster_event(event,d);vl_observe_remote();
+ if(!strcmp(event,"READY"))memset(vf_call_history,0,sizeof vf_call_history);
+ if((!strcmp(event,"CALL_CREATE")||!strcmp(event,"CALL_UPDATE"))&&vf_id(cid)&&!*str(d,"guild_id"))vf_call_history_update(cid,str(d,"message_id"),1);
+ if(!strcmp(event,"CALL_DELETE")&&vf_id(cid))vf_call_history_update(cid,NULL,0);
  if(!strcmp(event,"VOICE_SIGNAL")){vl_mesh_signal(d);vl_unlock();return;}
  if(!strcmp(event,"VOICE_SERVER_UPDATE")&&vl_mesh_granted&&!strcmp(cid,vl_channel)&&!strcmp(str(d,"connection_id"),vl_conn)&&!json_is_true(json_object_get(d,"p2p"))){console_logf("[p2p] server revoked direct grant");vl_error=3;vl_state=VL_FAILED;vl_deadline=gw_now()+1000;vl_unlock();return;}
  if(!strcmp(event,"CALL_CREATE")||!strcmp(event,"CALL_UPDATE")){
@@ -1304,7 +1330,7 @@ static void vf_voice_disconnect(void){vf_native_voice_mute(1);vf_native_voice_de
   vf_call_target target={0};cp(target.channel,24,vl_channel);cp(target.guild,24,vl_guild);cp(target.me,24,vl_me);
   if(vf_switch_queue(&vl_switch,&target)){vl_retry_at=gw_now()+(2000ull<<vl_retry_count++);console_logf("[voice] reconnect queued attempt=%u",vl_retry_count);}
  }else if(!vl_retry_count)vf_switch_cancel(&vl_switch);
- vl_reset();vf_roster_clear(&gw_roster);vl_incoming[0]=vl_decline[0]=vl_ignored[0]=vl_consent_cid[0]=vl_rejoin_cid[0]=0;vl_unlock();}
+ vl_reset();vf_roster_clear(&gw_roster);memset(vf_call_history,0,sizeof vf_call_history);vl_incoming[0]=vl_decline[0]=vl_ignored[0]=vl_consent_cid[0]=vl_rejoin_cid[0]=0;vl_unlock();}
 
 static void vf_voice_error(json_t *d){
  const char *code=str(d,"code");int e=6;
@@ -1535,4 +1561,54 @@ int vf_guild_mentions(const char *uid,const char *gid,vf_guild_mention *rows,int
   if(n>=VF_MENTION_ROWS){*partial=1;return n;}if(!more)return n;
  }
  *partial=1;return n;
+}
+
+
+/* Social tools use the same authenticated REST adapter. */
+int vf_saved_list(const char *before,vf_saved_row *rows,int cap){
+ if(!rows||cap<1||cap>25||(before&&*before&&!vf_id(before)))return -1;
+ char path[128];snprintf(path,sizeof path,"/v1/users/@me/saved-messages?limit=%d%s%s",cap,before&&*before?"&before=":"",before?before:"");
+ int rc,n=0;json_t *j=call("GET",path,NULL,&rc);if(rc!=200||!json_is_array(j)){if(j)json_decref(j);return -1;}
+ size_t i;json_t *v;json_array_foreach(j,i,v){
+  if(n>=cap)break;const char *mid=str(v,"message_id"),*cid=str(v,"channel_id");if(!vf_id(mid)||!vf_id(cid))continue;
+  vf_saved_row *r=&rows[n++];memset(r,0,sizeof *r);cp(r->cid,24,cid);cp(r->mid,24,mid);
+  json_t *m=json_object_get(v,"message");r->available=!strcmp(str(v,"status"),"available")&&json_is_object(m)&&!strcmp(str(m,"id"),mid)&&!strcmp(str(m,"channel_id"),cid);
+  if(r->available){cp(r->author,sizeof r->author,name(json_object_get(m,"author")));cp(r->preview,sizeof r->preview,str(m,"content"));}
+ }
+ json_decref(j);return n;
+}
+int vf_saved_change(const char *cid,const char *mid,int save){
+ if(!vf_id(mid)||(save&&!vf_id(cid)))return -1;
+ if(save)return owned_body("POST","/v1/users/@me/saved-messages",json_pack("{s:s,s:s}","channel_id",cid,"message_id",mid));
+ char path[112];snprintf(path,sizeof path,"/v1/users/@me/saved-messages/%s",mid);return request_status("DELETE",path,NULL);
+}
+static int vf_report_target(const char *t){return t&&(!strcmp(t,"message")||!strcmp(t,"user")||!strcmp(t,"guild"));}
+static int vf_report_locale(const char *l){return l&&(!strcmp(l,"en-US")||!strcmp(l,"pt-BR"));}
+json_t *vf_report_flow(const char *target,const char *locale,int *status){
+ if(!vf_report_target(target)||!vf_report_locale(locale)){*status=-1;return NULL;}
+ char path[128];snprintf(path,sizeof path,"/v1/reports/flows/%s?surface=in_app&locale=%s",target,locale);
+ json_t *j=call("GET",path,NULL,status);
+ if(*status!=200||!json_is_object(j)||strcmp(str(j,"target_type"),target)||strcmp(str(j,"surface"),"in_app")||!*str(j,"revision_hash")||strlen(str(j,"revision_hash"))>64||!json_is_array(json_object_get(j,"screens"))||json_array_size(json_object_get(j,"screens"))>128){if(j)json_decref(j);return NULL;}return j;
+}
+int vf_report_submit(const char *target,const char *cid,const char *id,const char *revision,const char *locale,json_t *steps){
+ if(!vf_report_target(target)||!vf_report_locale(locale)||!vf_id(id)||!revision||!*revision||strlen(revision)>64||!json_is_array(steps)||!json_array_size(steps)||json_array_size(steps)>16)return -1;
+ if(!strcmp(target,"message")&&!vf_id(cid))return -1;
+ char path[112];snprintf(path,sizeof path,"/v1/reports/flows/%s/submissions",target);
+ json_t *b=json_pack("{s:s,s:s,s:s,s:O}",!strcmp(target,"message")?"message_id":!strcmp(target,"user")?"user_id":"guild_id",id,"revision_hash",revision,"locale",locale,"steps",steps);
+ if(!b)return -1;
+ if(!strcmp(target,"message"))json_object_set_new(b,"channel_id",json_string(cid));
+ else if(!strcmp(target,"user")&&vf_id(cid))json_object_set_new(b,"guild_id",json_string(cid));
+ return owned_body("POST",path,b);
+}
+int vf_p2p_warning_hidden(void){json_t *j=vf_cache_read(VF_CACHE_PREFS,"1");int v=json_is_true(j);if(j)json_decref(j);return v;}
+int vf_p2p_warning_set(int hidden){vf_cache_write(VF_CACHE_PREFS,"1",hidden?json_true():json_false());return vf_p2p_warning_hidden()==!!hidden;}
+static int vf_typing_busy;
+static int vf_typing_worker(SceSize n,void *arg){
+ (void)n;char cid[24];memcpy(cid,arg,24);if(vf_id(cid)){char path[100];snprintf(path,sizeof path,"/v1/channels/%s/typing",cid);request_status("POST",path,NULL);}
+ __atomic_store_n(&vf_typing_busy,0,__ATOMIC_RELEASE);return sceKernelExitDeleteThread(0);
+}
+void vf_typing_send(const char *cid){
+ if(!vf_id(cid)||!__atomic_load_n(&gw_ready,__ATOMIC_ACQUIRE)||__atomic_exchange_n(&vf_typing_busy,1,__ATOMIC_ACQ_REL))return;
+ char arg[24]={0};cp(arg,24,cid);SceUID t=sceKernelCreateThread("vf_typing",vf_typing_worker,0x65,0x40000,0,SCE_KERNEL_CPU_MASK_USER_1,NULL);
+ if(t<0||sceKernelStartThread(t,sizeof arg,arg)<0){if(t>=0)sceKernelDeleteThread(t);__atomic_store_n(&vf_typing_busy,0,__ATOMIC_RELEASE);}
 }
