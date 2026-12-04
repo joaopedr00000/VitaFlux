@@ -81,7 +81,7 @@ static int vf_native_mesh_run_once(const vf_mesh_io *io,const char *self,const c
  rtcConfiguration cfg={0};cfg.iceServers=c->ice_ptr;cfg.iceServersCount=c->ice_n;cfg.certificateType=RTC_CERTIFICATE_ECDSA;cfg.disableAutoNegotiation=true;cfg.forceMediaTransport=true;cfg.mtu=1200;cfg.bindAddress="0.0.0.0";
  c->pc[0]=rtcCreatePeerConnection(&cfg);if(c->pc[0]<0)goto cleanup;rtcSetUserPointer(c->pc[0],c);
  if(rtcSetLocalDescriptionCallback(c->pc[0],mesh_description)<0||rtcSetLocalCandidateCallback(c->pc[0],on_candidate)<0||rtcSetStateChangeCallback(c->pc[0],on_state)<0||rtcSetIceStateChangeCallback(c->pc[0],on_ice_state)<0||rtcSetGatheringStateChangeCallback(c->pc[0],on_gather_state)<0)goto cleanup;
- unsigned long long deadline=now()+45000,last=now();int last_mute=1;
+ unsigned long long deadline=now()+45000,last=now(),disconnected_at=0;int last_mute=1;
  if(offer){
   vf_mesh_line lines[4]={{"0",111,0},{"1",102,2},{"2",102,2},{"3",111,0}};memcpy(negotiated,lines,sizeof negotiated);
   uint64_t seed=0;if(!rng(&seed,sizeof seed))goto cleanup;gen=(json_int_t)((seed&UINT64_C(0x1fffffffffffff))|1u);if(!mesh_add(c,lines,1,tr,uid)||rtcSetLocalDescription(c->pc[0],"offer")<0)goto cleanup;
@@ -89,7 +89,9 @@ static int vf_native_mesh_run_once(const vf_mesh_io *io,const char *self,const c
  if(!mesh_send(io,mesh_track_info(self,1,0,version)))goto cleanup;
  while(io->alive(io->opaque)&&!LOAD(&c->overflow)){
   if(!c->media&&now()>deadline){result=-3;break;}
-  int st=LOAD(&c->st[0]);if(st==RTC_FAILED||st==RTC_CLOSED||(c->media&&st==RTC_DISCONNECTED)){result=-4;break;}
+  int st=LOAD(&c->st[0]);if(st==RTC_FAILED||st==RTC_CLOSED){result=-4;break;}
+   if(c->media&&st==RTC_DISCONNECTED){if(!disconnected_at){disconnected_at=now();console_logf("[rtc] temporary disconnect");}if(now()-disconnected_at>=8000){result=-4;break;}}
+   else if(disconnected_at&&st==RTC_CONNECTED){disconnected_at=0;console_logf("[rtc] connection recovered");}
   json_t *j;unsigned steps=0;
   while(steps++<VF_MESH_QUEUE){
    if(*pending){j=*pending;*pending=NULL;}else j=io->recv(io->opaque);
