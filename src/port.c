@@ -29,6 +29,7 @@
 #include <psp2/io/fcntl.h>
 #include <psp2/io/stat.h>
 #include <mbedtls/base64.h>
+#include <mbedtls/md.h>
 #include "tls/ws_client.h"
 #include "gateway/gateway.h"
 #include "voice/voice.h"
@@ -1611,4 +1612,43 @@ void vf_typing_send(const char *cid){
  if(!vf_id(cid)||!__atomic_load_n(&gw_ready,__ATOMIC_ACQUIRE)||__atomic_exchange_n(&vf_typing_busy,1,__ATOMIC_ACQ_REL))return;
  char arg[24]={0};cp(arg,24,cid);SceUID t=sceKernelCreateThread("vf_typing",vf_typing_worker,0x65,0x40000,0,SCE_KERNEL_CPU_MASK_USER_1,NULL);
  if(t<0||sceKernelStartThread(t,sizeof arg,arg)<0){if(t>=0)sceKernelDeleteThread(t);__atomic_store_n(&vf_typing_busy,0,__ATOMIC_RELEASE);}
+}
+
+/* Fluxer synchronized preferences: edit only official field 40 and send the
+ * required base SHA-256 to avoid overwriting another client's changes. */
+#define VF_PREF_MAX 524288u
+static unsigned char *vf_pref_fetch(size_t *size){
+ *size=0;int rc;json_t *j=call("GET","/v1/users/@me/settings",NULL,&rc);
+ if(rc!=200||!json_is_object(j)){if(j)json_decref(j);return NULL;}
+ json_t *v=json_object_get(j,"synced_preferences");const char *enc=json_string_value(v);
+ if(!enc&&!json_is_null(v)){json_decref(j);return NULL;}
+ size_t len=enc?strlen(enc):0;if(len>((VF_PREF_MAX+2)/3)*4){json_decref(j);return NULL;}
+ size_t cap=len?len/4*3+3:1;unsigned char *raw=malloc(cap);if(!raw){json_decref(j);return NULL;}
+ if(len&&(mbedtls_base64_decode(raw,cap,size,(const unsigned char *)enc,len)||*size>VF_PREF_MAX)){free(raw);raw=NULL;}
+ json_decref(j);return raw;
+}
+int vf_favorite_list(vf_favorite_row *rows,int cap){
+ if(!rows||cap<1||cap>128)return -1;
+ size_t n;unsigned char *raw=vf_pref_fetch(&n);if(!raw)return -1;vf_pb_field f;
+ int found=vf_favorites_find(raw,n,&f);int count=found<0?-1:found?vf_favorites_rows(raw+f.body,f.len,rows,cap):0;
+ vf_clear(raw,n);free(raw);return count;
+}
+int vf_favorite_change(const char *cid,const char *gid,int add){
+ if(!vf_id(cid)||(!vf_id(gid)&&strcmp(gid,"@me")))return -1;
+ size_t n;unsigned char *raw=vf_pref_fetch(&n);if(!raw)return -1;vf_pb_field f;int found=vf_favorites_find(raw,n,&f),rc=-1;
+ unsigned char *inner=NULL,*next=NULL,*enc=NULL;size_t total=0;
+ if(found<0)goto done;
+ inner=malloc(f.len+128);next=malloc(n+160);if(!inner||!next)goto done;
+ int len=vf_favorites_edit(raw+f.body,f.len,cid,gid,add,inner,f.len+128);
+ if(len==-2){rc=200;goto done;}if(len<0)goto done;
+ size_t before=found?f.start:n,after=found?f.end:n;
+ memcpy(next,raw,before);total=before+vf_pb_blob(next+before,40,inner,(size_t)len);
+ memcpy(next+total,raw+after,n-after);total+=n-after;if(total>VF_PREF_MAX)goto done;
+ unsigned char hash[32];const mbedtls_md_info_t *md=mbedtls_md_info_from_type(MBEDTLS_MD_SHA256);
+ if(!md||mbedtls_md(md,raw,n,hash))goto done;
+ char hex[65];for(unsigned i=0;i<32;i++)snprintf(hex+2*i,3,"%02x",hash[i]);
+ size_t cap=((total+2)/3)*4+1,olen=0;enc=malloc(cap);if(!enc||mbedtls_base64_encode(enc,cap,&olen,next,total)||olen>=cap)goto done;enc[olen]=0;
+ rc=owned_body("PATCH","/v1/users/@me/settings",json_pack("{s:s,s:s}","synced_preferences",(char *)enc,"synced_preferences_base_hash",hex));
+done:
+ if(inner){vf_clear(inner,f.len+128);free(inner);}if(next){vf_clear(next,n+160);free(next);}if(enc){vf_clear(enc,((total+2)/3)*4+1);free(enc);}vf_clear(raw,n);free(raw);return rc;
 }
