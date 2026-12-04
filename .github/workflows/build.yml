@@ -108,22 +108,4 @@ jobs:
             build/VitaFlux.vpk.sha256
           if-no-files-found: error
 
-  publish-experimental-0140:
-    needs: vita-build
-    if: github.event_name == 'push' && github.ref == 'refs/heads/native-voice' && contains(github.event.head_commit.message, '[publish 01.40]')
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: VitaFlux-Native-Voice-01.40-${{ github.run_number }}
-          path: dist
-      - name: Verify and publish experimental build
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          cd dist
-          sha256sum -c VitaFlux.vpk.sha256
-          unzip -t VitaFlux.vpk
-          gh release create v0.1.40-experimental VitaFlux.vpk VitaFlux.vpk.sha256 --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "VitaFlux 01.40 Experimental" --notes "Experimental contextual R: server member list from Gateway with real role names, colors, counts and presence; server mention history and message jump; DM-only friends and personal notifications. Retains 01.39 experimental H.264 viewing and profile shortcut. First 200 list rows; bounded recent mentions. Hardware and live server validation pending."
+  # Release publication intentionally disabled pending owner approval.
