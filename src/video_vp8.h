@@ -36,7 +36,7 @@ static inline int vf_vp8_push(vf_h264_au *a,const unsigned char *p,size_t n,uint
 }
 /* Bound decoded VP8 before libvpx allocates its reference surfaces. */
 static inline int vf_vp8_size_ok(unsigned w,unsigned h){
- return w&&h&&((w<=640&&h<=360)||(w<=360&&h<=640));
+ return w>=16&&h>=16&&((w<=640&&h<=360)||(w<=360&&h<=640));
 }
 static inline int vf_vp8_key_size(const unsigned char *p,size_t n,unsigned *w,unsigned *h){
  if(!p||!n)return -1;
