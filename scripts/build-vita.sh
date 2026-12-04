@@ -59,37 +59,17 @@ test -x "$converter"
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DVITA_ELF_CREATE="$converter"
  # Continue independent targets after an error to collect all portability failures in one run.
 cmake --build build --target vitaflux -j4 -- -k
-# GCC's weak gthread references do not extract archive members themselves.
-# Verify the executable contains real definitions rather than unresolved weak imports.
-# Confirm a real call from the active entry point, not merely log strings
-# also present in compat.c. The SDK tools run in the compiler container.
+# Check the active main object calls the actual context handler.
 main_obj="$(find build/CMakeFiles/vitaflux.dir/src -maxdepth 1 -type f \( -name main.c.obj -o -name main.c.o \) -print -quit)"
 test -n "$main_obj" || { echo "Active VitaFlux main object missing"; exit 1; }
 arm-vita-eabi-nm -u "$main_obj" > build/touch-main-symbols.txt
-grep -E '[[:space:]]U[[:space:]]+browser_long_press
-for symbol in pthread_cancel pthread_once pthread_mutex_lock pthread_cond_wait pthread_cond_timedwait pthread_join pthread_key_create pthread_setspecific; do
-  if ! grep -Eq "[[:space:]][TtWw][[:space:]]${symbol}$" build/rtc-symbols.txt; then
-    echo "RTC required pthread definition missing: $symbol"
-    exit 1
-  fi
-done
-arm-vita-eabi-readelf -r build/vitaflux > build/relocations.txt
-cmake --build build -j2
- build/touch-main-symbols.txt || { echo "Active main does not reference browser_long_press"; exit 1; }
+grep -E '[[:space:]]U[[:space:]]+browser_long_press$' build/touch-main-symbols.txt || { echo "Active main does not reference browser_long_press"; exit 1; }
 arm-vita-eabi-nm build/vitaflux > build/rtc-symbols.txt
-grep -E '[[:space:]][Tt][[:space:]]+browser_long_press
-for symbol in pthread_cancel pthread_once pthread_mutex_lock pthread_cond_wait pthread_cond_timedwait pthread_join pthread_key_create pthread_setspecific; do
-  if ! grep -Eq "[[:space:]][TtWw][[:space:]]${symbol}$" build/rtc-symbols.txt; then
-    echo "RTC required pthread definition missing: $symbol"
-    exit 1
-  fi
-done
-arm-vita-eabi-readelf -r build/vitaflux > build/relocations.txt
-cmake --build build -j2
- build/rtc-symbols.txt || { echo "Linked long press handler missing"; exit 1; }
+grep -E '[[:space:]][Tt][[:space:]]+browser_long_press$' build/rtc-symbols.txt || { echo "Linked long press handler missing"; exit 1; }
 echo "Touch integration verified: active main calls linked browser_long_press."
+# GCC weak gthread references do not extract archive members themselves.
 for symbol in pthread_cancel pthread_once pthread_mutex_lock pthread_cond_wait pthread_cond_timedwait pthread_join pthread_key_create pthread_setspecific; do
-  if ! grep -Eq "[[:space:]][TtWw][[:space:]]${symbol}$" build/rtc-symbols.txt; then
+  if ! grep -Eq "[[:space:]][TtWw][[:space:]]$symbol$" build/rtc-symbols.txt; then
     echo "RTC required pthread definition missing: $symbol"
     exit 1
   fi
