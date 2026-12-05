@@ -1,4 +1,4 @@
-#![cfg_attr(not(test), no_std)]
+#![cfg_attr(not(any(test, feature = "host-std")), no_std)]
 // SPDX-License-Identifier: MIT
 // Allocation-free authenticated RTP payload parser. C caller owns packet memory.
 #[repr(C)]
@@ -32,7 +32,7 @@ pub unsafe extern "C" fn vf_rust_rtp(p: *const u8, n: usize, pt: u32, out: *mut 
         None => 0,
     }
 }
-#[cfg(not(test))]
+#[cfg(not(any(test, feature = "host-std")))]
 #[panic_handler]
 fn panic(_: &core::panic::PanicInfo<'_>) -> ! {
     extern "C" { fn abort() -> !; }

@@ -6,6 +6,8 @@ license = "MIT"
 [lib]
 name = "vitachat_core"
 crate-type = ["staticlib"]
+[features]
+host-std = []
 [profile.release]
 panic = "abort"
 opt-level = 2
