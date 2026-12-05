@@ -36,6 +36,17 @@ target_compile_options(vitaflux PRIVATE -O2 -Wall -fno-pic -fno-pie -mfpu=neon)
 target_link_options(vitaflux PRIVATE "-Wl,--defsym=__sce_headroom=0x4000" "-Wl,--wrap=pthread_create" "-Wl,-u,pthread_cancel" "-Wl,-u,pthread_once")
 set_target_properties(vitaflux PROPERTIES LINKER_LANGUAGE CXX)
 target_link_libraries(vitaflux PRIVATE -Wl,--start-group jansson datachannel-static usrsctp juice-static srtp2 mbedtls mbedx509 mbedcrypto vita2d freetype png jpeg webpdemux webp opus speexdsp vpx z bz2 SceNet_stub SceNetCtl_stub SceLibKernel_stub SceKernelThreadMgr_stub SceKernelModulemgr_stub SceSysmodule_stub SceProcessmgr_stub SceIofilemgr_stub SceRtc_stub SceCommonDialog_stub SceIme_stub SceDisplay_stub SceGxm_stub SceCtrl_stub ScePgf_stub ScePvf_stub SceAppMgr_stub SceAppUtil_stub SceSysmem_stub SceTouch_stub SceClipboard_stub SceKernelDmacMgr_stub SceVideodec_stub SceCodecEngine_stub SceAudiodec_stub SceAudio_stub SceAudioIn_stub SceCamera_stub ScePower_stub m -Wl,--whole-archive pthread -Wl,--no-whole-archive -Wl,--end-group)
+# Rust lab: static library built with a matching Vita hard-float target.
+option(VF_RUST_LAB "Experimental Rust RTP core" ON)
+if(VF_RUST_LAB)
+ set(VF_RUST_ARCHIVE "${CMAKE_SOURCE_DIR}/rust-core/target/armv7-sony-vita-newlibeabihf/release/libvitachat_core.a")
+ if(NOT EXISTS "${VF_RUST_ARCHIVE}")
+  message(FATAL_ERROR "Build Rust core first: scripts/build-rust-core.sh")
+ endif()
+ target_sources(vitaflux PRIVATE src/rust_lab.c)
+ target_compile_definitions(vitaflux PRIVATE VF_RUST_LAB=1)
+ target_link_libraries(vitaflux PRIVATE "${VF_RUST_ARCHIVE}")
+endif()
 # VitaSDK's vita_create_vpk is a macro: its flags and resource list persist
 # in the caller's scope. Give each package a clean function scope to avoid
 # duplicate files and accumulated TITLE_ID / APP_VER arguments.

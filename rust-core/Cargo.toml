@@ -1,0 +1,12 @@
+[package]
+name = "vitachat-core"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+[lib]
+name = "vitachat_core"
+crate-type = ["staticlib"]
+[profile.release]
+panic = "abort"
+opt-level = 2
+codegen-units = 1

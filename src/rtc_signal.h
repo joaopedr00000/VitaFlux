@@ -40,13 +40,28 @@ static inline void vf_put_bytes(vf_writer *w,unsigned field,const void *p,size_t
 }
 static inline void vf_put_text(vf_writer *w,unsigned field,const char *s){vf_put_bytes(w,field,s,strlen(s));}
 /* Raw RTP payload after authenticated SRTP processing by libdatachannel. */
-static inline int vf_rtp_payload(const unsigned char *p,size_t n,unsigned pt,vf_span *out,uint16_t *seq){
+static inline int vf_rtp_payload_c(const unsigned char *p,size_t n,unsigned pt,vf_span *out,uint16_t *seq){
  if(n<12||(p[0]>>6)!=2||(p[1]&127)!=pt)return 0;
  size_t off=12+4*(p[0]&15);if(off>n)return 0;
  if(p[0]&16){if(n-off<4)return 0;size_t ex=4+4*((size_t)p[off+2]*256+p[off+3]);if(ex>n-off)return 0;off+=ex;}
  if(p[0]&32){unsigned pad=p[n-1];if(!pad||pad>n-off)return 0;n-=pad;}
  if(n<=off)return 0;
  *seq=(uint16_t)(((unsigned)p[2]<<8)|p[3]);*out=(vf_span){p+off,n-off};return 1;
+}
+
+#ifdef VF_RUST_LAB
+#include "rust_lab.h"
+#endif
+static inline int vf_rtp_payload(const unsigned char *p,size_t n,unsigned pt,vf_span *out,uint16_t *seq){
+#ifdef VF_RUST_LAB
+ if(vf_rust_enabled){
+  vf_rust_rtp_span r;
+  if(!vf_rust_rtp(p,n,pt,&r))return 0;
+  if(r.offset>n||r.length>n-r.offset||!r.length)return 0;
+  *seq=r.seq;*out=(vf_span){p+r.offset,r.length};return 1;
+ }
+#endif
+ return vf_rtp_payload_c(p,n,pt,out,seq);
 }
 
 /* RFC 2198 RED: recover the primary block using negotiated payload types. */
