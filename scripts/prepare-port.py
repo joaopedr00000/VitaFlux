@@ -1741,3 +1741,90 @@ gp_replace('    s_member_w = s_members_collapsed ? 0 : MEMBER_W;','    s_member_
 gp_replace('ui_rect(SIDE_X, 0, SIDE_W, SCREEN_H, COL_SIDEBAR);','ui_rect(SIDE_X, 0, SIDE_W, SCREEN_H, COL_SIDEBAR);\n    ui_rect(SIDE_X+SIDE_W-1,0,1,SCREEN_H,COL_DIVIDER);')
 p.write_text(s)
 print("Native Fluxer video-reference visual pass installed")
+
+
+# Dedicated animation-view cache variant. Keep the ordinary 12-frame chat
+# policy and original URL validation; only the opened image gets extra frames.
+p=Path("upstream/src/ui/imagecache.c")
+s=p.read_text()
+gp_replace('#define MAX_FRAMES  12', '#define MAX_FRAMES  48\n#define VF_CHAT_FRAMES 12')
+gp_replace('    if(!strncmp(url,"vf-stream:",10))return vf_stream_preview_fetch(url,out,outn);','    if(!strncmp(url,"vf-focus:",9))url+=9;\n    if(!strncmp(url,"vf-stream:",10))return vf_stream_preview_fetch(url,out,outn);')
+gp_replace('if (!url||strlen(url)>=IMG_URL_CAP||(strncmp(url,"vf-stream:",10)&&!vf_media_url(url))) return NULL;', 'if (!url||strlen(url)>=IMG_URL_CAP)return NULL;\n    const char *source=!strncmp(url,"vf-focus:",9)?url+9:url;\n    if(strncmp(source,"vf-stream:",10)&&!vf_media_url(source))return NULL;')
+# Bounded downsampling to prioritize temporal resolution in the viewer.
+a=s.index('static int gif_to_rgba(')
+s=s[:a]+r'''static int vf_focus_entry(const entry *e){return !strncmp(e->url,"vf-focus:",9);}
+static void vf_anim_dimensions(const entry *e,int w,int h,int *dw,int *dh){
+    *dw=w;*dh=h;if(!vf_focus_entry(e))return;
+    int max=w>h?w:h;if(max>192){*dw=w*192/max;*dh=h*192/max;if(*dw<1)*dw=1;if(*dh<1)*dh=1;}
+}
+static int vf_anim_count(const entry *e,int frames,int w,int h){
+    int max=vf_focus_entry(e)?MAX_FRAMES:VF_CHAT_FRAMES;
+    size_t cost=(size_t)((w+63)&~63)*h*4;
+    int by=cost?(int)((4u*1024u*1024u)/cost):1;
+    int n=frames<max?frames:max;if(n>by)n=by;return n>0?n:1;
+}
+static void vf_anim_copy(unsigned char *dst,const unsigned char *src,int w,int h,int dw,int dh){
+    if(w==dw&&h==dh){memmove(dst,src,(size_t)w*h*4);return;}
+    for(int y=0;y<dh;y++)for(int x=0;x<dw;x++)
+        memcpy(dst+((size_t)y*dw+x)*4,src+((size_t)(y*h/dh)*w+x*w/dw)*4,4);
+}
+'''+s[a:]
+a=s.index('    int nf=frames<MAX_FRAMES?frames:MAX_FRAMES;',s.index('static int gif_to_rgba'))
+b=s.index('\n    return nf;',a)
+s=s[:a]+r'''    int dw,dh;vf_anim_dimensions(e,w,h,&dw,&dh);
+    int nf=vf_anim_count(e,frames,dw,dh);
+    size_t stride=(size_t)w*h*4,ds=(size_t)dw*dh*4;
+    unsigned char *out=data;
+    if(dw!=w||dh!=h){out=malloc((size_t)nf*ds);if(!out){free(data);free(delays);return 0;}}
+    for(int k=0;k<nf;k++){
+        int first=k*frames/nf,last=(k+1)*frames/nf,ms=0;
+        int chosen=k==nf-1&&nf>1?frames-1:first;
+        for(int f=first;f<last;f++){int dt=delays?delays[f]:100;ms+=dt<=0?100:dt<20?20:dt>10000?10000:dt;}
+        vf_anim_copy(out+(size_t)k*ds,data+(size_t)chosen*stride,w,h,dw,dh);
+        e->rgba_delay[k]=ms;
+    }
+    free(delays);if(out!=data)free(data);else{unsigned char *small=realloc(data,(size_t)nf*ds);if(small)out=small;}
+    e->rgba=out;e->rgba_w=dw;e->rgba_h=dh;e->rgba_n=nf;'''+s[b:]
+a=s.index('    int nf=total<MAX_FRAMES?total:MAX_FRAMES;',s.index('static int webp_to_rgba'))
+b=s.index('\n    WebPAnimDecoderDelete(dec);',a)
+s=s[:a]+r'''    int dw,dh;vf_anim_dimensions(e,w,h,&dw,&dh);
+    int nf=vf_anim_count(e,total,dw,dh);
+    size_t stride=(size_t)dw*dh*4;
+    unsigned char *out=malloc((size_t)nf*stride);if(!out){WebPAnimDecoderDelete(dec);return 0;}
+    int made=0,prev=0,slot=0;
+    memset(e->rgba_delay,0,sizeof e->rgba_delay);
+    for(int f=0;f<total;f++){
+        uint8_t *buf=NULL;int ts=0;if(!WebPAnimDecoderGetNext(dec,&buf,&ts))break;
+        if(slot+1<nf&&f>=(slot+1)*total/nf)slot++;
+        if(f==slot*total/nf||(slot==nf-1&&nf>1&&f==total-1)){vf_anim_copy(out+(size_t)slot*stride,buf,w,h,dw,dh);made=slot+1;}
+        int dt=ts-prev;prev=ts;e->rgba_delay[slot]+=dt<=0?100:dt<20?20:dt>10000?10000:dt;
+    }w=dw;h=dh;'''+s[b:]
+# If upload cannot fit the whole loop, preserve a still rather than play a
+# misleading partial timeline. Focused view leaves the normal cache intact.
+gp_replace('    e->nframes = made;\n    e->total_ms = (n > 1 && made > 0) ? e->cum_ms[made - 1] : 0;',r'''    if(vf_focus_entry(e)&&made<n&&made>1){
+        size_t cost=(size_t)((w+63)&~63)*h*4;
+        for(int f=1;f<made;f++){vita2d_free_texture(e->frames[f]);e->frames[f]=NULL;e->gpu_bytes-=cost;s_gpu_bytes-=cost;}made=1;
+    }
+    e->nframes = made;
+    e->total_ms = (n > 1 && made > 0) ? e->cum_ms[made - 1] : 0;''')
+s+=r'''
+vita2d_texture *imagecache_get_focus(const char *url,long long now_ms){
+    char key[IMG_URL_CAP];if(!vf_media_url(url)||snprintf(key,sizeof key,"vf-focus:%s",url)>=(int)sizeof key)return NULL;
+    return imagecache_get_anim(key,now_ms);
+}
+'''
+p.write_text(s)
+p=Path("upstream/src/ui/imagecache.h")
+s=p.read_text()
+gp_replace('vita2d_texture *imagecache_get_anim(const char *url, long long now_ms);','vita2d_texture *imagecache_get_anim(const char *url, long long now_ms);\nvita2d_texture *imagecache_get_focus(const char *url,long long now_ms);')
+p.write_text(s)
+
+p=Path("upstream/src/ui/browser.c")
+s=p.read_text()
+gp_replace('vita2d_texture *t = s_lightbox_url[0] ? imagecache_get_anim(s_lightbox_url, now_ms()) : NULL;',r'''vita2d_texture *t = s_lightbox_url[0] ? imagecache_get_focus(s_lightbox_url,now_ms()) : NULL;
+    if(!t&&s_lightbox_url[0])t=imagecache_get_anim(s_lightbox_url,now_ms());''')
+# Redraw the opened media alone; do not animate every visible GIF behind it.
+gp_replace('    ui_prime_glyphs();  // one-time; inside the draw frame (safe on Vita3K)','    ui_prime_glyphs();  // one-time; inside the draw frame (safe on Vita3K)\n    if(s_lightbox_open){ui_rect(0,0,SCREEN_W,SCREEN_H,COL_CHAT);draw_lightbox();draw_toast();return;}')
+gp_replace('bool browser_wants_redraw(void)\n{','bool browser_wants_redraw(void)\n{\n    if(s_lightbox_open)return true;')
+p.write_text(s)
+print("Focused animation viewer installed (48 frames maximum, 4 MiB aligned texture budget)")
