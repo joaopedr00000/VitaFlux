@@ -356,7 +356,7 @@ static int bootstrap(SceSize n,void *arg){
  j=call("GET","/v1/users/@me/guilds",NULL,&rc);
  if(json_is_array(j)){
  char ids[MAX_GUILDS][24];int count=0;size_t i;json_t *v;store_lock();store_clear_guilds();
- json_array_foreach(j,i,v){const char *id=str(v,"id");if(count>=MAX_GUILDS)break;if(!vf_id(id))continue;if(store_add_guild(id,str(v,"name"),str(v,"icon")))cp(ids[count++],24,id);}
+ json_array_foreach(j,i,v){const char *id=str(v,"id");if(count>=MAX_GUILDS)break;if(!vf_id(id))continue;guild *g=store_add_guild(id,str(v,"name"),str(v,"icon"));if(g){cp(g->banner,sizeof g->banner,str(v,"banner"));cp(ids[count++],24,id);}}
  store_unlock();
  for(int k=0;k<count;k++){
  char p[100];snprintf(p,sizeof p,"/v1/guilds/%s/channels",ids[k]);json_t *a=call("GET",p,NULL,&rc);if(json_is_array(a)){store_lock();guild *g=store_find_guild(ids[k]);if(g){size_t z;json_t *c;json_array_foreach(a,z,c){const char *id=str(c,"id");if(!vf_id(id))continue;store_add_channel(g,id,str(c,"name"),(int)json_integer_value(json_object_get(c,"type")),(int)json_integer_value(json_object_get(c,"position")),str(c,"parent_id"),str(c,"last_message_id"));vf_visual_channel_note(id,g->id,c);channel *ch=store_find_channel(id);if(ch)cp(ch->avatar,sizeof ch->avatar,str(c,"icon"));}}store_touch();store_unlock();}if(a)json_decref(a);if(rc==429||rc==401)break;
@@ -678,6 +678,7 @@ static int vf_merge_joined_guild(json_t *d,json_t *channels){
  if(!g)return 0;
  if(json_is_string(json_object_get(d,"name")))cp(g->name,sizeof g->name,str(d,"name"));
  if(json_object_get(d,"icon"))cp(g->icon,sizeof g->icon,str(d,"icon"));
+ if(json_object_get(d,"banner"))cp(g->banner,sizeof g->banner,str(d,"banner"));
  size_t i;json_t *v;json_array_foreach(channels,i,v){
   const char *id=str(v,"id");if(!vf_id(id))continue;
   if(!store_find_channel(id)){
@@ -725,7 +726,7 @@ static void gw_dispatch(const char *event,json_t *d){
   for(int k=0;k<VF_GUILD_ROWS;k++)if(gp_rows[k].kind==2&&!strcmp(gp_rows[k].id,mid)&&json_object_get(d,"avatar"))cp(gp_rows[k].avatar,sizeof gp_rows[k].avatar,str(d,"avatar"));
   store_touch();
  }
- else if(!strcmp(event,"GUILD_UPDATE")&&vf_id(mid)){guild *g=store_find_guild(mid);if(g){if(json_is_string(json_object_get(d,"name")))cp(g->name,sizeof g->name,str(d,"name"));if(json_object_get(d,"icon"))cp(g->icon,sizeof g->icon,str(d,"icon"));store_touch();}}
+ else if(!strcmp(event,"GUILD_UPDATE")&&vf_id(mid)){guild *g=store_find_guild(mid);if(g){if(json_is_string(json_object_get(d,"name")))cp(g->name,sizeof g->name,str(d,"name"));if(json_object_get(d,"icon"))cp(g->icon,sizeof g->icon,str(d,"icon"));if(json_object_get(d,"banner"))cp(g->banner,sizeof g->banner,str(d,"banner"));store_touch();}}
  else if((!strcmp(event,"CHANNEL_DELETE")||!strcmp(event,"THREAD_DELETE"))&&vf_id(mid)){if(!strcmp(mid,store_open_channel()))store_clear_messages();if(!strcmp(mid,gp_channel)){gp_ready=gp_cached=gp_save=0;memset(gp_rows,0,sizeof gp_rows);}store_remove_channel(mid);store_touch();}
  else if(!strcmp(event,"GUILD_DELETE")&&vf_id(mid)&&!json_is_true(json_object_get(d,"unavailable"))){if(!strcmp(mid,gp_guild)){gp_ready=gp_cached=gp_save=0;memset(gp_rows,0,sizeof gp_rows);}store_remove_guild(mid);store_touch();}
  else if(!strcmp(event,"USER_NOTE_UPDATE")){const char *uid=str(d,"id");if(vf_id(uid))store_set_note(uid,str(d,"note"));}
@@ -753,7 +754,7 @@ static int gp_subscribe(ws_client *w,const char *gid,const char *cid){
  if(rc==403||rc==404){char scope[50];snprintf(scope,sizeof scope,"%s-%s",gid,cid);vf_cache_forget(VF_CACHE_MEMBERS,scope);store_lock();if(!strcmp(gid,gp_guild)&&!strcmp(cid,gp_channel)){gp_ready=gp_cached=gp_save=0;memset(gp_rows,0,sizeof gp_rows);}store_unlock();if(roles)json_decref(roles);return 0;}
  if(json_is_array(roles)){if(gp_roles)json_decref(gp_roles);gp_roles=roles;}else if(roles)json_decref(roles);
  snprintf(path,sizeof path,"/v1/guilds/%s",gid);
- json_t *g=call("GET",path,NULL,&rc);if(json_is_object(g))cp(gp_owner,sizeof gp_owner,str(g,"owner_id"));if(g)json_decref(g);
+ json_t *g=call("GET",path,NULL,&rc);if(json_is_object(g)){cp(gp_owner,sizeof gp_owner,str(g,"owner_id"));if(json_object_get(g,"banner")){store_lock();guild *local=store_find_guild(gid);if(local&&strcmp(local->banner,str(g,"banner"))){cp(local->banner,sizeof local->banner,str(g,"banner"));store_touch();}store_unlock();}}if(g)json_decref(g);
  /* Clear stale metadata if another UI request superseded this one. */
  store_lock();int valid=!strcmp(gid,gp_guild)&&!strcmp(cid,gp_channel)&&!strcmp(gp_user,store_me_id());store_unlock();if(!valid)return 0;
  json_t *payload=json_pack("{s:i,s:{s:{s:{s:b,s:{s:[[i,i],[i,i]]}}}}}","op",14,"d","subscriptions",gid,"active",1,"member_list_channels",cid,0,99,100,199);
