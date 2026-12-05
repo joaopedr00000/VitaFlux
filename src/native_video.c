@@ -232,11 +232,13 @@ void vf_video_packet(int tr,const char *p,int n,void *arg){
  if(tr==rx_track&&L(&watching)&&assembler&&pending){
   vf_span b;uint16_t seq;uint32_t ts;const unsigned char *raw=(const unsigned char*)p;
   unsigned pt=raw[1]&127;int codec=vf_pt_has(rx_pts.h264,pt)?VF_CODEC_H264:vf_pt_has(rx_pts.vp8,pt)?VF_CODEC_VP8:vf_pt_has(rx_pts.vp9,pt)?VF_CODEC_VP9:VF_CODEC_NONE;
-  int is_rtx=0;if(!codec&&rx_pts.rtx_apt[pt]&&vf_pt_has(rx_pts.vp9,rx_pts.rtx_apt[pt]-1)){codec=VF_CODEC_VP9;is_rtx=1;}
+  int is_rtx=0;if(!codec&&rx_pts.rtx_apt[pt]){
+    unsigned apt=rx_pts.rtx_apt[pt]-1;codec=vf_pt_has(rx_pts.h264,apt)?VF_CODEC_H264:vf_pt_has(rx_pts.vp8,apt)?VF_CODEC_VP8:vf_pt_has(rx_pts.vp9,apt)?VF_CODEC_VP9:VF_CODEC_NONE;is_rtx=codec!=VF_CODEC_NONE;
+  }
    unsigned packets=__atomic_add_fetch(&rx_packets,1,__ATOMIC_RELAXED);
   if(packets==1||packets%300==0)console_logf("[video] RTP packets=%u pt=%u codec=%d",packets,pt,codec);
   if(codec&&vf_rtp_payload(raw,(size_t)n,(unsigned)pt,&b,&seq)){
-   if(is_rtx&&L(&rx_codec)!=VF_CODEC_VP9)goto packet_done;
+   if(is_rtx&&L(&rx_codec)!=codec)goto packet_done;
     if(codec!=L(&rx_codec)){memset(&rx_avc_params,0,sizeof rx_avc_params);vf_reorder_reset(&vp9_reorder);vp9_ssrc=0;S(&rx_codec,codec);rx_need_key=1;pending_n=0;pending_head=0;vf_au_reset(assembler);__atomic_add_fetch(&epoch,1,__ATOMIC_RELEASE);}
    ts=((uint32_t)raw[4]<<24)|((uint32_t)raw[5]<<16)|((uint32_t)raw[6]<<8)|raw[7];
    uint32_t ssrc=((uint32_t)raw[8]<<24)|((uint32_t)raw[9]<<16)|((uint32_t)raw[10]<<8)|raw[11];
@@ -578,6 +580,7 @@ static int soft_worker(SceSize n,void *arg){
     console_logf("[video] VP9 row_mt=%d loop_filter_opt=%d",row,lf);
    }
    opened=1;console_logf("[video] async decoder ready codec=%d %ux%u threads=%u epoch=%u",codec,w,h,cfg.threads,g);
+    if(is9)console_logf("[video] VP9 SIMD conversion NEON=%d libvpx=%s",VF_YUV_NEON,vpx_codec_version_str());
   }
   {int rc=is9?vf_cap_decode(&cap,&ctx,au,(unsigned)len):vpx_codec_decode(&ctx,au,(unsigned)len,NULL,0);if(rc!=VPX_CODEC_OK){console_logf("[video] async decode error=%d",rc);goto recover;}}
   __atomic_add_fetch(&rx_decoded,1,__ATOMIC_RELAXED);

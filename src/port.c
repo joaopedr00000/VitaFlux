@@ -192,6 +192,8 @@ int vf_expression_list(int stickers,const char *gid,const char *query,vf_express
   if(strlen(id)>=sizeof e->id||strlen(url)>=sizeof e->url)continue;
   cp(e->id,sizeof e->id,id);cp(e->url,sizeof e->url,url);
   cp(e->title,sizeof e->title,str(x,stickers?"name":"title"));cp(e->provider,sizeof e->provider,str(x,"provider"));
+  if(stickers){snprintf(e->preview,sizeof e->preview,"https://fluxerusercontent.com/stickers/%s.%s",id,json_is_true(json_object_get(x,"animated"))?"gif":"png");}
+  else{const char *formats[]={"tinygif","nanogif","gif"};json_t *media=json_object_get(x,"media");for(unsigned k=0;k<sizeof formats/sizeof formats[0];k++){const char *preview=str(json_object_get(media,formats[k]),"proxy_src");if(vf_public_media_url(preview)&&strlen(preview)<sizeof e->preview){cp(e->preview,sizeof e->preview,preview);break;}}}
   if(!e->title[0])cp(e->title,sizeof e->title,stickers?"Sticker":"GIF");n++;
  }
  json_decref(j);return n;
@@ -1193,7 +1195,17 @@ static void *vl_mesh_worker(void *arg){
  }
  vl_lock();vl_probe_busy=0;
  if(result==-9)vf_switch_cleanup_failed(&vl_switch);
- if(vl_epoch==j->epoch&&(vl_state==VL_PROBE||vl_state==VL_SIGNAL_OK)){vl_error=result==0?7:vl_state==VL_SIGNAL_OK?8:3;vl_state=VL_FAILED;vl_deadline=gw_now()+5000;}
+ if(vl_epoch==j->epoch&&(vl_state==VL_PROBE||vl_state==VL_SIGNAL_OK)){
+  /* Only retry an already consented, established direct call, with the same
+   * authenticated peer still in its roster. Never ring or fall back silently. */
+  char current_peer[129]="",current_uid[24]="";
+  int retry=result==-4&&vl_state==VL_SIGNAL_OK&&vl_mesh_granted&&vl_retry_count<2&&!vl_switch.pending&&!vl_switch.blocked&&vl_mesh_member(current_peer,current_uid)==1&&!strcmp(peer,current_peer)&&!strcmp(uid,current_uid);
+  if(retry){vf_call_target target={0};cp(target.channel,24,vl_channel);cp(target.guild,24,vl_guild);cp(target.me,24,vl_me);target.p2p=1;target.outgoing=0;
+   retry=vf_switch_queue(&vl_switch,&target);
+   if(retry){vl_retry_at=gw_now()+(2000ull<<vl_retry_count++);vl_state=VL_LEAVING;vl_pending=2;vl_deadline=gw_now()+10000;console_logf("[voice] reconnect queued attempt=%u",vl_retry_count);}
+  }
+  if(!retry){vl_error=result==0?7:vl_state==VL_SIGNAL_OK?8:3;vl_state=VL_FAILED;vl_deadline=gw_now()+5000;}
+ }
  vl_unlock();console_logf("[p2p] worker result=%d",result);if(j->ice)json_decref(j->ice);vf_clear(j,sizeof *j);free(j);return NULL;
 }
 static void *vl_probe_worker(void *arg){
@@ -1569,19 +1581,49 @@ int vf_guild_mentions(const char *uid,const char *gid,vf_guild_mention *rows,int
 int vf_saved_list(const char *before,vf_saved_row *rows,int cap){
  if(!rows||cap<1||cap>25||(before&&*before&&!vf_id(before)))return -1;
  char path[128];snprintf(path,sizeof path,"/v1/users/@me/saved-messages?limit=%d%s%s",cap,before&&*before?"&before=":"",before?before:"");
- int rc,n=0;json_t *j=call("GET",path,NULL,&rc);if(rc!=200||!json_is_array(j)){if(j)json_decref(j);return -1;}
- size_t i;json_t *v;json_array_foreach(j,i,v){
+ int rc,n=0;json_t *j=call("GET",path,NULL,&rc);if(rc!=200||!json_is_array(j)){console_logf("[saved] list HTTP=%d rows=-1",rc);if(j)json_decref(j);return -1;}
+ int raw=(int)json_array_size(j);size_t i;json_t *v;json_array_foreach(j,i,v){
   if(n>=cap)break;const char *mid=str(v,"message_id"),*cid=str(v,"channel_id");if(!vf_id(mid)||!vf_id(cid))continue;
   vf_saved_row *r=&rows[n++];memset(r,0,sizeof *r);cp(r->cid,24,cid);cp(r->mid,24,mid);
   json_t *m=json_object_get(v,"message");r->available=!strcmp(str(v,"status"),"available")&&json_is_object(m)&&!strcmp(str(m,"id"),mid)&&!strcmp(str(m,"channel_id"),cid);
   if(r->available){cp(r->author,sizeof r->author,name(json_object_get(m,"author")));cp(r->preview,sizeof r->preview,str(m,"content"));}
  }
- json_decref(j);return n;
+ console_logf("[saved] list HTTP=%d rows=%d",rc,n);console_logf("[saved] raw rows=%d",raw);json_decref(j);return n;
+}
+/* Query once per menu opening; do not infer absence from a short page.
+ * Official saved-message pagination uses the message snowflake as before. */
+int vf_saved_contains(const char *cid,const char *mid){
+ if(!vf_id(cid)||!vf_id(mid))return -1;
+ char before[24]="";for(unsigned page=0;page<16;page++){
+  char path[128];snprintf(path,sizeof path,"/v1/users/@me/saved-messages?limit=100%s%s",before[0]?"&before=":"",before);
+  int rc=0;json_t *j=call("GET",path,NULL,&rc);
+  if(rc!=200||!json_is_array(j)||json_array_size(j)>100){if(j)json_decref(j);return -1;}
+  if(!json_array_size(j)){json_decref(j);return 0;}
+  char oldest[24]="";size_t i;json_t *v;json_array_foreach(j,i,v){
+   const char *id=str(v,"message_id"),*ch=str(v,"channel_id");
+   if(!vf_id(id)||!vf_id(ch)||(before[0]&&idcmp(id,before)>=0)){json_decref(j);return -1;}
+   if(!strcmp(id,mid)){int found=!strcmp(cid,ch);json_decref(j);return found?1:-1;}
+   if(!oldest[0]||idcmp(id,oldest)<0)cp(oldest,24,id);
+  }
+  json_decref(j);if(!oldest[0])return -1;if(idcmp(oldest,mid)<0)return 0;cp(before,24,oldest);
+ }
+ return -1;
 }
 int vf_saved_change(const char *cid,const char *mid,int save){
  if(!vf_id(mid)||(save&&!vf_id(cid)))return -1;
- if(save)return owned_body("POST","/v1/users/@me/saved-messages",json_pack("{s:s,s:s}","channel_id",cid,"message_id",mid));
+ if(save){int rc=owned_body("POST","/v1/users/@me/saved-messages",json_pack("{s:s,s:s}","channel_id",cid,"message_id",mid));console_logf("[saved] change save=1 HTTP=%d",rc);return rc;}
  char path[112];snprintf(path,sizeof path,"/v1/users/@me/saved-messages/%s",mid);return request_status("DELETE",path,NULL);
+}
+int vf_slowmode_state(const char *cid,int *seconds,int *retry_ms,int *bypass){
+ if(!vf_id(cid)||!seconds||!retry_ms||!bypass)return -1;
+ char path[112];snprintf(path,sizeof path,"/v1/channels/%s/slowmode",cid);
+ int rc=0;json_t *j=call("GET",path,NULL,&rc);
+ if(rc!=200||!json_is_object(j)){if(j)json_decref(j);return -1;}
+ json_t *a=json_object_get(j,"rate_limit_per_user"),*b=json_object_get(j,"retry_after_ms"),*c=json_object_get(j,"can_bypass");
+ json_int_t sec=json_integer_value(a),ms=json_integer_value(b);
+ int ok=json_is_integer(a)&&json_is_integer(b)&&json_is_boolean(c)&&sec>=0&&sec<=21600&&ms>=0&&ms<=21600000;
+ if(ok){*seconds=(int)sec;*bypass=json_is_true(c);*retry_ms=*bypass?0:(int)ms;}
+ json_decref(j);return ok?0:-1;
 }
 static int vf_report_target(const char *t){return t&&(!strcmp(t,"message")||!strcmp(t,"user")||!strcmp(t,"guild"));}
 static int vf_report_locale(const char *l){return l&&(!strcmp(l,"en-US")||!strcmp(l,"pt-BR"));}
