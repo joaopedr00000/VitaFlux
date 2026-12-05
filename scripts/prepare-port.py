@@ -1668,7 +1668,10 @@ gp_replace('#define MEMBER_W   192','#define MEMBER_W   184')
 gp_replace('#define TOPBAR_SLOT 44','#define TOPBAR_SLOT 36')
 gp_replace('#define LIST_TOP(home) (TOPBAR_H+8+((home)?HOME_QUICK_H:0))','static int vf_banner_h;\n#define LIST_TOP(home) (TOPBAR_H+8+((home)?HOME_QUICK_H:vf_banner_h))')
 # Reserve banner geometry before building rows and use the same LIST_TOP for tap/hold/scroll.
-gp_replace('    build_rows(g, home);','    vf_banner_h=(!home&&g&&g->banner[0])?96:0;\n    build_rows(g, home);')
+# Both input and drawing build sidebar rows; keep geometry identical in both.
+old='    build_rows(g, home);'
+if s.count(old)!=2:raise SystemExit('expected input and draw sidebar row builders')
+s=s.replace(old,'    vf_banner_h=(!home&&g&&g->banner[0])?96:0;\n    build_rows(g, home);')
 gp_replace('float srch = TOPBAR_H / s; if (srch > th) srch = th;  // crop to header','float srch = (TOPBAR_H+vf_banner_h) / s; if (srch > th) srch = th;')
 gp_replace('ui_rect(SIDE_X, TOPBAR_H - 22, SIDE_W, 22, 0x99000000u);  // scrim','ui_rect(SIDE_X, 0, SIDE_W, TOPBAR_H, 0x99000000u);  // legible server name')
 gp_replace('ui_rect(SIDE_X, TOPBAR_H, SIDE_W, 1, COL_GUILDBAR);','ui_rect(SIDE_X,TOPBAR_H+vf_banner_h,SIDE_W,1,COL_DIVIDER);')
@@ -1676,7 +1679,6 @@ gp_replace('ui_rect(SIDE_X, TOPBAR_H, SIDE_W, 1, COL_GUILDBAR);','ui_rect(SIDE_X
 gp_replace('    ui_rounded_rect(left,compose_y,slot-4,h,9,COL_ELEVATED);','    ui_rounded_rect(left,compose_y,right-left,h,12,COL_ELEVATED);')
 gp_replace('        ui_rounded_rect(inputx,compose_y,inputw,h,9,COL_ELEVATED);','        /* shared composer surface, same input hit rectangle */')
 gp_replace('        ui_rounded_rect(x,compose_y,slot-4,h,9,i==1?COL_BLURPLE:COL_ELEVATED);','        if(i==1)ui_rounded_rect(x+2,compose_y+3,slot-8,h-6,9,COL_BLURPLE);')
-gp_replace('TR("Message...","Mensagem..."),inputw-24);','TR("Message...","Mensagem..."),inputw-24);')
 # Use a full-height role-grouped sidebar, sourced from the existing Gateway snapshot.
 # No synthetic role names, counts, presence or colors.
 a=s.index('static void draw_members(void)\n{')
@@ -1703,7 +1705,7 @@ static unsigned vf_inline_color(const char *id){
 }
 static int vf_inline_member_h(int i){return vf_inline_members[i].kind==1?32:44;}
 static int vf_inline_members_draw(void){
-    if(vf_inline_n<0||!s_have_open||strcmp(vf_inline_gid,s_open_gid)||strcmp(vf_inline_cid,s_open_ch.id))return 0;
+    if(vf_inline_n<0||!s_have_open||strcmp(vf_inline_gid,s_open_gid)||strcmp(vf_inline_cid,s_open_ch.id)||strcmp(vf_inline_uid,store_me_id()))return 0;
     int x=SCREEN_W-MEMBER_W,top=TOPBAR_H+8,bot=SCREEN_H-4,total=0;
     ui_rect(x,0,MEMBER_W,SCREEN_H,COL_SIDEBAR);ui_rect(x,0,1,SCREEN_H,COL_DIVIDER);
     for(int i=0;i<vf_inline_n;i++)total+=vf_inline_member_h(i);
