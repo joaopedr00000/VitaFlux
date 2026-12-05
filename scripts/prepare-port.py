@@ -1640,3 +1640,102 @@ s=s[:a]+r'''    int total=(int)info.frame_count;
 # If the source exceeded the safety budget, retain its first image rather than
 # claim a truncated sequence is the whole animation.
 p.write_text(s)
+
+
+# Video-reference visual parity (native Vita, 960x544).
+# Preserve the light theme, font profiles, existing actions and touch ownership.
+p=Path("upstream/src/ui/theme.c")
+s=p.read_text()
+a=s.index('static const cl_palette PAL_DARK = {')
+b=s.index('\n};',a)
+part=s[a:b]
+import re
+# Flat neutral charcoal matching the reference desktop theme; no expensive gradients.
+vf_palette={'guildbar':(16,17,20),'sidebar':(23,24,28),'chat':(27,30,35),'topbar':(27,30,35),'elevated':(35,37,43),'hover':(39,42,48),'selected':(47,50,57),'divider':(43,46,52),'text':(220,222,227),'text_bright':(242,243,245),'text_muted':(155,163,175)}
+for key,(r,g,bv) in vf_palette.items():
+    pattern=r'(\.'+key+r'\s*=\s*)RGBA8\([^\n]+\)'
+    part,n=re.subn(pattern,lambda m:m.group(1)+f'RGBA8(0x{r:02x}, 0x{g:02x}, 0x{bv:02x}, 0xFF)',part)
+    if n!=1:raise SystemExit('visual palette missing '+key)
+s=s[:a]+part+s[b:]
+p.write_text(s)
+
+p=Path("upstream/src/ui/browser.c")
+s=p.read_text()
+# Keep existing measured hit regions, but give the message column more width.
+gp_replace('#define SIDE_W_LARGE 266','#define SIDE_W_LARGE 246')
+gp_replace('#define SIDE_W_NORMAL 230','#define SIDE_W_NORMAL 214')
+gp_replace('#define MEMBER_W   192','#define MEMBER_W   184')
+gp_replace('#define TOPBAR_SLOT 44','#define TOPBAR_SLOT 36')
+gp_replace('#define LIST_TOP(home) (TOPBAR_H+8+((home)?HOME_QUICK_H:0))','static int vf_banner_h;\n#define LIST_TOP(home) (TOPBAR_H+8+((home)?HOME_QUICK_H:vf_banner_h))')
+# Reserve banner geometry before building rows and use the same LIST_TOP for tap/hold/scroll.
+gp_replace('    build_rows(g, home);','    vf_banner_h=(!home&&g&&g->banner[0])?96:0;\n    build_rows(g, home);')
+gp_replace('float srch = TOPBAR_H / s; if (srch > th) srch = th;  // crop to header','float srch = (TOPBAR_H+vf_banner_h) / s; if (srch > th) srch = th;')
+gp_replace('ui_rect(SIDE_X, TOPBAR_H - 22, SIDE_W, 22, 0x99000000u);  // scrim','ui_rect(SIDE_X, 0, SIDE_W, TOPBAR_H, 0x99000000u);  // legible server name')
+gp_replace('ui_rect(SIDE_X, TOPBAR_H, SIDE_W, 1, COL_GUILDBAR);','ui_rect(SIDE_X,TOPBAR_H+vf_banner_h,SIDE_W,1,COL_DIVIDER);')
+# Match the reference's continuous composer while preserving existing touch slots.
+gp_replace('    ui_rounded_rect(left,compose_y,slot-4,h,9,COL_ELEVATED);','    ui_rounded_rect(left,compose_y,right-left,h,12,COL_ELEVATED);')
+gp_replace('        ui_rounded_rect(inputx,compose_y,inputw,h,9,COL_ELEVATED);','        /* shared composer surface, same input hit rectangle */')
+gp_replace('        ui_rounded_rect(x,compose_y,slot-4,h,9,i==1?COL_BLURPLE:COL_ELEVATED);','        if(i==1)ui_rounded_rect(x+2,compose_y+3,slot-8,h-6,9,COL_BLURPLE);')
+gp_replace('TR("Message...","Mensagem..."),inputw-24);','TR("Message...","Mensagem..."),inputw-24);')
+# Use a full-height role-grouped sidebar, sourced from the existing Gateway snapshot.
+# No synthetic role names, counts, presence or colors.
+a=s.index('static void draw_members(void)\n{')
+s=s[:a]+r'''static vf_guild_row vf_inline_members[VF_GUILD_ROWS];
+static char vf_inline_gid[24],vf_inline_cid[24],vf_inline_uid[24];
+static int vf_inline_n=-1,vf_inline_total,vf_inline_online;
+static unsigned long long vf_inline_refresh;
+static void vf_inline_members_sync(void){
+    if(!s_have_open||!s_open_gid[0]||s_guild<0)return;
+    char uid[24];snprintf(uid,24,"%s",store_me_id());
+    int change=strcmp(vf_inline_gid,s_open_gid)||strcmp(vf_inline_cid,s_open_ch.id)||strcmp(vf_inline_uid,uid);
+    if(change){snprintf(vf_inline_gid,24,"%s",s_open_gid);snprintf(vf_inline_cid,24,"%s",s_open_ch.id);snprintf(vf_inline_uid,24,"%s",uid);s_member_scroll=0;vf_inline_n=-1;vf_inline_refresh=0;}
+    unsigned long long now=now_ms();
+    if(!vf_inline_refresh||now-vf_inline_refresh>=1000){
+        vf_inline_n=vf_guild_panel_snapshot(uid,vf_inline_gid,vf_inline_cid,vf_inline_members,&vf_inline_total,&vf_inline_online);
+        if(vf_inline_n<0&&(change||!vf_inline_refresh))vf_guild_panel_request(vf_inline_gid,vf_inline_cid);
+        vf_inline_refresh=now;
+    }
+}
+static unsigned vf_inline_color(const char *id){
+    if(vf_inline_n<=0||strcmp(vf_inline_gid,s_open_gid)||strcmp(vf_inline_cid,s_open_ch.id)||strcmp(vf_inline_uid,store_me_id()))return COL_TEXT_BRIGHT;
+    for(int i=0;i<vf_inline_n;i++)if(vf_inline_members[i].kind==2&&!strcmp(vf_inline_members[i].id,id))return vf_inline_members[i].rgb?vf_role_color(vf_inline_members[i].rgb):COL_TEXT_BRIGHT;
+    return COL_TEXT_BRIGHT;
+}
+static int vf_inline_member_h(int i){return vf_inline_members[i].kind==1?32:44;}
+static int vf_inline_members_draw(void){
+    if(vf_inline_n<0||!s_have_open||strcmp(vf_inline_gid,s_open_gid)||strcmp(vf_inline_cid,s_open_ch.id))return 0;
+    int x=SCREEN_W-MEMBER_W,top=TOPBAR_H+8,bot=SCREEN_H-4,total=0;
+    ui_rect(x,0,MEMBER_W,SCREEN_H,COL_SIDEBAR);ui_rect(x,0,1,SCREEN_H,COL_DIVIDER);
+    for(int i=0;i<vf_inline_n;i++)total+=vf_inline_member_h(i);
+    s_member_max=total>bot-top?total-(bot-top):0;if(s_member_scroll>s_member_max)s_member_scroll=s_member_max;if(s_member_scroll<0)s_member_scroll=0;
+    int y=top-s_member_scroll;
+    for(int i=0;i<vf_inline_n;i++){
+        vf_guild_row *r=&vf_inline_members[i];int h=vf_inline_member_h(i);
+        if(y>=top&&y+h<=bot){
+            if(r->kind==1){char label[440];const char *name=!strcmp(r->id,"online")?TR("Online","Online"):!strcmp(r->id,"offline")?TR("Offline","Offline"):r->label;snprintf(label,sizeof label,"%s — %d",name,r->count);ui_text_bold_clip(x+10,y+7,FS_TINY,COL_TEXT_MUTED,label,MEMBER_W-20);}
+            else if(r->kind==2){
+                char url[160];if(r->avatar[0])snprintf(url,sizeof url,"https://fluxerusercontent.com/avatars/%s/%s.webp?size=128",r->id,r->avatar);else snprintf(url,sizeof url,"vf-default:%s",r->id);
+                draw_avatar(x+24,y+22,16,url,r->label,COL_BLURPLE);draw_status_dot(x+36,y+34,r->status,COL_SIDEBAR);
+                unsigned col=r->status==0?COL_TEXT_MUTED:r->rgb?vf_role_color(r->rgb):COL_TEXT_BRIGHT;
+                int room=MEMBER_W-54-(r->bot?38:0);ui_text_bold_clip(x+48,y+(r->activity[0]&&r->status>0?3:10),FS_SMALL,col,r->label,room);
+                if(r->bot)ui_text_clip(x+MEMBER_W-38,y+10,FS_TINY,COL_BLURPLE,"BOT",34);
+                if(r->activity[0]&&r->status>0)ui_text_clip(x+48,y+24,FS_TINY,COL_TEXT_MUTED,r->activity,MEMBER_W-54);
+            }
+        }y+=h;
+    }
+    char hdr[80];if(vf_inline_online>=0)snprintf(hdr,sizeof hdr,TR("%d online","%d online"),vf_inline_online);else snprintf(hdr,sizeof hdr,TR("Members","Membros"));
+    ui_rect(x,0,MEMBER_W,TOPBAR_H,COL_SIDEBAR);ui_text_bold_clip(x+10,14,FS_SMALL,COL_TEXT_BRIGHT,hdr,MEMBER_W-20);ui_rect(x,TOPBAR_H,MEMBER_W,1,COL_DIVIDER);
+    return 1;
+}
+'''+s[a:]
+# Prototype needed above draw_messages, which is defined later than draw_members.
+gp_replace('static void draw_members(void)\n{','static void draw_members(void)\n{\n    if(vf_inline_members_draw())return;')
+gp_replace('ui_text_bold_clip(txt_x,my,FS_CHANNEL,COL_TEXT_BRIGHT,dispname,name_room);','ui_text_bold_clip(txt_x,my,FS_CHANNEL,vf_inline_color(msgs[i].author_id),dispname,name_room);')
+# Existing member button becomes real collapsible side pane; shoulder R keeps
+# the expanded members/mentions drawer. No mouse/window controls.
+gp_replace('            vgp_context_open(); return;','            s_members_collapsed=!s_members_collapsed;s_member_scroll=0;return;')
+gp_replace('    s_member_w = s_members_collapsed ? 0 : MEMBER_W;','    s_member_w = s_members_collapsed ? 0 : MEMBER_W;\n    if(s_member_w&&s_guild>=0)vf_inline_members_sync();')
+# Add visible separator edges without reducing hit targets.
+gp_replace('ui_rect(SIDE_X, 0, SIDE_W, SCREEN_H, COL_SIDEBAR);','ui_rect(SIDE_X, 0, SIDE_W, SCREEN_H, COL_SIDEBAR);\n    ui_rect(SIDE_X+SIDE_W-1,0,1,SCREEN_H,COL_DIVIDER);')
+p.write_text(s)
+print("Native Fluxer video-reference visual pass installed")
