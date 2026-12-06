@@ -285,7 +285,7 @@ int main(void){
  else if(touch||down){
    if(touch){
      int x=t.report[0].x/2,y=t.report[0].y/2;
-     if(!down){sx=x;sy=py=y;drag=0;vf_touch_begin(&hold,x,y,touch_now);hold.contact_id=t.report[0].id;console_logf("[touch] contact begin");}
+     if(!down){browser_scroll_cancel();sx=x;sy=py=y;drag=0;vf_touch_begin(&hold,x,y,touch_now);hold.contact_id=t.report[0].id;console_logf("[touch] contact begin");}
      else if(!drag&&!hold.opened){
        if(t.reportNum!=1||t.report[0].id!=hold.contact_id){drag=2;console_logf("[touch] contact cancelled multi_or_changed");}
        else if(vf_touch_move(&hold,x,y)){drag=1;console_logf("[touch] contact became drag ms=%u",(unsigned)vf_touch_elapsed(&hold,touch_now));}
@@ -307,7 +307,7 @@ int main(void){
      }
      int tap=!drag&&!hold.opened&&elapsed<VF_TOUCH_HOLD_MS;
      console_logf("[touch] contact end ms=%u opened=%d",elapsed,hold.opened);
-     down=0;drag=0;if(tap)browser_touch(sx,sy,0,true);
+     if(drag==1&&!hold.opened)browser_scroll_release();else browser_scroll_cancel();down=0;drag=0;if(tap)browser_touch(sx,sy,0,true);
    }
  }else{browser_input(e,p.buttons,(int)p.ly-128);}
  /* Re-sample after blocking modal handlers to discard the stop/send press. */
