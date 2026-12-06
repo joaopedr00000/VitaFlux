@@ -549,7 +549,7 @@ int discord_member_role(const char *g,const char *u,const char *role,int add,con
 
 /* Fluxer Gateway v1, uncompressed JSON. REST remains authoritative fallback.
  * One worker owns the socket; only bounded data crosses the store mutex. */
-static SceUID gw_thread=-1,gw_commands=-1;
+static SceUID gw_thread=-1,gw_commands=-1,gw_members_thread=-1;
 static int gw_run,gw_auth_bad,gw_state,gw_presence_dirty,gw_custom_dirty,gw_members_dirty;
 static char gw_status_value[16]="online",gw_custom[129],gw_member_guild[24],gw_member_channel[24];
 /* Authoritative member list, bounded to two server-supplied SYNC windows.
@@ -560,7 +560,7 @@ static char gp_pending_guild[24],gp_pending_channel[24];
 static int gp_dirty,gp_ready,gp_total,gp_online,gp_cached,gp_save;
 static unsigned gp_fresh_windows;
 static char gp_roles_guild[24];
-static unsigned long long gp_last_refresh,gp_save_at;
+static unsigned long long gp_last_refresh,gp_save_at,gp_roles_at;
 static json_t *gp_roles;
 int vf_guild_panel_request(const char *gid,const char *cid){
  if(gw_commands<0||!vf_id(gid)||!vf_id(cid))return 0;
@@ -742,19 +742,36 @@ static void gw_member_fetch(const char *gid,const char *cid){
   store_unlock();
  }if(j)json_decref(j);
 }
+/* One bounded REST worker, latest selection wins. Gateway keeps processing
+ * voice, presence, message events and heartbeat while members load. */
+static int gw_members_worker(SceSize n,void *arg){
+ (void)n;(void)arg;
+ while(__atomic_load_n(&gw_run,__ATOMIC_ACQUIRE)){
+  char gid[24]="",cid[24]="";int pending=0;
+  sceKernelLockMutex(gw_commands,1,NULL);
+  pending=gw_members_dirty;gw_members_dirty=0;
+  if(pending){cp(gid,sizeof gid,gw_member_guild);cp(cid,sizeof cid,gw_member_channel);}
+  sceKernelUnlockMutex(gw_commands,1);
+  if(pending&&__atomic_load_n(&gw_run,__ATOMIC_ACQUIRE))gw_member_fetch(gid,cid);
+  else sceKernelDelayThread(100000);
+ }
+ return 0;
+}
 static int gp_subscribe(ws_client *w,const char *gid,const char *cid){
  if(!vf_id(gid)||!vf_id(cid))return 0;
  gp_cache_load(gid,cid);gp_last_refresh=gw_now();
- if(strcmp(gid,gp_roles_guild)){if(gp_roles)json_decref(gp_roles);gp_roles=NULL;gp_owner[0]=0;cp(gp_roles_guild,sizeof gp_roles_guild,gid);}
+ if(strcmp(gid,gp_roles_guild)){if(gp_roles)json_decref(gp_roles);gp_roles=NULL;gp_owner[0]=0;gp_roles_at=0;cp(gp_roles_guild,sizeof gp_roles_guild,gid);}
  store_lock();gp_fresh_windows=0;store_unlock();
  /* Fetch authoritative names and role colours, not guessed labels. */
+ if(!gp_roles||!gp_roles_at||gw_now()-gp_roles_at>=300000){
  char path[96];int rc;
  snprintf(path,sizeof path,"/v1/guilds/%s/roles",gid);
  json_t *roles=call("GET",path,NULL,&rc);
  if(rc==403||rc==404){char scope[50];snprintf(scope,sizeof scope,"%s-%s",gid,cid);vf_cache_forget(VF_CACHE_MEMBERS,scope);store_lock();if(!strcmp(gid,gp_guild)&&!strcmp(cid,gp_channel)){gp_ready=gp_cached=gp_save=0;memset(gp_rows,0,sizeof gp_rows);}store_unlock();if(roles)json_decref(roles);return 0;}
  if(json_is_array(roles)){if(gp_roles)json_decref(gp_roles);gp_roles=roles;}else if(roles)json_decref(roles);
  snprintf(path,sizeof path,"/v1/guilds/%s",gid);
- json_t *g=call("GET",path,NULL,&rc);if(json_is_object(g)){cp(gp_owner,sizeof gp_owner,str(g,"owner_id"));if(json_object_get(g,"banner")){store_lock();guild *local=store_find_guild(gid);if(local&&strcmp(local->banner,str(g,"banner"))){cp(local->banner,sizeof local->banner,str(g,"banner"));store_touch();}store_unlock();}}if(g)json_decref(g);
+ json_t *g=call("GET",path,NULL,&rc);if(json_is_object(g)){cp(gp_owner,sizeof gp_owner,str(g,"owner_id"));if(json_object_get(g,"banner")){store_lock();guild *local=store_find_guild(gid);if(local&&strcmp(local->banner,str(g,"banner"))){cp(local->banner,sizeof local->banner,str(g,"banner"));store_touch();}store_unlock();}}if(g)json_decref(g);if(gp_roles)gp_roles_at=gw_now();
+ }
  /* Clear stale metadata if another UI request superseded this one. */
  store_lock();int valid=!strcmp(gid,gp_guild)&&!strcmp(cid,gp_channel)&&!strcmp(gp_user,store_me_id());store_unlock();if(!valid)return 0;
  json_t *payload=json_pack("{s:i,s:{s:{s:{s:b,s:{s:[[i,i],[i,i]]}}}}}","op",14,"d","subscriptions",gid,"active",1,"member_list_channels",cid,0,99,100,199);
@@ -762,7 +779,7 @@ static int gp_subscribe(ws_client *w,const char *gid,const char *cid){
 }
 static int gw_drain(ws_client *w){
  char status[16],custom[129],gid[24],cid[24],pg[24],pc[24];int pd,cd,md,gpd;
- sceKernelLockMutex(gw_commands,1,NULL);pd=gw_presence_dirty;cd=gw_custom_dirty;md=gw_members_dirty;gw_presence_dirty=gw_custom_dirty=gw_members_dirty=0;cp(status,sizeof status,gw_status_value);cp(custom,sizeof custom,gw_custom);cp(gid,sizeof gid,gw_member_guild);cp(cid,sizeof cid,gw_member_channel);gpd=gp_dirty;gp_dirty=0;cp(pg,sizeof pg,gp_pending_guild);cp(pc,sizeof pc,gp_pending_channel);sceKernelUnlockMutex(gw_commands,1);
+ sceKernelLockMutex(gw_commands,1,NULL);pd=gw_presence_dirty;cd=gw_custom_dirty;md=gw_members_thread<0?gw_members_dirty:0;gw_presence_dirty=gw_custom_dirty=0;if(gw_members_thread<0)gw_members_dirty=0;cp(status,sizeof status,gw_status_value);cp(custom,sizeof custom,gw_custom);cp(gid,sizeof gid,gw_member_guild);cp(cid,sizeof cid,gw_member_channel);gpd=gp_dirty;gp_dirty=0;cp(pg,sizeof pg,gp_pending_guild);cp(pc,sizeof pc,gp_pending_channel);sceKernelUnlockMutex(gw_commands,1);
  if(pd||cd){json_t *d=json_pack("{s:s,s:b}","status",status,"mobile",1);if(!d)return -1;if(cd)json_object_set_new(d,"custom_status",*custom?json_pack("{s:s}","text",custom):json_null());if(ws_json(w,json_pack("{s:i,s:o}","op",3,"d",d))<0)return -1;}
  if(vf_voice_drain(w)<0)return -1;
  if(md)gw_member_fetch(gid,cid);
@@ -807,8 +824,8 @@ static int gateway_worker(SceSize n,void *arg){
  }
  __atomic_store_n(&gw_ready,0,__ATOMIC_RELEASE);__atomic_store_n(&gw_state,0,__ATOMIC_RELEASE);return 0;
 }
-int gateway_start(const char *token,const char *ca){if(gw_thread>=0)return 0;if(!vf_token(token)||strcmp(token,session.token))return -1;gw_commands=sceKernelCreateMutex("vf_gw_cmd",0,0,NULL);if(gw_commands<0)return -1;__atomic_store_n(&gw_run,1,__ATOMIC_RELEASE);gw_thread=sceKernelCreateThread("vf_gateway",gateway_worker,0x65,0x100000,0,SCE_KERNEL_CPU_MASK_USER_2,NULL);if(gw_thread<0||sceKernelStartThread(gw_thread,0,NULL)<0){if(gw_thread>=0)sceKernelDeleteThread(gw_thread);gw_thread=-1;__atomic_store_n(&gw_run,0,__ATOMIC_RELEASE);return -1;}return 0;}
-void gateway_stop(void){__atomic_store_n(&gw_run,0,__ATOMIC_RELEASE);if(gw_thread>=0){sceKernelWaitThreadEnd(gw_thread,NULL,NULL);sceKernelDeleteThread(gw_thread);gw_thread=-1;}if(gp_roles){json_decref(gp_roles);gp_roles=NULL;}store_lock();gp_ready=0;gp_user[0]=gp_guild[0]=gp_channel[0]=0;memset(gp_rows,0,sizeof gp_rows);store_unlock();gp_dirty=0;}
+int gateway_start(const char *token,const char *ca){if(gw_thread>=0)return 0;if(!vf_token(token)||strcmp(token,session.token))return -1;gw_commands=sceKernelCreateMutex("vf_gw_cmd",0,0,NULL);if(gw_commands<0)return -1;__atomic_store_n(&gw_run,1,__ATOMIC_RELEASE);gw_thread=sceKernelCreateThread("vf_gateway",gateway_worker,0x65,0x100000,0,SCE_KERNEL_CPU_MASK_USER_2,NULL);if(gw_thread<0||sceKernelStartThread(gw_thread,0,NULL)<0){if(gw_thread>=0)sceKernelDeleteThread(gw_thread);gw_thread=-1;__atomic_store_n(&gw_run,0,__ATOMIC_RELEASE);return -1;}gw_members_thread=sceKernelCreateThread("vf_members_rest",gw_members_worker,0x75,0x40000,0,SCE_KERNEL_CPU_MASK_USER_1,NULL);if(gw_members_thread>=0&&sceKernelStartThread(gw_members_thread,0,NULL)<0){sceKernelDeleteThread(gw_members_thread);gw_members_thread=-1;}return 0;}
+void gateway_stop(void){__atomic_store_n(&gw_run,0,__ATOMIC_RELEASE);if(gw_thread>=0){sceKernelWaitThreadEnd(gw_thread,NULL,NULL);sceKernelDeleteThread(gw_thread);gw_thread=-1;}if(gw_members_thread>=0){sceKernelWaitThreadEnd(gw_members_thread,NULL,NULL);sceKernelDeleteThread(gw_members_thread);gw_members_thread=-1;}if(gp_roles){json_decref(gp_roles);gp_roles=NULL;}gp_roles_at=0;gp_roles_guild[0]=0;gw_members_dirty=0;gw_member_guild[0]=gw_member_channel[0]=0;store_lock();gp_ready=0;gp_user[0]=gp_guild[0]=gp_channel[0]=0;memset(gp_rows,0,sizeof gp_rows);store_unlock();gp_dirty=0;}
 bool gateway_auth_failed(void){return __atomic_load_n(&gw_auth_bad,__ATOMIC_ACQUIRE)!=0;}
 const char *gateway_status(void){int s=__atomic_load_n(&gw_state,__ATOMIC_ACQUIRE);return s==2?"Fluxer Gateway connected":s==1?"Connecting Gateway":"REST fallback";}
 void gateway_request_members(const char *gid,const char *cid){if(gw_commands<0||!vf_id(gid)||!vf_id(cid))return;sceKernelLockMutex(gw_commands,1,NULL);if(strcmp(gid,gw_member_guild)||strcmp(cid,gw_member_channel)){cp(gw_member_guild,sizeof gw_member_guild,gid);cp(gw_member_channel,sizeof gw_member_channel,cid);gw_members_dirty=1;}sceKernelUnlockMutex(gw_commands,1);}
