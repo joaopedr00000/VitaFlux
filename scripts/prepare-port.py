@@ -1992,3 +1992,48 @@ s=s.replace("vf_visual_locked(row->ch->id)?PI_LOCK_KEY:PI_SPEAKER_HIGH","vf_visu
 gp_replace("pi_draw(i==0?PI_CHAT_CIRCLE:PI_LIST,210,y+29,26,COL_TEXT_BRIGHT);","pi_draw(vf_side_is_friend?(i==0?PI_USER_CIRCLE:PI_SNOWFLAKE):(i==0?PI_CHAT_CIRCLE:i==1?PI_LINK:i==2?PI_SNOWFLAKE:PI_USER_CIRCLE),210,y+29,26,COL_TEXT_BRIGHT);")
 gp_replace("pi_draw(i==0?PI_CHECK:i==1?PI_BELL:PI_LIST,210,y+29,26,COL_TEXT_BRIGHT);","pi_draw(quick?(i==0?PI_CHECK:i==1?PI_BELL:PI_DOTS_THREE):(i==0?PI_BELL_SLASH:PI_BELL),210,y+29,26,COL_TEXT_BRIGHT);")
 p.write_text(s)
+
+
+
+# Owner request: make switching saved accounts a prominent touch-first action.
+# Keep the registered hit rectangles identical to the drawn controls.
+p=Path("upstream/src/ui/browser.c")
+s=p.read_text()
+gp_replace('setting_button(SA_CUSTOM,cx,364,cw,48,','setting_button(SA_CUSTOM,cx,356,cw,40,')
+gp_replace('int bw=(cw-16)/3;\n        setting_button(SA_SWITCH,cx,432,bw,52,TR("Switch account","Trocar conta"),COL_ELEVATED,COL_TEXT_BRIGHT);\n        setting_button(SA_LOCK,cx+bw+8,432,bw,52,TR("App lock","Senha local"),COL_ELEVATED,COL_TEXT_BRIGHT);\n        setting_button(SA_LOGOUT,cx+2*(bw+8),432,cw-2*(bw+8),52,TR("Log out","Sair da conta"),COL_RED,COL_WHITE);',r'''setting_register(SA_SWITCH,cx,401,cw,60);
+        vf_context_row(cx,401,cw,60,16,1);
+        pi_draw(PI_USER_SWITCH,cx+35,431,32,COL_TEXT_BRIGHT);
+        ui_text_bold_clip(cx+65,412,FS_BODY,COL_TEXT_BRIGHT,TR("Switch saved account","Trocar conta salva"),cw-116);
+        pi_draw(PI_CARET_RIGHT,cx+cw-26,431,22,COL_TEXT_BRIGHT);
+        int bw=(cw-8)/2;
+        setting_button(SA_LOCK,cx,466,bw,36,TR("App lock","Senha local"),COL_ELEVATED,COL_TEXT_BRIGHT);
+        setting_button(SA_LOGOUT,cx+bw+8,466,cw-bw-8,36,TR("Log out","Sair da conta"),COL_RED,COL_WHITE);''')
+for key in ("VF_SA_ACCENT_HEX","VF_SA_ACCENT_PALETTE","VF_SA_ACCENT_SAVE","VF_SA_BANNER"):
+    pattern=r'(setting_button\('+key+r',[^\n]*?),492,([^\n]*?),40,'
+    s,n=re.subn(pattern,r'\g<1>,507,\g<2>,34,',s)
+    if n!=1:raise SystemExit("account settings control anchor: "+key)
+# Larger saved-account picker: accommodates the existing maximum of eight
+# accounts without overlapping the fixed Add Account action or screen edges.
+a=s.index("static void draw_accounts(void)\n{")
+b=s.index("// Pinned-messages list popout.",a)
+part=s[a:b]
+part=part.replace('int cw = 360, ch = 300, cx = (SCREEN_W - cw) / 2, cy = (SCREEN_H - ch) / 2;','int cw=700,ch=112+s_accounts_n*48,cx=(SCREEN_W-cw)/2,cy=(SCREEN_H-ch)/2;')
+part=part.replace('ui_rounded_rect(cx, cy, cw, ch, 12, COL_SIDEBAR);','ui_rounded_rect(cx,cy,cw,ch,20,COL_ELEVATED);')
+part=part.replace('ui_rect(cx, cy, cw, 40, COL_TOPBAR);','')
+part=part.replace('ui_text_bold(cx + 16, cy + 12, FS_BODY, COL_TEXT_BRIGHT, TR("Accounts","Contas"));','ui_text_bold(cx+24,cy+14,FS_HEADER,COL_TEXT_BRIGHT,TR("Saved accounts","Contas salvas"));')
+part=part.replace('ui_text(cx + cw - 74, cy + 14, FS_TINY, COL_TEXT_MUTED, TR("tap to close","Fechar"));','pi_draw(PI_X,cx+cw-30,cy+28,24,COL_TEXT_MUTED);')
+part=part.replace('int y = cy + 50;','int y=cy+56;')
+part=part.replace('if (active||(s_modal_kind==2&&i==s_modal_sel)) ui_rounded_rect(cx + 12, y - 2, cw - 24, 38, 8, COL_SELECTED);','vf_context_row(cx+12,y,cw-24,44,13,active||(s_modal_kind==2&&i==s_modal_sel));')
+part=part.replace('draw_avatar(cx + 32, y + 16, 14, url, s_accounts[i].name, COL_BLURPLE);','draw_avatar(cx+38,y+22,18,url,s_accounts[i].name,COL_BLURPLE);')
+part=part.replace('ui_text_bold(cx + 56, y + 8, FS_SMALL, COL_TEXT_BRIGHT, s_accounts[i].name);','ui_text_bold_clip(cx+70,y+10,FS_BODY,COL_TEXT_BRIGHT,s_accounts[i].name,cw-206);')
+part=part.replace('if (active) ui_text(cx + cw - 60, y + 10, FS_TINY, COL_GREEN, TR("active","ativa"));','if(active){pi_draw(PI_CHECK,cx+cw-110,y+22,20,COL_GREEN);ui_text_clip(cx+cw-92,y+12,FS_TINY,COL_GREEN,TR("Active","Ativa"),72);}else pi_draw(PI_CARET_RIGHT,cx+cw-30,y+22,18,COL_TEXT_MUTED);')
+part=part.replace('s_acc_hit_y1[i] = y + 36;','s_acc_hit_y1[i] = y + 44;')
+part=part.replace('y += 40;','y += 48;')
+part=part.replace('int bx = cx + 16, bw = cw - 32, bh = 34;','int bx=cx+12,bw=cw-24,bh=48;')
+part=part.replace('ui_rounded_rect(bx, y, bw, bh, 8, COL_BLURPLE);','ui_rounded_rect(bx,y,bw,bh,14,COL_BLURPLE);')
+part=part.replace('y + 8, FS_BODY, COL_WHITE','y+12, FS_BODY, COL_WHITE')
+if "cw=700" not in part or "y += 48;" not in part:raise SystemExit("account picker geometry anchor")
+s=s[:a]+part+s[b:]
+# Restrict selection to the visible card, not the entire screen width.
+gp_replace('if (y >= s_acc_hit_y0[i] && y < s_acc_hit_y1[i]) { accounts_pick(i); return; }','if (x>=142&&x<818&&y>=s_acc_hit_y0[i]&&y<s_acc_hit_y1[i]) { accounts_pick(i); return; }')
+p.write_text(s)
