@@ -6,7 +6,9 @@ static inline float vf_scroll_abs(float v){return v<0?-v:v;}
 static inline float vf_scroll_clamp(float v,float lo,float hi){return v<lo?lo:v>hi?hi:v;}
 static inline float vf_scroll_sample(float prev,int pixels,long long dt,int have_previous){
     if(dt>120||dt<0)have_previous=0;
-    if(dt<8||dt>120)dt=16;
+    if(dt<=0)dt=16;
+    else if(dt<8)dt=8;
+    else if(dt>1000)dt=1000;
     float v=vf_scroll_clamp((float)pixels/(float)dt,-4.0f,4.0f);
     if(!have_previous||prev*v<=0)return v;
     return prev*0.25f+v*0.75f;
