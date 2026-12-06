@@ -1833,22 +1833,24 @@ print("Focused animation viewer installed (48 frames maximum, 4 MiB aligned text
 # Low-cost native interaction polish: geometry and hit boxes stay unchanged.
 p=Path("upstream/src/ui/browser.c")
 s=p.read_text()
+gp_replace('#include "ui/browser.h"','#include "ui/browser.h"\n#include "scroll_physics.h"')
 gp_replace('static int  s_msg_scroll = 0;',r'''static int  s_msg_scroll = 0;
-static float vf_scroll_v,vf_scroll_frac;
+static float vf_scroll_v;
+static vf_scroll_motion vf_scroll_m;
 static long long vf_scroll_drag_at,vf_scroll_at;
 static char vf_scroll_cid[24];
-void browser_scroll_cancel(void){vf_scroll_v=0;vf_scroll_frac=0;vf_scroll_drag_at=0;vf_scroll_at=0;}
+void browser_scroll_cancel(void){vf_scroll_v=0;vf_scroll_m=(vf_scroll_motion){0};vf_scroll_drag_at=0;vf_scroll_at=0;}
 void browser_scroll_release(void){
     long long now=now_ms();
-    if(!vf_scroll_drag_at||now-vf_scroll_drag_at>150){browser_scroll_cancel();return;}
+    if(!vf_scroll_drag_at||g_settings.low_battery){browser_scroll_cancel();return;}
+    vf_scroll_m=vf_scroll_launch(vf_scroll_v,now-vf_scroll_drag_at);
+    if(!vf_scroll_m.v){browser_scroll_cancel();return;}
     vf_scroll_at=now;
 }''')
 gp_replace('s_msg_scroll -= (dy*3)/2;  // faster direct scrolling, no artificial frame delay',r'''/* Direct finger tracking; momentum only begins after physical release. */
         s_msg_scroll -= dy;
         long long t=now_ms(),dt=vf_scroll_drag_at?t-vf_scroll_drag_at:16;
-        if(dt<8)dt=8;if(dt>120)dt=120;
-        float v=-(float)dy/(float)dt;if(v>2.0f)v=2.0f;if(v< -2.0f)v=-2.0f;
-        vf_scroll_v=vf_scroll_drag_at?vf_scroll_v*0.35f+v*0.65f:v;
+        vf_scroll_v=vf_scroll_sample(vf_scroll_v,-dy,dt,vf_scroll_drag_at!=0);
         vf_scroll_drag_at=t;vf_scroll_at=0;
         snprintf(vf_scroll_cid,sizeof vf_scroll_cid,"%s",s_open_ch.id);''')
 gp_replace('void browser_input(unsigned pressed, unsigned held, int ly)\n{','void browser_input(unsigned pressed, unsigned held, int ly)\n{\n    if(pressed||ly>40||ly< -40)browser_scroll_cancel();')
@@ -1858,13 +1860,14 @@ gp_replace('    ui_prime_glyphs();  // one-time; inside the draw frame (safe on 
         if(g_settings.low_battery||!s_have_open||strcmp(vf_scroll_cid,s_open_ch.id)||s_menu||vf_side_context||vf_server_menu||vf_social_mode||s_inbox_mode||s_settings_open||s_friends_open||s_discover_open||s_lightbox_open||s_prof_open||s_compose_active||s_attach_open||s_search_open||s_confirm_open||s_forward_open||s_mention_open||s_pins_open||s_forum_view){browser_scroll_cancel();}
         else{
             long long t=now_ms(),dt=t-vf_scroll_at;vf_scroll_at=t;
-            if(dt>50)dt=50;if(dt<0)dt=0;
-            vf_scroll_frac+=vf_scroll_v*(float)dt;
-            int pixels=(int)vf_scroll_frac;vf_scroll_frac-=pixels;s_msg_scroll+=pixels;
-            if(s_msg_scroll<0){s_msg_scroll=0;browser_scroll_cancel();}
-            else{float decay=1.0f-(float)dt/180.0f;if(decay<0)decay=0;vf_scroll_v*=decay;
-                if(vf_scroll_v<0.045f&&vf_scroll_v> -0.045f)browser_scroll_cancel();
-                s_want_bottom=false;s_want_unread=false;}
+            if(dt<0||dt>150){browser_scroll_cancel();}
+            else{
+                int pixels=vf_scroll_step(&vf_scroll_m,(unsigned)dt);
+                s_msg_scroll+=pixels;s_want_bottom=false;s_want_unread=false;
+                if(s_msg_scroll<=0&&pixels<0){s_msg_scroll=0;browser_scroll_cancel();}
+                else if(s_msg_scroll>=s_prev_max&&pixels>0){s_msg_scroll=s_prev_max;browser_scroll_cancel();}
+                else if(!vf_scroll_m.v)browser_scroll_cancel();
+            }
         }
     }''')
 # Deliberately animate opacity, not hitbox positions. No extra render targets.
