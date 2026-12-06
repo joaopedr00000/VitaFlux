@@ -2,6 +2,7 @@
 #include "ui/ime.h"
 #include "ui/ui.h"
 #include "ui/theme.h"
+#include "ui/phosphor.h"
 #include "ui/imagecache.h"
 #include "model/settings.h"
 #include <vita2d.h>
@@ -59,7 +60,7 @@ void vf_expression_modal(const char *cid,const char *gid){
     ui_text_clip(x+8,y+95,FS_TINY,COL_TEXT_BRIGHT,e->title,164);}
   }
   const char *labels[]={TR("GIF / Sticker","GIF / Sticker"),TR("Search","Buscar"),preview?TR("Send","Enviar"):TR("Preview","Visualizar"),preview?TR("Back","Voltar"):TR("Close","Fechar")};
-  for(int i=0;i<4;i++){ui_rounded_rect(i*240+4,476,232,56,16,i==2?COL_BLURPLE:COL_ELEVATED);ui_text_clip(i*240+12,492,FS_BODY,COL_TEXT_BRIGHT,labels[i],216);}
+  for(int i=0;i<4;i++){ui_rounded_rect(i*240+4,476,232,56,16,i==2?COL_BLURPLE:COL_ELEVATED);const phosphor_icon icons[]={PI_STICKER,PI_MAGNIFYING_GLASS,preview?PI_PAPER_PLANE_RIGHT:PI_EYE,preview?PI_ARROW_LEFT:PI_X};pi_draw(icons[i],i*240+24,504,24,COL_TEXT_BRIGHT);ui_text_clip(i*240+45,492,FS_BODY,COL_TEXT_BRIGHT,labels[i],184);}
   vita2d_end_drawing();vita2d_swap_buffers();sceDisplayWaitVblankStart();
  }
  free(items);
