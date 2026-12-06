@@ -147,7 +147,7 @@ static int vf_native_mesh_run_once(const vf_mesh_io *io,const char *self,const c
    }else if(!strcmp(t,"want")){
     json_int_t v=json_integer_value(json_object_get(j,"v"));if(v>remote_want_version){remote_want_version=v;int wants=0,camera=0;size_t q;json_t *x;json_array_foreach(json_object_get(j,"sids"),q,x){const char *sid=json_string_value(x);if(sid&&!strcmp(sid,local_sid))wants=1;if(sid&&!strcmp(sid,local_cam))camera=1;}SAVE(&c->mesh_want,wants);cam_want=camera;}
    }
-   json_decref(j);if(!ok){SAVE(&c->overflow,1);break;}
+   json_decref(j);if(!ok){mesh_fail(c,7,-1);break;}
   }
   if(*pending)break;
   if(remote&&c->remote_count){for(int k=0;k<c->remote_count;k++){event *e=&c->remote_q[k];if(remote_ice_gen[k]==gen){int rc=rtcAddRemoteCandidate(c->pc[0],e->cand,e->mid);ice_received++;console_logf("[p2p] candidate apply rc=%d",rc);}}c->remote_count=0;}
@@ -155,7 +155,7 @@ static int vf_native_mesh_run_once(const vf_mesh_io *io,const char *self,const c
   while(steps++<EVENT_MAX&&pop(c,&e)){
    if(e.field==1&&!local_offer){size_t bytes=strlen(e.sdp)+1;local_offer=malloc(bytes);if(local_offer)memcpy(local_offer,e.sdp,bytes);}
    json_t *out=e.field==3?json_pack("{s:s,s:I,s:{s:s,s:s}}","t","ice","g",gen,"c","candidate",e.cand,"sdpMid",e.mid):json_pack("{s:s,s:I,s:s}","t",e.field==1?"offer":"answer","g",gen,"sdp",e.sdp);
-   int ok=mesh_send(io,out);if(ok&&e.field==3)ice_sent++;clear_event(&e);if(!ok){SAVE(&c->overflow,1);break;}
+   int ok=mesh_send(io,out);if(ok&&e.field==3)ice_sent++;clear_event(&e);if(!ok){mesh_fail(c,8,-1);break;}
   }
   /* A need-offer can arrive before the initial local SDP callback. Retry
    * the same generation at bounded intervals; do not create glare. */
@@ -175,9 +175,11 @@ static int vf_native_mesh_run_once(const vf_mesh_io *io,const char *self,const c
    vf_clear(local,sizeof local);vf_clear(other,sizeof other);
   }
   if(remote&&!c->workers_started&&st==RTC_CONNECTED&&c->track>=0&&rtcIsOpen(c->track)){
-   if(!spawn(c,&c->rx,"vf_mesh_rx",rx_worker)||!spawn(c,&c->tx,"vf_mesh_tx",tx_worker)){result=-7;break;}c->workers_started=1;
+   if(!spawn(c,&c->rx,"vf_mesh_rx",rx_worker)){mesh_fail(c,5,-1);result=-7;break;}
+   if(!spawn(c,&c->tx,"vf_mesh_tx",tx_worker)){mesh_fail(c,6,-1);result=-7;break;}c->workers_started=1;
+   console_logf("[p2p] audio workers started");
   }
-  if(c->workers_started&&!c->media&&LOAD(&c->rx_port)){c->media=1;SAVE(&media_ready,1);SAVE(&deafened,0);io->ready(io->opaque);console_logf("[p2p] DTLS/SRTP audio ready");}
+  if(c->workers_started&&!c->media&&LOAD(&c->rx_port)&&LOAD(&c->mesh_tx_ready)&&!LOAD(&c->overflow)&&io->alive(io->opaque)){c->media=1;SAVE(&media_ready,1);SAVE(&deafened,0);io->ready(io->opaque);console_logf("[p2p] DTLS/SRTP audio ready");}
   char selected[128]="";vf_video_selected(selected);
   if(strcmp(selected,last_view)){snprintf(last_view,sizeof last_view,"%s",selected);interest_dirty=1;last_tr=-1;last_bps=0;feedback_at=0;}
   int vi=-1;for(int i=0;i<2;i++)if(remote_on[i]&&*selected&&!strcmp(selected,remote_video[i]))vi=i;
@@ -186,7 +188,7 @@ static int vf_native_mesh_run_once(const vf_mesh_io *io,const char *self,const c
    if(requested)json_array_append_new(list,json_string(remote_sid));
    if(vi>=0)json_array_append_new(list,json_string(remote_video[vi]));
    if(vi==1&&remote_audio)json_array_append_new(list,json_string(remote_share_audio));
-   if(!mesh_send(io,json_pack("{s:s,s:I,s:o}","t","want","v",++want_version,"sids",list)))break;
+   if(!mesh_send(io,json_pack("{s:s,s:I,s:o}","t","want","v",++want_version,"sids",list))){mesh_fail(c,9,-1);break;}
    interest_dirty=0;
    if(lock(c)){snprintf(c->stream_uid,sizeof c->stream_uid,"%s",vi==1&&remote_audio?uid:"");unlock(c);}
   }
@@ -203,13 +205,14 @@ static int vf_native_mesh_run_once(const vf_mesh_io *io,const char *self,const c
   if(cam_running&&(!camera||!cam_want)){vf_video_camera_stop();cam_running=0;}
   /* Camera is advertised before remote subscription, but starts only on want. */
   if(camera&&cam_want&&!cam_running){vf_video_camera_start(c->video_track);cam_running=1;}
-  int m=LOAD(&muted)||LOAD(&deafened);if(m!=last_mute||camera!=last_cam){last_mute=m;last_cam=camera;if(!mesh_send(io,mesh_track_info(self,m,camera,++version)))break;}
+  int m=LOAD(&muted)||LOAD(&deafened);if(m!=last_mute||camera!=last_cam){last_mute=m;last_cam=camera;if(!mesh_send(io,mesh_track_info(self,m,camera,++version))){mesh_fail(c,10,-1);break;}}
   if(now()-last>=5000){last=now();console_logf("[p2p] negotiation remote_sdp=%d ice_tx=%u ice_rx=%u selected_pair=%d",remote,ice_sent,ice_received,pair_reported);console_logf("[p2p] state=%d tx=%u rx=%u capture=%u want=%d",st,LOAD(&c->sent),LOAD(&received),LOAD(&c->captured),LOAD(&c->mesh_want));}
   sceKernelDelayThread(10000);
  }
  if(!io->alive(io->opaque))result=c->media?0:-8;
- else if(LOAD(&c->overflow))result=-6;
+ else if(LOAD(&c->overflow)&&result!=-7)result=-6;
 cleanup:
+ console_logf("[p2p] exit detail stage=%d overflow=%d workers=%d rx_ready=%d tx_ready=%d media=%d",LOAD(&c->mesh_failure),LOAD(&c->overflow),c->workers_started,LOAD(&c->rx_port),LOAD(&c->mesh_tx_ready),c->media);
  if(local_offer){vf_clear(local_offer,strlen(local_offer));free(local_offer);}
  SAVE(&media_ready,0);SAVE(&muted,1);SAVE(&deafened,1);SAVE(&c->stop,1);vf_video_end();stop_thread(c->tx);stop_thread(c->rx);
  if(c->pc[0]>=0){rtcSetLocalDescriptionCallback(c->pc[0],NULL);rtcSetLocalCandidateCallback(c->pc[0],NULL);rtcSetStateChangeCallback(c->pc[0],NULL);rtcSetIceStateChangeCallback(c->pc[0],NULL);rtcSetGatheringStateChangeCallback(c->pc[0],NULL);}

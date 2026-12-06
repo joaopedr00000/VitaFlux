@@ -37,7 +37,7 @@ typedef struct {
  int remote_count;event remote_q[EVENT_MAX];
  unsigned head,count;event events[EVENT_MAX];
  speaker sp[TRACK_MAX];unsigned nsp;
- int mesh,mesh_want;
+ int mesh,mesh_want,mesh_failure,mesh_tx_ready;
  int joined,added,media,rx_port,tx_port,workers_started,rtc_started,rtc_init_ok;unsigned audio_late[2],audio_full[2],audio_plc[2],audio_refill[2],audio_played[2];unsigned sent,decoded,captured,rtp_in,rtp_rejected,rtp_header,rtp_type,rtp_red,rtp_size,rtp_opus,rtp_decode,rtp_red_ok; unsigned long long ping_sent;
  struct {char sid[128],uid[24],participant[128];int requested,type,source,muted;} remote_tracks[32];unsigned remote_n;
  struct {int id;vf_video_pts pts;char sid[128];} videos[32];unsigned nv,last_video_roster;char viewing[128];int video_quality,video_fps,video_track,video_requested,video_mute,video_answered;char video_cid[40],video_sid[128];uint32_t video_ssrc;unsigned long long video_pli,video_remb_at;int video_remb_track;unsigned video_remb_bps;
@@ -217,12 +217,33 @@ static void on_track(int pc,int tr,void *ptr){
  if(rtcChainRtcpReceivingSession(tr)<0||rtcSetMessageCallback(tr,on_rtp)<0)SAVE(&c->overflow,1);
  console_logf("[rtc] audio track received");
 }
+/* First failure wins. Logs contain only stage and numeric SDK/Opus result. */
+static void mesh_fail(call *c,int stage,int rc){
+ if(c->mesh){int zero=0;if(__atomic_compare_exchange_n(&c->mesh_failure,&zero,stage,0,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE))console_logf("[p2p] failure stage=%d rc=%d",stage,rc);}
+ SAVE(&c->overflow,1);
+}
+static int mesh_speaker_open(call *c){
+ int last=-1;
+ for(int attempt=0;attempt<4&&!LOAD(&c->stop);attempt++){
+  for(int type=0;type<2&&!LOAD(&c->stop);type++){
+   int port=sceAudioOutOpenPort(type?SCE_AUDIO_OUT_PORT_TYPE_BGM:SCE_AUDIO_OUT_PORT_TYPE_MAIN,FRAME,48000,SCE_AUDIO_OUT_MODE_MONO);
+   if(port<0){last=port;console_logf("[p2p] speaker attempt=%d type=%d rc=%d",attempt,type,port);continue;}
+   int len=sceAudioOutGetConfig(port,SCE_AUDIO_OUT_CONFIG_TYPE_LEN),rate=sceAudioOutGetConfig(port,SCE_AUDIO_OUT_CONFIG_TYPE_FREQ);
+   console_logf("[p2p] speaker config type=%d len=%d rate=%d",type,len,rate);
+   if(len==FRAME&&rate==48000)return port;
+   last=len<0?len:rate<0?rate:-1;sceAudioOutReleasePort(port);
+  }
+  if(attempt<3)sceKernelDelayThread(100000);
+ }
+ if(!LOAD(&c->stop))mesh_fail(c,1,last);
+ return -1;
+}
 static int rx_worker(SceSize n,void *arg){
  (void)n;call *c=*(call**)arg;
- int port=sceAudioOutOpenPort(SCE_AUDIO_OUT_PORT_TYPE_MAIN,FRAME,48000,SCE_AUDIO_OUT_MODE_MONO);
- if(port<0)port=sceAudioOutOpenPort(SCE_AUDIO_OUT_PORT_TYPE_BGM,FRAME,48000,SCE_AUDIO_OUT_MODE_MONO);
- if(port<0){console_logf("[rtc] speaker open=%d",port);SAVE(&c->overflow,1);return 0;}
- if(sceAudioOutGetConfig(port,SCE_AUDIO_OUT_CONFIG_TYPE_LEN)!=FRAME||sceAudioOutGetConfig(port,SCE_AUDIO_OUT_CONFIG_TYPE_FREQ)!=48000){sceAudioOutReleasePort(port);SAVE(&c->overflow,1);return 0;}
+ int port=c->mesh?mesh_speaker_open(c):sceAudioOutOpenPort(SCE_AUDIO_OUT_PORT_TYPE_MAIN,FRAME,48000,SCE_AUDIO_OUT_MODE_MONO);
+ if(!c->mesh&&port<0)port=sceAudioOutOpenPort(SCE_AUDIO_OUT_PORT_TYPE_BGM,FRAME,48000,SCE_AUDIO_OUT_MODE_MONO);
+ if(port<0){console_logf("[rtc] speaker open=%d",port);if(!LOAD(&c->stop))SAVE(&c->overflow,1);return 0;}
+ if(!c->mesh&&(sceAudioOutGetConfig(port,SCE_AUDIO_OUT_CONFIG_TYPE_LEN)!=FRAME||sceAudioOutGetConfig(port,SCE_AUDIO_OUT_CONFIG_TYPE_FREQ)!=48000)){sceAudioOutReleasePort(port);SAVE(&c->overflow,1);return 0;}
  console_logf("[rtc] speaker open=%d",port);SAVE(&c->rx_port,1);
  int16_t pcm[2][FRAME] __attribute__((aligned(64)));int index=0;
  int16_t frame[FRAME];int32_t mix[FRAME],stream_mix[FRAME];
@@ -275,7 +296,7 @@ static int rx_worker(SceSize n,void *arg){
   int16_t *out=pcm[index++&1];int d=LOAD(&deafened);
   for(int i=0;i<FRAME;i++){int v=d?0:mix[i]/(active>1?active:1)+stream_mix[i];out[i]=(int16_t)gain_sample(v,__atomic_load_n(&g_settings.output_gain,__ATOMIC_RELAXED));}
   if(lock(c)){vf_echo_push(&c->echo,out);unlock(c);}
-  if(sceAudioOutOutput(port,out)<0){SAVE(&c->overflow,1);break;}
+  int output_rc=sceAudioOutOutput(port,out);if(output_rc<0){mesh_fail(c,2,output_rc);break;}
  }
  SAVE(&c->rx_port,0);sceAudioOutReleasePort(port);return 0;
 }
@@ -286,9 +307,10 @@ static void playout_log(call *c){
 static int tx_worker(SceSize n,void *arg){
  (void)n;call *c=*(call**)arg;
  int err=0;OpusEncoder *enc=opus_encoder_create(16000,1,OPUS_APPLICATION_VOIP,&err);
- if(!enc){SAVE(&c->overflow,1);return 0;}
+ if(!enc){mesh_fail(c,3,err);return 0;}
  opus_encoder_ctl(enc,OPUS_SET_BITRATE(24000));opus_encoder_ctl(enc,OPUS_SET_COMPLEXITY(3));opus_encoder_ctl(enc,OPUS_SET_INBAND_FEC(1));opus_encoder_ctl(enc,OPUS_SET_PACKET_LOSS_PERC(5));
- vf_dsp dsp={0};int dsp_ok=0;int mic=-1,fill=0;uint32_t ts=0;if(!rng(&ts,sizeof ts)){opus_encoder_destroy(enc);SAVE(&c->overflow,1);return 0;}
+ vf_dsp dsp={0};int dsp_ok=0;int mic=-1,fill=0;uint32_t ts=0;if(!rng(&ts,sizeof ts)){opus_encoder_destroy(enc);mesh_fail(c,4,-1);return 0;}
+ if(c->mesh)SAVE(&c->mesh_tx_ready,1);
  int16_t input[256] __attribute__((aligned(64))),frame[320];unsigned char bytes[PACKET_MAX];
  while(!LOAD(&c->stop)){
   if(LOAD(&muted)||LOAD(&deafened)||vf_native_voice_ptt_blocked()||!LOAD(&media_ready)||(c->mesh&&!LOAD(&c->mesh_want))){
