@@ -27,6 +27,13 @@ jobs:
           path: upstream
           persist-credentials: false
       - run: bash -n scripts/build-vita.sh
+      - name: Rust host and C ABI parity
+        run: |
+          rustc --edition=2021 --test rust-core/src/lib.rs -o /tmp/vf-rust-unit
+          /tmp/vf-rust-unit
+          cargo build --manifest-path rust-core/Cargo.toml --release --features host-std
+          cc -std=c11 -O2 -Wall -Wextra -Werror -Isrc tests/test_rust_rtp.c rust-core/target/release/libvitachat_core.a -ldl -lpthread -lm -o /tmp/vf-rust-abi
+          /tmp/vf-rust-abi
       - run: sudo apt-get update && sudo apt-get install -y libjansson-dev libmbedtls-dev libopus-dev libvpx-dev libspeexdsp-dev ffmpeg
       - run: python3 scripts/prepare-fluxer-sounds.py
       - run: python3 scripts/prepare-ui-0131.py && python3 scripts/prepare-port.py && python3 scripts/prepare-vault.py && bash tests/host_vault.sh
@@ -129,6 +136,10 @@ jobs:
         env:
           VF_INSTANCE_ORIGIN: ${{ inputs.instance_origin }}
         run: python3 scripts/prepare-instance.py
+      - name: Build Vita Rust static core
+        run: |
+          docker run --rm -v "$PWD:/workspace" -w /workspace ghcr.io/vita-rust/vitasdk-rs:latest bash scripts/build-rust-core.sh
+          sudo chown -R "$(id -u):$(id -g)" rust-core/target
       - name: Compile
         env:
           VF_UPDATE_PUBKEY_HEX: ${{ vars.VF_UPDATE_PUBKEY_HEX }}
@@ -155,6 +166,9 @@ jobs:
           for p in assets/generated/sounds/*.pcm; do unzip -p build/VitaFlux.vpk "data/sounds/$(basename "$p")" | cmp - "$p"; done
           for p in NOTICE.md manifest.json; do unzip -p build/VitaFlux.vpk "data/licenses/Fluxer-Sounds-$p" | cmp - "assets/fluxer-sounds/$p"; done
           for p in AGPL Artwork; do unzip -p build/VitaFlux.vpk "data/licenses/Fluxer-Sounds-$p.txt" | cmp - "assets/fluxer-sounds/LICENSE-$p.txt"; done
+          docker run --rm -v "$PWD:/workspace" -w /workspace vitasdk/vitasdk:2026.08 arm-vita-eabi-nm build/vitaflux > build/rust-symbols.txt
+          grep -E " [Tt] vf_rust_rtp$" build/rust-symbols.txt
+          grep -E " [Tt] vf_rust_lab_boot$" build/rust-symbols.txt
           arm_build_id="${GITHUB_SHA:0:12}"
           strings build/vitaflux | grep -F "VitaFlux 01.41 / $arm_build_id"
           (cd build && sha256sum VitaFlux.vpk > VitaFlux.vpk.sha256)
