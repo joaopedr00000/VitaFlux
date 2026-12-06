@@ -26,6 +26,7 @@ jobs:
           ref: 139b944e8c1fb3dc4858e7a259fa11a06a8ff845
           path: upstream
           persist-credentials: false
+      - run: bash -n scripts/build-vita.sh
       - run: sudo apt-get update && sudo apt-get install -y libjansson-dev libmbedtls-dev libopus-dev libvpx-dev libspeexdsp-dev ffmpeg
       - run: python3 scripts/prepare-fluxer-sounds.py
       - run: python3 scripts/prepare-ui-0131.py && python3 scripts/prepare-port.py && python3 scripts/prepare-vault.py && bash tests/host_vault.sh
@@ -65,6 +66,7 @@ jobs:
       - run: cc -std=c11 -Wall -Wextra -Werror -Isrc tests/test_discovery_join.c -o /tmp/test-discovery-join && /tmp/test-discovery-join
       - run: cc -std=c11 -Wall -Wextra -Werror -Isrc tests/test_voice_permissions.c -ljansson -o /tmp/test-voice-permissions && /tmp/test-voice-permissions
       - run: cc -std=c11 -Wall -Wextra -Werror -Isrc tests/test_ui_polish.c -o /tmp/test-ui-polish && /tmp/test-ui-polish
+      - run: cc -std=c11 -Wall -Wextra -Werror -Isrc tests/test_touch_gesture.c -o /tmp/test-touch && /tmp/test-touch
       - run: cc -std=c11 -Wall -Wextra -Werror -Isrc tests/test_favorites_wire.c -o /tmp/test-favorites && /tmp/test-favorites
       - run: cc -std=c11 -Wall -Wextra -Werror -Isrc tests/test_folder_sync.c -ljansson -o /tmp/test-folder-sync && /tmp/test-folder-sync
       - run: cc -std=c11 -Wall -Wextra -Werror -Isrc tests/test_mesh_signal.c -ljansson -o /tmp/test-mesh-signal && /tmp/test-mesh-signal
@@ -116,6 +118,7 @@ jobs:
           sudo chown -R "$(id -u):$(id -g)" build
       - name: Validate
         run: |
+          set -x
           unzip -t build/VitaFlux.vpk
           unzip -Z1 build/VitaFlux.vpk | grep -Fx eboot.bin
           unzip -Z1 build/VitaFlux.vpk | grep -Fx sce_sys/param.sfo
@@ -165,7 +168,10 @@ jobs:
         if: failure()
         with:
           name: relocations
-          path: build/relocations.txt
+          path: |
+            build/relocations.txt
+            build/touch-main-symbols.txt
+            build/rtc-symbols.txt
           if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         with:

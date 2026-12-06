@@ -13,6 +13,7 @@
 #include "auth/tokenstore.h"
 #include "storage.h"
 #include "ui/browser.h"
+#include "touch_gesture.h"
 #include "ui/imagecache.h"
 #include "model/store.h"
 #include <psp2/touch.h>
@@ -245,14 +246,14 @@ int main(void){
  sceKernelChangeThreadCpuAffinityMask(sceKernelGetThreadId(),SCE_KERNEL_CPU_MASK_USER_0);
  if(vita2d_init_advanced_with_msaa(16*1024*1024,SCE_GXM_MULTISAMPLE_2X)<0){console_logf("[gpu] init failed");return 1;}
  console_logf("[gpu] pool=16 MiB MSAA=2x");char a[256],b[256],c[256];net_app_path(a,sizeof a,"data/fonts/Inter-Regular.ttf");net_app_path(b,sizeof b,"data/fonts/Inter-SemiBold.ttf");net_app_path(c,sizeof c,"data/emoji_atlas.png");if(!ui_init(a,b,c)){vita2d_fini();return 1;}
- settings_load();draw_brand_splash();update_confirm_boot();sounds_init();settings_apply_mic_source();if(!unlock_app()){sceKernelExitProcess(0);return 0;}vault_ok=startup_vault();int add=take_add_account();console_logf("[vault] open result=%d",vault_ok);if(!add&&vault_ok&&tokenstore_load(s.token,sizeof s.token)&&vf_token(s.token)){snprintf(status,sizeof status,"Restoring saved session...");}else{vf_clear(s.token,sizeof s.token);if(!vault_ok)snprintf(status,sizeof status,"Storage unavailable; login may be temporary");}int net=net_init();console_logf("[net] init=%d",net);if(net<0)snprintf(status,sizeof status,"Network init failed");else{char ca[256];net_app_path(ca,sizeof ca,"data/cacert.pem");update_start(ca);}unsigned prev=0;int run=1;int down=0,sx=0,sy=0,py=0,drag=0;sceCtrlSetSamplingMode(SCE_CTRL_MODE_ANALOG);sceTouchSetSamplingState(SCE_TOUCH_PORT_FRONT,SCE_TOUCH_SAMPLING_STATE_START);
+ settings_load();draw_brand_splash();update_confirm_boot();sounds_init();settings_apply_mic_source();if(!unlock_app()){sceKernelExitProcess(0);return 0;}vault_ok=startup_vault();int add=take_add_account();console_logf("[vault] open result=%d",vault_ok);if(!add&&vault_ok&&tokenstore_load(s.token,sizeof s.token)&&vf_token(s.token)){snprintf(status,sizeof status,"Restoring saved session...");}else{vf_clear(s.token,sizeof s.token);if(!vault_ok)snprintf(status,sizeof status,"Storage unavailable; login may be temporary");}int net=net_init();console_logf("[net] init=%d",net);if(net<0)snprintf(status,sizeof status,"Network init failed");else{char ca[256];net_app_path(ca,sizeof ca,"data/cacert.pem");update_start(ca);}unsigned prev=0;int run=1;int down=0,sx=0,sy=0,py=0,drag=0;vf_touch_gesture hold={0};int touch_mode=-1,touch_guard=0;uint64_t stats_at=0,last_stamp=0;unsigned samples=0,contacts=0,fresh=0;int last_touch_error=0,home_sampling_logged=0;sceCtrlSetSamplingMode(SCE_CTRL_MODE_ANALOG);int touch_init=sceTouchSetSamplingState(SCE_TOUCH_PORT_FRONT,SCE_TOUCH_SAMPLING_STATE_START);console_logf("[touch] home sampling start rc=%d",touch_init);
  int call_locked=0,call_guard=0;uint64_t power_next=0,unlock_start=0;
  while(run){SceCtrlData p={0};sceCtrlPeekBufferPositive(0,&p,1);unsigned e=p.buttons&~prev;prev=p.buttons;
  uint64_t power_now=sceKernelGetSystemTimeWide();
  if(stage==2&&voice_active()){if(power_now>=power_next){sceKernelPowerTick(SCE_KERNEL_POWER_TICK_DISABLE_AUTO_SUSPEND);power_next=power_now+10000000ULL;}}else power_next=0;
- if(stage==2&&browser_wants_call_screen_lock()&&voice_media_ready()&&!browser_video_modal_active()&&!inlinekbd_active()){call_locked=1;unlock_start=0;down=0;voice_audio_ptt_set(0);vita2d_start_drawing();vita2d_clear_screen();vita2d_draw_rectangle(0,0,960,544,0xff000000);vita2d_end_drawing();vita2d_swap_buffers();scePowerRequestDisplayOff();}
+ if(stage==2&&browser_wants_call_screen_lock()&&voice_media_ready()&&!browser_video_modal_active()&&!inlinekbd_active()){call_locked=1;unlock_start=0;down=0;touch_mode=-1;voice_audio_ptt_set(0);vita2d_start_drawing();vita2d_clear_screen();vita2d_draw_rectangle(0,0,960,544,0xff000000);vita2d_end_drawing();vita2d_swap_buffers();scePowerRequestDisplayOff();}
  if(call_locked){voice_audio_ptt_set(0);down=0;if(p.buttons&SCE_CTRL_START){if(!unlock_start)unlock_start=power_now;}else unlock_start=0;if(!voice_active()||(unlock_start&&power_now-unlock_start>=1000000ULL)){call_locked=0;call_guard=1;scePowerRequestDisplayOn();browser_notify(TR("Screen unlocked","Tela desbloqueada"));}else{sceKernelDelayThread(20000);continue;}}
- if(call_guard){SceTouchData lt={0};int held=sceTouchPeek(SCE_TOUCH_PORT_FRONT,&lt,1)>0&&lt.reportNum>0;if(!p.buttons&&!held)call_guard=0;down=0;voice_audio_ptt_set(0);sceKernelDelayThread(20000);continue;}
+ if(call_guard){touch_mode=-1;SceTouchData lt={0};int held=sceTouchPeek(SCE_TOUCH_PORT_FRONT,&lt,1)>0&&lt.reportNum>0;if(!p.buttons&&!held)call_guard=0;down=0;voice_audio_ptt_set(0);sceKernelDelayThread(20000);continue;}
  if(stage<2){if(e&SCE_CTRL_CIRCLE){if(stage==1||auth_thread>=0)cancel();else run=0;}else if(e&SCE_CTRL_CROSS){auth_auto=1;auth_next=0;}if(net>=0)auth_tick();}
  else{
  static int cache_account_ready=0;if(!cache_account_ready){char uid[24];store_lock();snprintf(uid,sizeof uid,"%s",store_me_id());store_unlock();if(vf_id(uid)){imagecache_set_account(uid);cache_account_ready=1;console_logf("[media] image cache account ready");}}
@@ -262,7 +263,13 @@ int main(void){
  extern int vf_incoming_silent(void);
  sounds_ring(voice_incoming(NULL)&&!vf_incoming_silent());sounds_ringback(voice_outgoing_waiting());
  browser_gpu_maintenance();imagecache_pump();
- SceTouchData t={0};int touch=sceTouchPeek(SCE_TOUCH_PORT_FRONT,&t,1)>0&&t.reportNum>0;
+ SceTouchData t={0};int touch_rc=sceTouchPeek(SCE_TOUCH_PORT_FRONT,&t,1);int touch=touch_rc>0&&t.reportNum>0;
+ int mode=browser_video_modal_active()?1:inlinekbd_active()?2:0;uint64_t touch_now=clock_ms();
+ if(mode!=touch_mode){touch_guard=touch_mode>=0&&down;down=0;drag=0;hold=(vf_touch_gesture){0};touch_mode=mode;}
+ if(touch_rc>0){samples++;if(touch)contacts++;if(t.timeStamp!=last_stamp){fresh++;last_stamp=t.timeStamp;}if(!home_sampling_logged){console_logf("[touch] first sample contacts=%u",(unsigned)t.reportNum);home_sampling_logged=1;}}
+ else if(touch_rc!=last_touch_error){console_logf("[touch] sample rc=%d",touch_rc);last_touch_error=touch_rc;}
+ if(!stats_at)stats_at=touch_now;if(touch_now-stats_at>=5000){console_logf("[touch] samples=%u contact=%u fresh=%u",samples,contacts,fresh);stats_at=touch_now;samples=contacts=fresh=0;}
+ if(touch_guard&&touch_rc>0&&!touch)touch_guard=0;
  if(browser_video_modal_active()){
  if(touch){int x=t.report[0].x*960/1920,y=t.report[0].y*544/1088;
    if(!down){sx=x;sy=y;drag=0;}else if(abs(x-sx)>10||abs(y-sy)>10)drag=1;
@@ -273,11 +280,35 @@ int main(void){
  else if(!inlinekbd_active()){
  /* A touch gesture owns this frame, including release. Do not dispatch a
     second button action after a blocking recorder or native picker returns. */
- if(touch||down){
-   if(touch){int x=t.report[0].x*960/1920,y=t.report[0].y*544/1088;
-     if(!down){sx=x;sy=py=y;drag=0;}else if(abs(y-sy)>10||abs(x-sx)>10){drag=1;browser_touch(x,y,y-py,false);py=y;}
+ if(touch_guard){/* Wait for the previous modal's finger to lift. */}
+ else if(touch_rc<=0){if(!down)browser_input(e,p.buttons,(int)p.ly-128);}
+ else if(touch||down){
+   if(touch){
+     int x=t.report[0].x/2,y=t.report[0].y/2;
+     if(!down){browser_scroll_cancel();sx=x;sy=py=y;drag=0;vf_touch_begin(&hold,x,y,touch_now);hold.contact_id=t.report[0].id;console_logf("[touch] contact begin");}
+     else if(!drag&&!hold.opened){
+       if(t.reportNum!=1||t.report[0].id!=hold.contact_id){drag=2;console_logf("[touch] contact cancelled multi_or_changed");}
+       else if(vf_touch_move(&hold,x,y)){drag=1;console_logf("[touch] contact became drag ms=%u",(unsigned)vf_touch_elapsed(&hold,touch_now));}
+       else if(vf_touch_due(&hold,touch_now)){
+         int result=browser_long_press(hold.x,hold.y);hold.next_attempt=touch_now+100;
+         if(!hold.attempted){hold.attempted=1;console_logf("[touch] hold dispatch result=%d",result);}
+         if(result>0){hold.opened=1;console_logf("[touch] long press opened ms=%u",(unsigned)vf_touch_elapsed(&hold,touch_now));}
+       }
+     }
+     hold.release_at=0;
+     if(drag==1&&!hold.opened&&abs(y-py)>=3){browser_touch(x,y,y-py,false);py=y;}
      down=1;
-   }else{int tap=!drag;down=0;drag=0;if(tap)browser_touch(sx,sy,0,true);}
+   }else if(vf_touch_release_ready(&hold,touch_now)){
+     unsigned elapsed=(unsigned)vf_touch_elapsed(&hold,hold.release_at);
+     if(!drag&&!hold.opened&&elapsed>=VF_TOUCH_HOLD_MS){
+       int result=browser_long_press(hold.x,hold.y);hold.opened=result>0;
+       console_logf("[touch] hold dispatch result=%d",result);
+       console_logf("[touch] release hold ms=%u opened=%d",elapsed,hold.opened);
+     }
+     int tap=!drag&&!hold.opened&&elapsed<VF_TOUCH_HOLD_MS;
+     console_logf("[touch] contact end ms=%u opened=%d",elapsed,hold.opened);
+     if(drag==1&&!hold.opened)browser_scroll_release();else browser_scroll_cancel();down=0;drag=0;if(tap)browser_touch(sx,sy,0,true);
+   }
  }else{browser_input(e,p.buttons,(int)p.ly-128);}
  /* Re-sample after blocking modal handlers to discard the stop/send press. */
  SceCtrlData after={0};sceCtrlPeekBufferPositive(0,&after,1);prev=after.buttons;
