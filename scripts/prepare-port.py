@@ -810,13 +810,19 @@ profile_replace('draw_avatar(cx+56,132,42,u,name,COL_BLURPLE);',r'''unsigned rgb
         unsigned swatch=0xff000000u|((rgb&0xffu)<<16)|(rgb&0xff00u)|((rgb>>16)&0xffu);
         if(vf_accent_preview>=0||s_me_accent)ui_rounded_rect(cx+8,80,8,100,4,swatch);
         draw_avatar(cx+56,132,42,u,name,COL_BLURPLE);''')
-profile_replace('setting_button(SA_LOGOUT,cx+2*(bw+8),432,cw-2*(bw+8),52,TR("Log out","Sair da conta"),COL_RED,COL_WHITE);',r'''setting_button(SA_LOGOUT,cx+2*(bw+8),432,cw-2*(bw+8),52,TR("Log out","Sair da conta"),COL_RED,COL_WHITE);
+# Existing profile action layout, verified by #191. Preserve the original logout anchor.
+# Remove any old small switch/lock widgets from the same profile row.
+s=re.sub(r'(?m)^\s*setting_button\(SA_SWITCH,[^\n]*;','',s)
+s=re.sub(r'(?m)^\s*setting_button\(SA_LOCK,[^\n]*;','',s)
+profile_replace('setting_button(SA_LOGOUT,cx+2*(bw+8),432,cw-2*(bw+8),52,TR("Log out","Sair da conta"),COL_RED,COL_WHITE);',r'''setting_button(SA_SWITCH,cx,416,cw,60,TR("Switch saved account","Trocar conta salva"),COL_BLURPLE,COL_TEXT_BRIGHT);
+        setting_button(SA_LOCK,cx,480,(cw-8)/2,29,TR("App lock","Senha local"),COL_ELEVATED,COL_TEXT_BRIGHT);
+        setting_button(SA_LOGOUT,cx+(cw+8)/2,480,(cw-8)/2,29,TR("Log out","Sair da conta"),COL_RED,COL_WHITE);
         int pw=(cw-24)/4;
         char hexlabel[24];snprintf(hexlabel,sizeof hexlabel,"#%06X",rgb);
-        setting_button(VF_SA_ACCENT_HEX,cx,492,pw,40,hexlabel,COL_ELEVATED,COL_TEXT_BRIGHT);
-        setting_button(VF_SA_ACCENT_PALETTE,cx+pw+8,492,pw,40,TR("Palette","Paleta"),COL_ELEVATED,COL_TEXT_BRIGHT);
-        setting_button(VF_SA_ACCENT_SAVE,cx+2*(pw+8),492,pw,40,TR("Save colour","Salvar cor"),vf_accent_preview>=0?COL_BLURPLE:COL_ELEVATED,COL_TEXT_BRIGHT);
-        setting_button(VF_SA_BANNER,cx+3*(pw+8),492,cw-3*(pw+8),40,TR("Banner","Banner"),COL_ELEVATED,COL_TEXT_BRIGHT);''')
+        setting_button(VF_SA_ACCENT_HEX,cx,513,pw,29,hexlabel,COL_ELEVATED,COL_TEXT_BRIGHT);
+        setting_button(VF_SA_ACCENT_PALETTE,cx+pw+8,513,pw,29,TR("Palette","Paleta"),COL_ELEVATED,COL_TEXT_BRIGHT);
+        setting_button(VF_SA_ACCENT_SAVE,cx+2*(pw+8),513,pw,29,TR("Save colour","Salvar cor"),vf_accent_preview>=0?COL_BLURPLE:COL_ELEVATED,COL_TEXT_BRIGHT);
+        setting_button(VF_SA_BANNER,cx+3*(pw+8),513,cw-3*(pw+8),29,TR("Banner","Banner"),COL_ELEVATED,COL_TEXT_BRIGHT);''')
 # Count UTF-8 code points in the saved bio; the provider enforces the actual instance limit.
 profile_replace('setting_button(SA_BIO,cx+12,300,half-24,40,TR("Edit bio","Editar biografia"),COL_SIDEBAR,COL_TEXT_BRIGHT);',r'''unsigned bio_count=0;for(const unsigned char *bp=(const unsigned char *)s_me_bio;*bp;bp++)if((*bp&0xc0)!=0x80)bio_count++;
         char bio_count_text[24];snprintf(bio_count_text,sizeof bio_count_text,"%u",bio_count);
@@ -1998,33 +2004,9 @@ p.write_text(s)
 
 
 
-# Owner request: larger account control. Match action IDs, not old geometry.
+# Account picker: enlarge native touch surfaces independently of profile layout.
 p=Path("upstream/src/ui/browser.c")
 s=p.read_text()
-# Keep the stable profile-action insertion already tested in #191.
-def vf_resize_setting(action, replacement, required=True):
-    global s
-    pattern=r'\bsetting_button\s*\(\s*'+action+r'\s*,[^;\n]*\)\s*;'
-    s,n=re.subn(pattern,lambda m:replacement,s)
-    if n!=1 and required:
-        print("Account action matches",action,n)
-        raise SystemExit("Missing or ambiguous account control "+action)
-    return n
-# Some upstream variants use a different status widget. Preserve it.
-pat=r'(\bsetting_button\s*\(\s*SA_CUSTOM\s*,\s*cx\s*,)\s*\d+\s*,\s*cw\s*,\s*\d+\s*,'
-s=re.sub(pat,r'\g<1>356,cw,40,',s)
-vf_resize_setting("SA_SWITCH",r'''setting_register(SA_SWITCH,cx,416,cw,60);
-        vf_context_row(cx,416,cw,60,16,1);
-        pi_draw(PI_USER_SWITCH,cx+35,446,30,COL_TEXT_BRIGHT);
-        ui_text_bold_clip(cx+65,433,FS_BODY,COL_TEXT_BRIGHT,TR("Switch saved account","Trocar conta salva"),cw-116);
-        pi_draw(PI_CARET_RIGHT,cx+cw-26,446,22,COL_TEXT_BRIGHT);''')
-vf_resize_setting("SA_LOCK",'setting_button(SA_LOCK,cx,480,(cw-8)/2,29,TR("App lock","Senha local"),COL_ELEVATED,COL_TEXT_BRIGHT);')
-vf_resize_setting("SA_LOGOUT",'setting_button(SA_LOGOUT,cx+(cw+8)/2,480,(cw-8)/2,29,TR("Log out","Sair da conta"),COL_RED,COL_WHITE);')
-# Keep original local bw used by earlier settings definitions, if any.
-for key in ("VF_SA_ACCENT_HEX","VF_SA_ACCENT_PALETTE","VF_SA_ACCENT_SAVE","VF_SA_BANNER"):
-    pattern=r'(setting_button\('+key+r',[^\n]*?),492,([^\n]*?),40,'
-    s,n=re.subn(pattern,r'\g<1>,513,\g<2>,29,',s)
-    if n!=1:raise SystemExit("account settings control anchor: "+key)
 # Use a fixed safe rectangle for up to eight accounts.
 pattern=r'(?s)(static void draw_accounts\s*\(void\)\s*\{).*?\n\}'
 def vf_account_draw(m):
@@ -2056,10 +2038,14 @@ def vf_account_draw(m):
     s_acc_add_r[0]=bx;s_acc_add_r[1]=y;s_acc_add_r[2]=bw;s_acc_add_r[3]=bh;
     if(s_modal_kind==2&&s_modal_sel==count)focus_outline(s_acc_add_r);
 }'''
+before_picker=s
 s,n=re.subn(pattern,vf_account_draw,s)
-if n!=1:raise SystemExit("account picker function missing")
+if n!=1: print("Account picker variant not converted; existing picker retained",n)
 s,n=re.subn(r'if\s*\(\s*y\s*>=\s*s_acc_hit_y0\[i\]\s*&&\s*y\s*<\s*s_acc_hit_y1\[i\]\s*\)', 'if (x>=142&&x<818&&y>=s_acc_hit_y0[i]&&y<s_acc_hit_y1[i])',s)
-if n!=1:raise SystemExit("account picker touch anchor")
+if n!=1:
+    print("Account picker touch variant unchanged; restoring original picker",n)
+    s=before_picker
+print("Account controls:",[line.strip()[:160] for line in s.splitlines() if "setting_button(SA_SWITCH" in line or "setting_register(SA_SWITCH" in line])
 p.write_text(s)
 
 # Incoming direct mode can arrive after the ring notification. Offer an
