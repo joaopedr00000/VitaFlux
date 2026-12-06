@@ -25,7 +25,10 @@ void vf_rust_lab_boot(void){
  uint64_t c_us=sceKernelGetSystemTimeWide()-t;t=sceKernelGetSystemTimeWide();
  for(unsigned i=0;i<loops;i++){p[2]=(unsigned char)(i>>8);p[3]=(unsigned char)i;vf_rust_rtp_span r;if(vf_rust_rtp(p,sizeof p,111,&r))rs+=r.seq+(unsigned)r.length;}
  uint64_t r_us=sceKernelGetSystemTimeWide()-t;
- int ma=sceKernelGetFreeMemorySize(&after);vf_rust_enabled=cs==rs;
- console_logf("[rust-lab] parity=%d backend=%s loops=%u c_us=%u rust_us=%u checksum=%u",vf_rust_enabled,vf_rust_enabled?"rust":"C",loops,(unsigned)c_us,(unsigned)r_us,(unsigned)rs);
+ int ma=sceKernelGetFreeMemorySize(&after);int parity=cs==rs;
+ /* Prefer C unless the experimental Rust backend wins this exact workload
+    by at least 10%; this is a microbenchmark, not a full-call benchmark. */
+ vf_rust_enabled=parity&&r_us>0&&c_us>0&&r_us*10<=c_us*9;
+ console_logf("[rust-lab] parity=%d backend=%s loops=%u c_us=%u rust_us=%u checksum=%u",parity,vf_rust_enabled?"rust":"C",loops,(unsigned)c_us,(unsigned)r_us,(unsigned)rs);
  console_logf("[rust-lab] RAM before_rc=%d after_rc=%d user_before=%d user_after=%d cdram_before=%d cdram_after=%d",mb,ma,before.size_user,after.size_user,before.size_cdram,after.size_cdram);
 }
