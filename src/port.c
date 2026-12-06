@@ -329,11 +329,14 @@ int vf_folder_remote_edit(int op,const char (*ids)[24],int n,const char *name,un
  if(j)json_decref(j);console_logf("[folders] remote edit result=%d",rc);return rc;
 }
 static int sync_worker(SceSize n,void *arg){
- (void)n;(void)arg;unsigned delay=5000;unsigned long long nextdm=0,nextfriends=0,nextguilds=0,nextfolders=0;
+ (void)n;(void)arg;unsigned delay=5000;unsigned long long boot=sceKernelGetProcessTimeWide()/1000ull;
+ unsigned long long nextchat=boot+5000,nextdm=boot+30000,nextfriends=0,nextguilds=boot+120000,nextfolders=boot+120000;int previous_ready=0;
  for(;;){
   sceKernelDelayThread(delay*1000);
   if(!net_is_connected()){delay=10000;continue;}
-  int rc=sync_chat();unsigned long long now=sceKernelGetProcessTimeWide()/1000ull;
+  unsigned long long now=sceKernelGetProcessTimeWide()/1000ull;int ready=__atomic_load_n(&gw_ready,__ATOMIC_ACQUIRE);int rc=200;
+  if(previous_ready!=ready){nextchat=now;previous_ready=ready;}
+  if(now>=nextchat){rc=sync_chat();nextchat=now+(ready?60000:5000);}
   if(rc!=429&&rc!=401&&now>=nextdm){int d=sync_dms();nextdm=now+30000;if(d!=200)rc=d;}
   if(rc!=429&&rc!=401&&now>=nextfriends){int f=sync_relationships();nextfriends=now+60000;if(f!=200)rc=f;}
   /* Refresh guild identity / icon hashes even if no gateway event arrived. */

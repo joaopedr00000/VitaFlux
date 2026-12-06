@@ -1995,55 +1995,69 @@ p.write_text(s)
 
 
 
-# Owner request: make switching saved accounts a prominent touch-first action.
-# Keep the registered hit rectangles identical to the drawn controls.
+# Owner request: larger account control. Match action IDs, not old geometry.
 p=Path("upstream/src/ui/browser.c")
 s=p.read_text()
-# Settings adapter has changed whitespace/layout across revisions. Match the
-# action ID rather than a brittle literal coordinate string.
-s,n=re.subn(r'(setting_button\(\s*SA_CUSTOM\s*,\s*cx\s*,)\s*\d+\s*,\s*cw\s*,\s*\d+\s*,',r'\g<1>356,cw,40,',s)
-if n!=1: raise SystemExit("custom status layout anchor: "+str(n))
-pattern=r'int\s+bw\s*=\s*\(\s*cw\s*-\s*16\s*\)\s*/\s*3\s*;\s*setting_button\(\s*SA_SWITCH\b[^\n]*;\s*setting_button\(\s*SA_LOCK\b[^\n]*;\s*setting_button\(\s*SA_LOGOUT\b[^\n]*;'
-s,n=re.subn(pattern,r'''setting_register(SA_SWITCH,cx,401,cw,60);
-        vf_context_row(cx,401,cw,60,16,1);
-        pi_draw(PI_USER_SWITCH,cx+35,431,32,COL_TEXT_BRIGHT);
-        ui_text_bold_clip(cx+65,412,FS_BODY,COL_TEXT_BRIGHT,TR("Switch saved account","Trocar conta salva"),cw-116);
-        pi_draw(PI_CARET_RIGHT,cx+cw-26,431,22,COL_TEXT_BRIGHT);
-        int bw=(cw-8)/2;
-        setting_button(SA_LOCK,cx,466,bw,36,TR("App lock","Senha local"),COL_ELEVATED,COL_TEXT_BRIGHT);
-        setting_button(SA_LOGOUT,cx+bw+8,466,cw-bw-8,36,TR("Log out","Sair da conta"),COL_RED,COL_WHITE);''',s)
-if n!=1:raise SystemExit("account action layout anchor: "+str(n))
+# Keep the stable profile-action insertion already tested in #191.
+def vf_resize_setting(action, replacement, required=True):
+    global s
+    pattern=r'\bsetting_button\s*\(\s*'+action+r'\s*,[^;\n]*\)\s*;'
+    s,n=re.subn(pattern,lambda m:replacement,s)
+    if n!=1 and required:
+        print("Account action matches",action,n)
+        raise SystemExit("Missing or ambiguous account control "+action)
+    return n
+# Some upstream variants use a different status widget. Preserve it.
+pat=r'(\bsetting_button\s*\(\s*SA_CUSTOM\s*,\s*cx\s*,)\s*\d+\s*,\s*cw\s*,\s*\d+\s*,'
+s=re.sub(pat,r'\g<1>356,cw,40,',s)
+vf_resize_setting("SA_SWITCH",r'''setting_register(SA_SWITCH,cx,416,cw,60);
+        vf_context_row(cx,416,cw,60,16,1);
+        pi_draw(PI_USER_SWITCH,cx+35,446,30,COL_TEXT_BRIGHT);
+        ui_text_bold_clip(cx+65,433,FS_BODY,COL_TEXT_BRIGHT,TR("Switch saved account","Trocar conta salva"),cw-116);
+        pi_draw(PI_CARET_RIGHT,cx+cw-26,446,22,COL_TEXT_BRIGHT);''')
+vf_resize_setting("SA_LOCK",'setting_button(SA_LOCK,cx,480,(cw-8)/2,29,TR("App lock","Senha local"),COL_ELEVATED,COL_TEXT_BRIGHT);')
+vf_resize_setting("SA_LOGOUT",'setting_button(SA_LOGOUT,cx+(cw+8)/2,480,(cw-8)/2,29,TR("Log out","Sair da conta"),COL_RED,COL_WHITE);')
+# Keep original local bw used by earlier settings definitions, if any.
 for key in ("VF_SA_ACCENT_HEX","VF_SA_ACCENT_PALETTE","VF_SA_ACCENT_SAVE","VF_SA_BANNER"):
     pattern=r'(setting_button\('+key+r',[^\n]*?),492,([^\n]*?),40,'
-    s,n=re.subn(pattern,r'\g<1>,507,\g<2>,34,',s)
+    s,n=re.subn(pattern,r'\g<1>,513,\g<2>,29,',s)
     if n!=1:raise SystemExit("account settings control anchor: "+key)
-# Larger saved-account picker: accommodates the existing maximum of eight
-# accounts without overlapping the fixed Add Account action or screen edges.
-a=s.index("static void draw_accounts(void)\n{")
-b=s.index("// Pinned-messages list popout.",a)
-part=s[a:b]
-part=part.replace('int cw = 360, ch = 300, cx = (SCREEN_W - cw) / 2, cy = (SCREEN_H - ch) / 2;','int cw=700,ch=112+s_accounts_n*48,cx=(SCREEN_W-cw)/2,cy=(SCREEN_H-ch)/2;')
-part=part.replace('ui_rounded_rect(cx, cy, cw, ch, 12, COL_SIDEBAR);','ui_rounded_rect(cx,cy,cw,ch,20,COL_ELEVATED);')
-part=part.replace('ui_rect(cx, cy, cw, 40, COL_TOPBAR);','')
-part=part.replace('ui_text_bold(cx + 16, cy + 12, FS_BODY, COL_TEXT_BRIGHT, TR("Accounts","Contas"));','ui_text_bold(cx+24,cy+14,FS_HEADER,COL_TEXT_BRIGHT,TR("Saved accounts","Contas salvas"));')
-part=part.replace('ui_text(cx + cw - 74, cy + 14, FS_TINY, COL_TEXT_MUTED, TR("tap to close","Fechar"));','pi_draw(PI_X,cx+cw-30,cy+28,24,COL_TEXT_MUTED);')
-part=part.replace('int y = cy + 50;','int y=cy+56;')
-part=part.replace('if (active||(s_modal_kind==2&&i==s_modal_sel)) ui_rounded_rect(cx + 12, y - 2, cw - 24, 38, 8, COL_SELECTED);','vf_context_row(cx+12,y,cw-24,44,13,active||(s_modal_kind==2&&i==s_modal_sel));')
-part=part.replace('draw_avatar(cx + 32, y + 16, 14, url, s_accounts[i].name, COL_BLURPLE);','draw_avatar(cx+38,y+22,18,url,s_accounts[i].name,COL_BLURPLE);')
-part=part.replace('ui_text_bold(cx + 56, y + 8, FS_SMALL, COL_TEXT_BRIGHT, s_accounts[i].name);','ui_text_bold_clip(cx+70,y+10,FS_BODY,COL_TEXT_BRIGHT,s_accounts[i].name,cw-206);')
-part=part.replace('if (active) ui_text(cx + cw - 60, y + 10, FS_TINY, COL_GREEN, TR("active","ativa"));','if(active){pi_draw(PI_CHECK,cx+cw-110,y+22,20,COL_GREEN);ui_text_clip(cx+cw-92,y+12,FS_TINY,COL_GREEN,TR("Active","Ativa"),72);}else pi_draw(PI_CARET_RIGHT,cx+cw-30,y+22,18,COL_TEXT_MUTED);')
-part=part.replace('s_acc_hit_y1[i] = y + 36;','s_acc_hit_y1[i] = y + 44;')
-part=part.replace('y += 40;','y += 48;')
-part=part.replace('int bx = cx + 16, bw = cw - 32, bh = 34;','int bx=cx+12,bw=cw-24,bh=48;')
-part=part.replace('ui_rounded_rect(bx, y, bw, bh, 8, COL_BLURPLE);','ui_rounded_rect(bx,y,bw,bh,14,COL_BLURPLE);')
-part=part.replace('y + 8, FS_BODY, COL_WHITE','y+12, FS_BODY, COL_WHITE')
-if "cw=700" not in part or "y += 48;" not in part:raise SystemExit("account picker geometry anchor")
-s=s[:a]+part+s[b:]
-# Restrict selection to the visible card, not the entire screen width.
-gp_replace('if (y >= s_acc_hit_y0[i] && y < s_acc_hit_y1[i]) { accounts_pick(i); return; }','if (x>=142&&x<818&&y>=s_acc_hit_y0[i]&&y<s_acc_hit_y1[i]) { accounts_pick(i); return; }')
+# Use a fixed safe rectangle for up to eight accounts.
+pattern=r'(?s)(static void draw_accounts\s*\(void\)\s*\{).*?\n\}'
+def vf_account_draw(m):
+    return m.group(1)+r'''
+    if (!s_accounts_open) return;
+    ui_rect(0,0,SCREEN_W,SCREEN_H,RGBA8(0,0,0,176));
+    int count=s_accounts_n;if(count<0)count=0;if(count>ACCOUNTS_MAX)count=ACCOUNTS_MAX;
+    int cw=700,ch=112+count*48,cx=(SCREEN_W-cw)/2,cy=(SCREEN_H-ch)/2;
+    ui_rounded_rect(cx,cy,cw,ch,20,COL_ELEVATED);
+    ui_text_bold_clip(cx+24,cy+14,FS_HEADER,COL_TEXT_BRIGHT,TR("Saved accounts","Contas salvas"),cw-80);
+    pi_draw(PI_X,cx+cw-30,cy+28,24,COL_TEXT_MUTED);
+    int y=cy+56;
+    for(int i=0;i<count;i++){
+        bool active=store_me_id()[0]&&!strcmp(s_accounts[i].id,store_me_id());
+        vf_context_row(cx+12,y,cw-24,44,13,active||(s_modal_kind==2&&i==s_modal_sel));
+        char url[256]="";
+        if(s_accounts[i].avatar[0]&&s_accounts[i].id[0])
+            snprintf(url,sizeof url,"https://fluxerusercontent.com/avatars/%s/%s.png?size=64",s_accounts[i].id,s_accounts[i].avatar);
+        draw_avatar(cx+38,y+22,18,url,s_accounts[i].name,COL_BLURPLE);
+        ui_text_bold_clip(cx+70,y+10,FS_BODY,COL_TEXT_BRIGHT,s_accounts[i].name,cw-206);
+        if(active){pi_draw(PI_CHECK,cx+cw-110,y+22,20,COL_GREEN);ui_text_clip(cx+cw-92,y+12,FS_TINY,COL_GREEN,TR("Active","Ativa"),72);}
+        else pi_draw(PI_CARET_RIGHT,cx+cw-30,y+22,18,COL_TEXT_MUTED);
+        s_acc_hit_y0[i]=y;s_acc_hit_y1[i]=y+44;y+=48;
+    }
+    int bx=cx+12,bw=cw-24,bh=48;
+    ui_rounded_rect(bx,y,bw,bh,14,COL_BLURPLE);
+    pi_draw(PI_PLUS,bx+28,y+24,24,COL_TEXT_BRIGHT);
+    ui_text_bold_clip(bx+52,y+12,FS_BODY,COL_TEXT_BRIGHT,TR("Add account","Adicionar conta"),bw-64);
+    s_acc_add_r[0]=bx;s_acc_add_r[1]=y;s_acc_add_r[2]=bw;s_acc_add_r[3]=bh;
+    if(s_modal_kind==2&&s_modal_sel==count)focus_outline(s_acc_add_r);
+}'''
+s,n=re.subn(pattern,vf_account_draw,s)
+if n!=1:raise SystemExit("account picker function missing")
+s,n=re.subn(r'if\s*\(\s*y\s*>=\s*s_acc_hit_y0\[i\]\s*&&\s*y\s*<\s*s_acc_hit_y1\[i\]\s*\)', 'if (x>=142&&x<818&&y>=s_acc_hit_y0[i]&&y<s_acc_hit_y1[i])',s)
+if n!=1:raise SystemExit("account picker touch anchor")
 p.write_text(s)
-
-
 
 # Incoming direct mode can arrive after the ring notification. Offer an
 # explicit mode choice on a DM; require the existing consent prompt for P2P.
@@ -2052,7 +2066,7 @@ s=p.read_text()
 gp_replace('static int vf_p2p_outgoing,vf_p2p_choice,vf_p2p_skip,vf_p2p_hidden;',
            'static int vf_p2p_outgoing,vf_p2p_choice,vf_p2p_skip,vf_p2p_hidden,vf_p2p_standard_allowed;')
 gp_replace('vf_p2p_choice=outgoing?1:2;s_pad_options=false;',
-           'vf_p2p_standard_allowed=outgoing||!vf_incoming_p2p(cid);vf_p2p_choice=vf_p2p_standard_allowed?1:2;s_pad_options=false;')
+           'vf_p2p_standard_allowed=outgoing||!vf_incoming_p2p(cid);vf_p2p_choice=2;s_pad_options=false;')
 gp_replace('if((state!=1&&state!=2)||!vf_incoming_p2p(vf_p2p_cid))',
            'if(state!=1&&state!=2)')
 gp_replace('if(choice==1&&!vf_p2p_outgoing)return;',
