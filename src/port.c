@@ -329,14 +329,11 @@ int vf_folder_remote_edit(int op,const char (*ids)[24],int n,const char *name,un
  if(j)json_decref(j);console_logf("[folders] remote edit result=%d",rc);return rc;
 }
 static int sync_worker(SceSize n,void *arg){
- (void)n;(void)arg;unsigned delay=5000;unsigned long long boot=sceKernelGetProcessTimeWide()/1000ull;
- unsigned long long nextchat=boot+5000,nextdm=boot+30000,nextfriends=0,nextguilds=boot+120000,nextfolders=boot+120000;int previous_ready=0;
+ (void)n;(void)arg;unsigned delay=5000;unsigned long long nextdm=0,nextfriends=0,nextguilds=0,nextfolders=0;
  for(;;){
   sceKernelDelayThread(delay*1000);
   if(!net_is_connected()){delay=10000;continue;}
-  unsigned long long now=sceKernelGetProcessTimeWide()/1000ull;int ready=__atomic_load_n(&gw_ready,__ATOMIC_ACQUIRE);int rc=200;
-  if(previous_ready!=ready){nextchat=now;previous_ready=ready;}
-  if(now>=nextchat){rc=sync_chat();nextchat=now+(ready?60000:5000);}
+  int rc=sync_chat();unsigned long long now=sceKernelGetProcessTimeWide()/1000ull;
   if(rc!=429&&rc!=401&&now>=nextdm){int d=sync_dms();nextdm=now+30000;if(d!=200)rc=d;}
   if(rc!=429&&rc!=401&&now>=nextfriends){int f=sync_relationships();nextfriends=now+60000;if(f!=200)rc=f;}
   /* Refresh guild identity / icon hashes even if no gateway event arrived. */
@@ -943,7 +940,6 @@ static int vl_start_mode(const char *gid,const char *cid,int outgoing,int p2p){
  if(!vf_id(t.me)){console_logf("[voice] start rejected reason=%d",2);return -1;}
  cp(t.channel,sizeof t.channel,cid);cp(t.guild,sizeof t.guild,gid?gid:"");t.outgoing=outgoing;t.p2p=p2p;
  vl_lock();
- if(!p2p&&!*t.guild&&vl_dm_p2p_hint(cid)){vl_unlock();console_logf("[p2p] standard join blocked: direct consent required");return -1;}
  if(p2p&&vl_state!=VL_IDLE){console_logf("[p2p] rejected reason=%d",1);vl_unlock();return -1;}
  vl_retry_count=0;vl_retry_at=0;
  if(vl_switch.blocked){vl_unlock();console_logf("[voice] switch blocked by cleanup");return -1;}
@@ -959,7 +955,7 @@ static int vl_start_mode(const char *gid,const char *cid,int outgoing,int p2p){
 static int vl_start(const char *gid,const char *cid,int outgoing){return vl_start_mode(gid,cid,outgoing,0);}
 int vf_voice_private_p2p(const char *cid,int outgoing){
  store_lock();channel *ch=store_find_channel(cid);int ok=ch&&ch->type==CH_DM;store_unlock();
- if(!outgoing){vl_lock();int ringing=(!strcmp(vl_incoming,cid)&&gw_now()<vl_incoming_until)||vl_dm_p2p_hint(cid)||vl_remote_present(cid,vl_me);vl_unlock();if(!ringing){console_logf("[p2p] rejected reason=%d",2);return -1;}}
+ if(!outgoing){vl_lock();int ringing=(!strcmp(vl_incoming,cid)&&gw_now()<vl_incoming_until)||vl_dm_p2p_hint(cid);vl_unlock();if(!ringing){console_logf("[p2p] rejected reason=%d",2);return -1;}}
  if(!ok)console_logf("[p2p] rejected reason=%d",3);return ok?vl_start_mode("",cid,outgoing,1):-1;
 }
 /* Called on the UI's join worker. Authoritative REST data, never the icon.
@@ -1121,13 +1117,9 @@ static void roster_state(json_t *v,const char *guild,const char *channel){
  if(!json_object_get(v,"channel_id")&&channel)cid=channel;
  if((*gid&&!vf_id(gid))||(*cid&&!vf_id(cid)))return;
  roster_user(json_object_get(v,"member"));
- /* Sparse updates must not erase a previously advertised direct mode for
-    the identical authenticated connection and channel. Explicit false wins. */
- int direct=json_is_true(json_object_get(v,"p2p"));
- if(!json_object_get(v,"p2p")&&*conn&&*cid)for(unsigned i=0;i<gw_roster.count;i++){const vf_voice_entry *e=&gw_roster.entries[i];if(!strcmp(e->uid,uid)&&!strcmp(e->guild,gid)&&!strcmp(e->channel,cid)&&!strcmp(e->conn,conn)){direct=e->p2p;break;}}
  if(*conn&&strcmp(cid,vl_channel)&&!strcmp(gid,vl_guild))vf_roster_update(&lk_roster,uid,gid,"",conn,0,0,0,0);
  vf_roster_update(&gw_roster,uid,gid,cid,conn,json_is_true(json_object_get(v,"self_stream")),json_is_true(json_object_get(v,"self_video")),json_is_true(json_object_get(v,"self_mute"))||json_is_true(json_object_get(v,"mute"))||json_is_true(json_object_get(v,"suppress")),json_is_true(json_object_get(v,"self_deaf"))||json_is_true(json_object_get(v,"deaf")));
- for(unsigned i=0;i<gw_roster.count;i++){vf_voice_entry *e=&gw_roster.entries[i];if(!strcmp(e->uid,uid)&&!strcmp(e->conn,conn)&&!strcmp(e->guild,gid)){e->p2p=direct;break;}}
+ for(unsigned i=0;i<gw_roster.count;i++){vf_voice_entry *e=&gw_roster.entries[i];if(!strcmp(e->uid,uid)&&!strcmp(e->conn,conn)&&!strcmp(e->guild,gid)){e->p2p=json_is_true(json_object_get(v,"p2p"));break;}}
 }
 static void roster_guild(json_t *g){
  const char *gid=str(g,"id");if(!vf_id(gid))return;
@@ -1142,10 +1134,7 @@ static void roster_event(const char *event,json_t *d){
  else if(!strcmp(event,"GUILD_DELETE")){const char *id=str(d,"id");if(vf_id(id))vf_roster_remove_scope(&gw_roster,id,NULL);}
  else if(!strcmp(event,"PASSIVE_UPDATES")){if(vf_id(gid))json_array_foreach(json_object_get(d,"voice_states"),i,v)roster_state(v,gid,NULL);}
  else if(!strcmp(event,"VOICE_STATE_UPDATE"))roster_state(d,NULL,NULL);
- else if((!strcmp(event,"CALL_CREATE")||!strcmp(event,"CALL_UPDATE"))&&vf_id(cid)&&json_is_array(json_object_get(d,"voice_states"))){/* Merge snapshot entries before removing absent members so sparse flags retain
-  * their value only on exactly matching identities. Empty snapshots still end membership. */
- json_t *states=json_object_get(d,"voice_states");json_array_foreach(states,i,v)roster_state(v,"",cid);
- for(unsigned k=0;k<gw_roster.count;){vf_voice_entry *e=&gw_roster.entries[k];if(*e->guild||strcmp(e->channel,cid)){k++;continue;}int present=0;size_t z;json_t *entry;json_array_foreach(states,z,entry){if(!strcmp(e->uid,str(entry,"user_id"))&&!strcmp(e->conn,str(entry,"connection_id"))){present=1;break;}}if(present)k++;else gw_roster.entries[k]=gw_roster.entries[--gw_roster.count];}}
+ else if((!strcmp(event,"CALL_CREATE")||!strcmp(event,"CALL_UPDATE"))&&vf_id(cid)&&json_is_array(json_object_get(d,"voice_states"))){vf_roster_remove_scope(&gw_roster,"",cid);json_array_foreach(json_object_get(d,"voice_states"),i,v)roster_state(v,"",cid);}
  else if(!strcmp(event,"CALL_DELETE")&&vf_id(cid))vf_roster_remove_scope(&gw_roster,"",cid);
  else if(!strcmp(event,"CHANNEL_DELETE")){const char *id=str(d,"id");if(vf_id(id))vf_roster_remove_scope(&gw_roster,NULL,id);}
 }

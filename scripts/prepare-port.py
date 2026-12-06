@@ -2048,33 +2048,3 @@ if n!=1:
 print("Account controls:",[line.strip()[:160] for line in s.splitlines() if "setting_button(SA_SWITCH" in line or "setting_register(SA_SWITCH" in line])
 p.write_text(s)
 
-# Incoming direct mode can arrive after the ring notification. Offer an
-# explicit mode choice on a DM; require the existing consent prompt for P2P.
-p=Path("upstream/src/ui/browser.c")
-s=p.read_text()
-gp_replace('static int vf_p2p_outgoing,vf_p2p_choice,vf_p2p_skip,vf_p2p_hidden;',
-           'static int vf_p2p_outgoing,vf_p2p_choice,vf_p2p_skip,vf_p2p_hidden,vf_p2p_standard_allowed;')
-gp_replace('vf_p2p_choice=outgoing?1:2;s_pad_options=false;',
-           'vf_p2p_standard_allowed=outgoing||!vf_incoming_p2p(cid);vf_p2p_choice=2;s_pad_options=false;')
-gp_replace('if((state!=1&&state!=2)||!vf_incoming_p2p(vf_p2p_cid))',
-           'if(state!=1&&state!=2)')
-gp_replace('if(choice==1&&!vf_p2p_outgoing)return;',
-           'if(choice==1&&(!vf_p2p_standard_allowed||(!vf_p2p_outgoing&&vf_incoming_p2p(vf_p2p_cid)))){set_toast(TR("Direct call: confirm P2P","Chamada direta: confirme P2P"));return;}')
-gp_replace('if(i==1&&!vf_p2p_outgoing)continue;', 'if(i==1&&!vf_p2p_standard_allowed)continue;')
-gp_replace('vf_p2p_choice==2?(vf_p2p_outgoing?1:0):0','vf_p2p_choice==2?(vf_p2p_standard_allowed?1:0):0')
-gp_replace('vf_p2p_choice==0?(vf_p2p_outgoing?1:2):2','vf_p2p_choice==0?(vf_p2p_standard_allowed?1:2):2')
-gp_replace('x>=236&&x<568&&vf_p2p_outgoing','x>=236&&x<568&&vf_p2p_standard_allowed')
-gp_replace('TR("Start standard call","Iniciar chamada padrão")','vf_p2p_outgoing?TR("Start standard call","Iniciar chamada padrão"):TR("Accept standard","Atender padrão")')
-# The visible answer action for direct messages always opens the mode chooser.
-# Group DMs and server channels keep their standard behavior.
-gp_replace('if(vf_incoming_p2p(s_open_ch.id)){vf_p2p_ask(s_open_ch.id,0);}',
-           'if(s_open_ch.type==CH_DM){vf_p2p_ask(s_open_ch.id,0);}')
-# Handle global answer through the same chooser, without guessing the peer mode.
-# Only direct messages qualify; other channels retain normal accept.
-s=s.replace('if(voice_accept(incoming,s_token,s_cacert)==0){',
-'''channel *vf_inc_ch;store_lock();vf_inc_ch=store_find_channel(incoming);int vf_inc_dm=vf_inc_ch&&vf_inc_ch->type==CH_DM;store_unlock();
-if(vf_inc_dm){vf_p2p_ask(incoming,0);return;}
-if(voice_accept(incoming,s_token,s_cacert)==0){''')
-# Keep title accurate when the incoming mode is still unknown.
-s=s.replace('TR("Accept P2P call?","Atender chamada P2P?")','(vf_p2p_standard_allowed?TR("Choose call mode","Escolher modo da chamada"):TR("Accept P2P call?","Atender chamada P2P?"))')
-p.write_text(s)
