@@ -1897,3 +1897,83 @@ for old,new in [('w-24,49,9,i==s_menu_sel','w-24,49,14,i==s_menu_sel'),('620,68+
 p.write_text(s)
 p=Path("upstream/src/ui/browser.h")
 p.write_text(p.read_text()+'\nvoid browser_scroll_cancel(void);\nvoid browser_scroll_release(void);\n')
+
+
+
+# Owner reference: rounded contextual surfaces and active-theme focus.
+# Draw native geometry only; no blur, textures, allocations or hitbox changes.
+p=Path("upstream/src/ui/browser.c")
+s=p.read_text()
+gp_replace('static long long now_ms(void)\n{',r'''/* Blend Vita RGBA8 packed channels, always opaque. */
+static unsigned vf_context_mix(unsigned base,unsigned accent,unsigned percent){
+    unsigned inv=100-percent;
+    return RGBA8(((base&255u)*inv+(accent&255u)*percent+50)/100,
+                 (((base>>8)&255u)*inv+((accent>>8)&255u)*percent+50)/100,
+                 (((base>>16)&255u)*inv+((accent>>16)&255u)*percent+50)/100,255);
+}
+static void vf_context_row(int x,int y,int w,int h,int r,int selected){
+    if(!selected){ui_rounded_rect(x,y,w,h,r,COL_CHAT);return;}
+    /* Read the live accent every draw, including custom colors and light mode. */
+    unsigned accent=COL_BLURPLE;
+    unsigned fill=vf_context_mix(COL_ELEVATED,accent,g_settings.theme==1?18:35);
+    if(!g_settings.low_battery)
+        ui_rounded_rect(x-2,y-2,w+4,h+4,r+2,vf_context_mix(COL_ELEVATED,accent,28));
+    ui_rounded_rect(x,y,w,h,r,vf_context_mix(COL_ELEVATED,accent,80));
+    ui_rounded_rect(x+1,y+1,w-2,h-2,r-1,fill);
+}
+static long long now_ms(void)
+{''')
+# Message action sheet: dark rows, colored focus, clear action-specific icons.
+gp_replace('ui_rounded_rect(x+12,ry,w-24,49,14,i==s_menu_sel?COL_SELECTED:COL_SIDEBAR);',
+           'vf_context_row(x+12,ry,w-24,49,14,i==s_menu_sel);')
+gp_replace('pi_draw(s_menu_acts[i]==ACT_REACT?PI_SMILEY:s_menu_acts[i]==ACT_REPLY?PI_CHAT_CIRCLE:s_menu_acts[i]==ACT_PIN?PI_PUSH_PIN:PI_LIST,x+38,ry+25,24,col);',r'''phosphor_icon icon=PI_LIST;
+            switch(s_menu_acts[i]){
+                case ACT_DOWNLOAD:icon=PI_DOWNLOAD;break;
+                case ACT_REACT:icon=PI_SMILEY;break;
+                case ACT_REPLY:icon=PI_ARROW_BEND_UP_LEFT;break;
+                case ACT_THREAD:icon=PI_HASH;break;
+                case ACT_FORWARD:icon=PI_SHARE_FAT;break;
+                case ACT_PIN:icon=PI_PUSH_PIN;break;
+                case ACT_COPY:case ACT_COPYLINK:icon=PI_COPY;break;
+                case ACT_EDIT:icon=PI_PENCIL_SIMPLE;break;
+                case ACT_DELETE:icon=PI_TRASH;break;
+                case ACT_SAVE:case ACT_UNSAVE:case ACT_BOOKMARK_CHECK:icon=PI_STAR;break;
+                case ACT_REPORT:icon=PI_WARNING_CIRCLE;break;
+                case ACT_AUDIO:icon=PI_SPEAKER_HIGH;break;
+                case ACT_JOIN_HISTORY:icon=PI_PHONE;break;
+                default:break;
+            }
+            pi_draw(icon,x+38,ry+25,26,col);''')
+gp_replace('ui_text_bold_clip(x+20,yy+14,FS_HEADER,COL_TEXT_BRIGHT,TR("Message actions","Ações da mensagem"),w-80);',
+           'ui_text_bold_clip(x+20,yy+14,FS_HEADER,COL_TEXT_BRIGHT,TR("Message actions","Ações da mensagem"),w-80);\n        pi_draw(PI_X,x+w-35,yy+30,24,COL_TEXT_MUTED);')
+gp_replace('if(y>=s_menu_ry+58&&y<s_menu_ry+58+7*s_menu_rowh){int row=vf_menu_scroll/s_menu_rowh+(y-s_menu_ry-58)/s_menu_rowh;if(row>=0&&row<s_menu_rows)menu_do(row);}',
+           'if(y<s_menu_ry+58&&x>=s_menu_rx+s_menu_rw-64){s_menu=0;return;}\n            if(y>=s_menu_ry+58&&y<s_menu_ry+58+7*s_menu_rowh){int row=vf_menu_scroll/s_menu_rowh+(y-s_menu_ry-58)/s_menu_rowh;if(row>=0&&row<s_menu_rows)menu_do(row);}')
+# Keep all menu paths separate. The reference collage does not authorize stacking modals.
+gp_replace('ui_rounded_rect(182,y,596,58,15,i==vf_side_sel?COL_SELECTED:COL_ELEVATED);',
+           'vf_context_row(182,y,596,58,15,i==vf_side_sel);')
+gp_replace('ui_rounded_rect(182,y,596,58,15,i==vf_server_sel?COL_SELECTED:COL_ELEVATED);',
+           'vf_context_row(182,y,596,58,15,i==vf_server_sel);')
+gp_replace('ui_rounded_rect(182,y,596,51,14,i==vf_server_sel?COL_SELECTED:COL_ELEVATED);',
+           'vf_context_row(182,y,596,51,14,i==vf_server_sel);')
+gp_replace('pi_draw(i==5?PI_CHECK:i==3||i==4?PI_BELL:PI_LIST,210,y+25,24,col);',
+           'const phosphor_icon icons[]={PI_FOLDER_OPEN,PI_PENCIL_SIMPLE,PI_FOLDER_OPEN,PI_SPEAKER_SLASH,PI_BELL,PI_CHECK,PI_SIGN_OUT,PI_COPY,PI_DOWNLOAD,PI_WARNING_CIRCLE};pi_draw(icons[i],210,y+25,26,col);')
+gp_replace('ui_rounded_rect(212,y,536,40,6,i==vf_folder_sel?COL_SELECTED:COL_ELEVATED);',
+           'vf_context_row(212,y,536,40,12,i==vf_folder_sel);')
+# Voice preview: large connect surface and three rounded controls, same actions.
+gp_replace('ui_rounded_rect(160,144,640,284,14,COL_SIDEBAR);',
+           'ui_rounded_rect(160,144,640,284,20,COL_ELEVATED);')
+gp_replace('ui_rounded_rect(180,205,600,64,16,vf_voice_preview_sel==0?COL_SELECTED:COL_BLURPLE);',
+           'vf_context_row(180,205,600,64,16,vf_voice_preview_sel==0);')
+gp_replace('ui_text_clip(202,227,FS_BODY,COL_WHITE,TR("Connect to voice chat","Conectar ao chat de voz"),554);',
+           'ui_text_clip(202,227,FS_BODY,COL_TEXT_BRIGHT,TR("Connect to voice chat","Conectar ao chat de voz"),510);pi_draw(PI_HEADPHONES,750,237,32,COL_TEXT_BRIGHT);')
+gp_replace('ui_rounded_rect(x,289,192,123,10,vf_voice_preview_sel==i+1?COL_SELECTED:COL_ELEVATED);',
+           'vf_context_row(x,289,192,123,15,vf_voice_preview_sel==i+1);')
+# Panel backgrounds remain theme-aware, independent from the accent tint.
+gp_replace('ui_rounded_rect(170,114,620,68+n*64,20,COL_SIDEBAR);',
+           'ui_rounded_rect(170,114,620,68+n*64,20,COL_ELEVATED);')
+gp_replace('ui_rounded_rect(170,30,620,484,20,COL_SIDEBAR);',
+           'ui_rounded_rect(170,30,620,484,20,COL_ELEVATED);')
+gp_replace('ui_rounded_rect(170,96,620,68+n*64,20,COL_SIDEBAR);',
+           'ui_rounded_rect(170,96,620,68+n*64,20,COL_ELEVATED);')
+p.write_text(s)
+print("Applied active-theme contextual focus and native rounded actions")
