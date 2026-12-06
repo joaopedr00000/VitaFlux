@@ -142,15 +142,15 @@ static void vf_server_draw(void){
  if(vf_server_current()<0){vf_server_menu=0;return;}
  ui_rect(0,0,SCREEN_W,SCREEN_H,RGBA8(0,0,0,176));
  if(vf_server_menu==3||vf_server_menu==4){
-  int quick=vf_server_menu==3,n=quick?3:2;ui_rounded_rect(170,114,620,68+n*64,14,COL_SIDEBAR);
+  int quick=vf_server_menu==3,n=quick?3:2;ui_rounded_rect(170,114,620,68+n*64,20,COL_SIDEBAR);
   ui_text_bold_clip(192,136,FS_HEADER,COL_TEXT_BRIGHT,quick?vf_server_name:TR("Notification settings","Configurações de notificação"),576);
   for(int i=0;i<n;i++){int y=182+i*64;const char *label=quick?(i==0?vf_server_action(5):i==1?TR("Notification settings","Configurações de notificação"):TR("More options","Mais opções")):vf_server_action(3+i);
-   ui_rounded_rect(182,y,596,58,9,i==vf_server_sel?COL_SELECTED:COL_ELEVATED);pi_draw(i==0?PI_CHECK:i==1?PI_BELL:PI_LIST,210,y+29,26,COL_TEXT_BRIGHT);ui_text_clip(238,y+17,FS_BODY,COL_TEXT_BRIGHT,label,520);}
+   ui_rounded_rect(182,y,596,58,15,i==vf_server_sel?COL_SELECTED:COL_ELEVATED);pi_draw(i==0?PI_CHECK:i==1?PI_BELL:PI_LIST,210,y+29,26,COL_TEXT_BRIGHT);ui_text_clip(238,y+17,FS_BODY,COL_TEXT_BRIGHT,label,520);}
   return;
  }
  if(vf_server_menu==1){
-  ui_rounded_rect(170,30,620,484,14,COL_SIDEBAR);ui_text_bold_clip(192,50,FS_HEADER,COL_TEXT_BRIGHT,vf_server_name,520);pi_draw(PI_X,754,62,26,COL_TEXT_MUTED);
-  for(int k=0;k<7;k++){int i=vf_server_scroll/56+k,y=96+k*56;unsigned col=i==9?COL_RED:COL_TEXT_BRIGHT;ui_rounded_rect(182,y,596,51,9,i==vf_server_sel?COL_SELECTED:COL_ELEVATED);pi_draw(i==5?PI_CHECK:i==3||i==4?PI_BELL:PI_LIST,210,y+25,24,col);ui_text_clip(238,y+13,FS_BODY,col,vf_server_action(i),520);}
+  ui_rounded_rect(170,30,620,484,20,COL_SIDEBAR);ui_text_bold_clip(192,50,FS_HEADER,COL_TEXT_BRIGHT,vf_server_name,520);pi_draw(PI_X,754,62,26,COL_TEXT_MUTED);
+  for(int k=0;k<7;k++){int i=vf_server_scroll/56+k,y=96+k*56;unsigned col=i==9?COL_RED:COL_TEXT_BRIGHT;ui_rounded_rect(182,y,596,51,14,i==vf_server_sel?COL_SELECTED:COL_ELEVATED);pi_draw(i==5?PI_CHECK:i==3||i==4?PI_BELL:PI_LIST,210,y+25,24,col);ui_text_clip(238,y+13,FS_BODY,col,vf_server_action(i),520);}
   return;
  }
  ui_rounded_rect(200,16,560,512,12,COL_SIDEBAR);ui_text_bold_clip(218,28,FS_HEADER,COL_TEXT_BRIGHT,TR("Create server folder","Criar pasta de servidores"),518);
@@ -164,6 +164,6 @@ static void vf_server_draw(void){
   ui_rounded_rect(708,y+8,25,25,5,vf_folder_rows[i].selected?COL_BLURPLE:COL_CHAT);if(vf_folder_rows[i].selected)pi_draw(PI_CHECK,720,y+20,18,COL_WHITE);
  }
  char label[80];snprintf(label,sizeof label,TR("Create folder (%d)","Criar pasta (%d)"),vf_folder_count());
- ui_rounded_rect(212,462,252,48,8,COL_ELEVATED);ui_text_clip(232,476,FS_BODY,COL_TEXT_BRIGHT,TR("Cancel","Cancelar"),220);
- ui_rounded_rect(480,462,268,48,8,COL_BLURPLE);ui_text_clip(495,476,FS_BODY,COL_WHITE,label,240);
+ ui_rounded_rect(212,462,252,48,14,COL_ELEVATED);ui_text_clip(232,476,FS_BODY,COL_TEXT_BRIGHT,TR("Cancel","Cancelar"),220);
+ ui_rounded_rect(480,462,268,48,14,COL_BLURPLE);ui_text_clip(495,476,FS_BODY,COL_WHITE,label,240);
 }
