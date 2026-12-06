@@ -1999,15 +1999,20 @@ p.write_text(s)
 # Keep the registered hit rectangles identical to the drawn controls.
 p=Path("upstream/src/ui/browser.c")
 s=p.read_text()
-gp_replace('setting_button(SA_CUSTOM,cx,364,cw,48,','setting_button(SA_CUSTOM,cx,356,cw,40,')
-gp_replace('int bw=(cw-16)/3;\n        setting_button(SA_SWITCH,cx,432,bw,52,TR("Switch account","Trocar conta"),COL_ELEVATED,COL_TEXT_BRIGHT);\n        setting_button(SA_LOCK,cx+bw+8,432,bw,52,TR("App lock","Senha local"),COL_ELEVATED,COL_TEXT_BRIGHT);\n        setting_button(SA_LOGOUT,cx+2*(bw+8),432,cw-2*(bw+8),52,TR("Log out","Sair da conta"),COL_RED,COL_WHITE);',r'''setting_register(SA_SWITCH,cx,401,cw,60);
+# Settings adapter has changed whitespace/layout across revisions. Match the
+# action ID rather than a brittle literal coordinate string.
+s,n=re.subn(r'(setting_button\(\s*SA_CUSTOM\s*,\s*cx\s*,)\s*\d+\s*,\s*cw\s*,\s*\d+\s*,',r'\g<1>356,cw,40,',s)
+if n!=1: raise SystemExit("custom status layout anchor: "+str(n))
+pattern=r'int\s+bw\s*=\s*\(\s*cw\s*-\s*16\s*\)\s*/\s*3\s*;\s*setting_button\(\s*SA_SWITCH\b[^\n]*;\s*setting_button\(\s*SA_LOCK\b[^\n]*;\s*setting_button\(\s*SA_LOGOUT\b[^\n]*;'
+s,n=re.subn(pattern,r'''setting_register(SA_SWITCH,cx,401,cw,60);
         vf_context_row(cx,401,cw,60,16,1);
         pi_draw(PI_USER_SWITCH,cx+35,431,32,COL_TEXT_BRIGHT);
         ui_text_bold_clip(cx+65,412,FS_BODY,COL_TEXT_BRIGHT,TR("Switch saved account","Trocar conta salva"),cw-116);
         pi_draw(PI_CARET_RIGHT,cx+cw-26,431,22,COL_TEXT_BRIGHT);
         int bw=(cw-8)/2;
         setting_button(SA_LOCK,cx,466,bw,36,TR("App lock","Senha local"),COL_ELEVATED,COL_TEXT_BRIGHT);
-        setting_button(SA_LOGOUT,cx+bw+8,466,cw-bw-8,36,TR("Log out","Sair da conta"),COL_RED,COL_WHITE);''')
+        setting_button(SA_LOGOUT,cx+bw+8,466,cw-bw-8,36,TR("Log out","Sair da conta"),COL_RED,COL_WHITE);''',s)
+if n!=1:raise SystemExit("account action layout anchor: "+str(n))
 for key in ("VF_SA_ACCENT_HEX","VF_SA_ACCENT_PALETTE","VF_SA_ACCENT_SAVE","VF_SA_BANNER"):
     pattern=r'(setting_button\('+key+r',[^\n]*?),492,([^\n]*?),40,'
     s,n=re.subn(pattern,r'\g<1>,507,\g<2>,34,',s)
