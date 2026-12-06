@@ -66,6 +66,8 @@ vf_create_vpk(VitaFlux.vpk ${VF_TITLEID} eboot.bin VERSION "${VF_APP_VERSION}" N
  FILE ${BASE}/assets/cacert.pem data/cacert.pem
  FILE assets/icons/phosphor.bin data/icons/phosphor.bin
  FILE assets/icons/LICENSE data/licenses/Phosphor-Core.txt
+ FILE assets/icons/manifest.json data/icons/manifest.json
+ FILE assets/icons/Fluxer-LICENSE data/licenses/Fluxer-Icons.txt
  FILE assets/generated/sounds/mute.pcm data/sounds/mute.pcm
  FILE assets/generated/sounds/unmute.pcm data/sounds/unmute.pcm
  FILE assets/generated/sounds/message.pcm data/sounds/message.pcm
