@@ -898,7 +898,7 @@ static void vf_call_history_update(const char *cid,const char *mid,int available
  if(at<0)return;if(mid&&vf_id(mid)){cp(vf_call_history[at].cid,24,cid);cp(vf_call_history[at].mid,24,mid);vf_call_history[at].available=available;}else if(!available)memset(&vf_call_history[at],0,sizeof vf_call_history[at]);
 }
 static vf_call_switch vl_switch;
-static unsigned vl_retry_count;static unsigned long long vl_retry_at;
+static unsigned vl_retry_count;static unsigned long long vl_retry_at,vl_leave_guard;
 static void vl_lock(void){sceKernelLockMutex(gw_commands,1,NULL);}
 static void vl_unlock(void){sceKernelUnlockMutex(gw_commands,1);}
 int vf_history_joinable(const char *cid,const char *mid){
@@ -940,11 +940,11 @@ static int vl_start_mode(const char *gid,const char *cid,int outgoing,int p2p){
  if(!vf_id(t.me)){console_logf("[voice] start rejected reason=%d",2);return -1;}
  cp(t.channel,sizeof t.channel,cid);cp(t.guild,sizeof t.guild,gid?gid:"");t.outgoing=outgoing;t.p2p=p2p;
  vl_lock();
- if(p2p&&vl_state!=VL_IDLE){console_logf("[p2p] rejected reason=%d",1);vl_unlock();return -1;}
+ /* Explicit P2P selection may queue behind teardown, never bypass consent. */
  vl_retry_count=0;vl_retry_at=0;
  if(vl_switch.blocked){vl_unlock();console_logf("[voice] switch blocked by cleanup");return -1;}
  if(vl_state!=VL_IDLE&&vl_state!=VL_LEAVING&&vl_state!=VL_FAILED&&!vl_switch.pending&&!strcmp(vl_channel,cid)&&!strcmp(vl_guild,t.guild)){vl_unlock();return 0;}
- if(vl_state!=VL_IDLE||vl_probe_busy||vl_switch.pending){
+ if(vl_state!=VL_IDLE||vl_probe_busy||vl_switch.pending||gw_now()<vl_leave_guard){
   vf_switch_queue(&vl_switch,&t);
   if(vl_state!=VL_IDLE&&vl_state!=VL_LEAVING){vl_state=VL_LEAVING;vl_pending=2;vl_deadline=gw_now()+10000;}
   vf_native_voice_mute(1);vf_native_voice_deafen(1);
@@ -1117,9 +1117,11 @@ static void roster_state(json_t *v,const char *guild,const char *channel){
  if(!json_object_get(v,"channel_id")&&channel)cid=channel;
  if((*gid&&!vf_id(gid))||(*cid&&!vf_id(cid)))return;
  roster_user(json_object_get(v,"member"));
+ int direct=json_is_true(json_object_get(v,"p2p"));
+ if(!json_object_get(v,"p2p")&&*conn&&*cid)for(unsigned i=0;i<gw_roster.count;i++){const vf_voice_entry *e=&gw_roster.entries[i];if(!strcmp(e->uid,uid)&&!strcmp(e->guild,gid)&&!strcmp(e->channel,cid)&&!strcmp(e->conn,conn)){direct=e->p2p;break;}}
  if(*conn&&strcmp(cid,vl_channel)&&!strcmp(gid,vl_guild))vf_roster_update(&lk_roster,uid,gid,"",conn,0,0,0,0);
  vf_roster_update(&gw_roster,uid,gid,cid,conn,json_is_true(json_object_get(v,"self_stream")),json_is_true(json_object_get(v,"self_video")),json_is_true(json_object_get(v,"self_mute"))||json_is_true(json_object_get(v,"mute"))||json_is_true(json_object_get(v,"suppress")),json_is_true(json_object_get(v,"self_deaf"))||json_is_true(json_object_get(v,"deaf")));
- for(unsigned i=0;i<gw_roster.count;i++){vf_voice_entry *e=&gw_roster.entries[i];if(!strcmp(e->uid,uid)&&!strcmp(e->conn,conn)&&!strcmp(e->guild,gid)){e->p2p=json_is_true(json_object_get(v,"p2p"));break;}}
+ for(unsigned i=0;i<gw_roster.count;i++){vf_voice_entry *e=&gw_roster.entries[i];if(!strcmp(e->uid,uid)&&!strcmp(e->conn,conn)&&!strcmp(e->guild,gid)){e->p2p=direct;break;}}
 }
 static void roster_guild(json_t *g){
  const char *gid=str(g,"id");if(!vf_id(gid))return;
@@ -1134,7 +1136,8 @@ static void roster_event(const char *event,json_t *d){
  else if(!strcmp(event,"GUILD_DELETE")){const char *id=str(d,"id");if(vf_id(id))vf_roster_remove_scope(&gw_roster,id,NULL);}
  else if(!strcmp(event,"PASSIVE_UPDATES")){if(vf_id(gid))json_array_foreach(json_object_get(d,"voice_states"),i,v)roster_state(v,gid,NULL);}
  else if(!strcmp(event,"VOICE_STATE_UPDATE"))roster_state(d,NULL,NULL);
- else if((!strcmp(event,"CALL_CREATE")||!strcmp(event,"CALL_UPDATE"))&&vf_id(cid)&&json_is_array(json_object_get(d,"voice_states"))){vf_roster_remove_scope(&gw_roster,"",cid);json_array_foreach(json_object_get(d,"voice_states"),i,v)roster_state(v,"",cid);}
+ else if((!strcmp(event,"CALL_CREATE")||!strcmp(event,"CALL_UPDATE"))&&vf_id(cid)&&json_is_array(json_object_get(d,"voice_states"))){json_t *states=json_object_get(d,"voice_states");json_array_foreach(states,i,v)roster_state(v,"",cid);
+  for(unsigned k=0;k<gw_roster.count;){vf_voice_entry *e=&gw_roster.entries[k];if(*e->guild||strcmp(e->channel,cid)){k++;continue;}int present=0;size_t z;json_t *entry;json_array_foreach(states,z,entry){if(!strcmp(e->uid,str(entry,"user_id"))&&!strcmp(e->conn,str(entry,"connection_id"))){present=1;break;}}if(present)k++;else gw_roster.entries[k]=gw_roster.entries[--gw_roster.count];}}
  else if(!strcmp(event,"CALL_DELETE")&&vf_id(cid))vf_roster_remove_scope(&gw_roster,"",cid);
  else if(!strcmp(event,"CHANNEL_DELETE")){const char *id=str(d,"id");if(vf_id(id))vf_roster_remove_scope(&gw_roster,NULL,id);}
 }
@@ -1193,7 +1196,7 @@ static void vl_native_participant(void *arg,const char *uid,const char *conn,int
  vl_probe_job *job=arg;vl_lock();
  if(vl_epoch==job->epoch&&(vl_state==VL_PROBE||vl_state==VL_SIGNAL_OK)&&vf_id(uid)){
   vf_roster_update(&lk_roster,uid,vl_guild,active?vl_channel:"",conn,0,0,muted,0);
-  if(!active){for(unsigned i=0;i<gw_roster.count;i++){vf_voice_entry *e=&gw_roster.entries[i];if(!strcmp(e->uid,uid)&&!strcmp(e->guild,vl_guild)&&!strcmp(e->channel,vl_channel)&&!strcmp(e->conn,conn)){vf_roster_update(&gw_roster,uid,vl_guild,"",conn,0,0,0,0);break;}}}
+  /* LiveKit disconnect events are transport-specific, not authoritative Gateway membership. */
   vl_observe_remote();
   console_logf("[voice] roster gateway=%u livekit=%u",gw_roster.count,lk_roster.count);
  }
@@ -1201,14 +1204,25 @@ static void vl_native_participant(void *arg,const char *uid,const char *conn,int
 }
 static void *vl_mesh_worker(void *arg){
  vl_probe_job *j=arg;char self[129]="",peer[129]="",uid[24]="";int result=-3;
- unsigned long long limit=gw_now()+65000;
+ unsigned long long limit=gw_now()+65000;int waiting_again=0;char expected_uid[24]="";
  while(gw_now()<limit){
   vl_lock();int alive=vl_epoch==j->epoch&&vl_p2p&&vl_mesh_granted&&vl_state==VL_PROBE;
   int count=alive?vl_mesh_member(peer,uid):-1;
+  if(count==1&&*expected_uid&&strcmp(expected_uid,uid))count=-1;
   if(count==1){cp(self,129,vl_conn);cp(vl_mesh_peer,129,peer);cp(vl_mesh_uid,24,uid);}
   vl_unlock();if(!alive)break; /* peer may still be accepting explicit consent */
   if(count<0){sceKernelDelayThread(100000);continue;}
-  if(count==1){console_logf("[p2p] peer consent confirmed");vf_mesh_io io={.opaque=j,.alive=vl_mesh_alive,.ready=vl_native_ready,.send=vl_mesh_send,.recv=vl_mesh_recv};result=vf_native_mesh_run(&io,self,peer,uid,j->ice);break;}
+  if(count==1){console_logf("[p2p] peer consent confirmed");vf_mesh_io io={.opaque=j,.alive=vl_mesh_alive,.ready=vl_native_ready,.send=vl_mesh_send,.recv=vl_mesh_recv};result=vf_native_mesh_run(&io,self,peer,uid,j->ice);
+   /* If the authenticated remote connection disappears, stop all media
+      first, but retain our own grant briefly to allow that same peer back.
+      Explicit leave, revoked grant, changed epoch or call deletion win. */
+   vl_lock();char np[129]="",nu[24]="";int nr=vl_mesh_member(np,nu);
+   int wait=!waiting_again&&(result==0||result==-8||result==-4)&&vl_epoch==j->epoch&&vl_p2p&&vl_mesh_granted&&(vl_state==VL_PROBE||vl_state==VL_SIGNAL_OK)&&(nr==0||(nr==1&&!strcmp(uid,nu)&&strcmp(peer,np)));
+   if(wait){waiting_again=1;cp(expected_uid,24,uid);
+    for(unsigned i=0;i<vl_mesh_ni;i++)json_decref(vl_mesh_in[i]);for(unsigned i=0;i<vl_mesh_no;i++)json_decref(vl_mesh_out[i]);
+    vl_mesh_ni=vl_mesh_no=0;vl_mesh_peer[0]=vl_mesh_uid[0]=0;vl_state=VL_PROBE;vl_clock=0;limit=gw_now()+30000;vl_deadline=limit+45000;result=-3;
+    console_logf("[p2p] waiting for same peer rejoin");}
+   vl_unlock();if(wait)continue;break;}
   sceKernelDelayThread(50000);
  }
  vl_lock();vl_probe_busy=0;
@@ -1235,7 +1249,7 @@ static void *vl_probe_worker(void *arg){
  vl_lock();vl_probe_busy=0;
  if(result==-9){vf_switch_cleanup_failed(&vl_switch);console_logf("[voice] switch blocked by cleanup");}
  if(vl_epoch==job->epoch&&(vl_state==VL_PROBE||vl_state==VL_SIGNAL_OK)){
-  if((result==-3||result==-4||result==-5||result==-8||result==-10)&&!vl_switch.pending&&!vl_switch.blocked&&vl_retry_count<3){
+  if((result==-3||result==-4||result==-5||result==-7||result==-8||result==-10)&&!vl_switch.pending&&!vl_switch.blocked&&vl_retry_count<3){
    vf_call_target target={0};cp(target.channel,24,vl_channel);cp(target.guild,24,vl_guild);cp(target.me,24,vl_me);target.outgoing=0;
    if(vf_switch_queue(&vl_switch,&target)){vl_retry_at=gw_now()+(2000ull<<vl_retry_count++);vl_state=VL_LEAVING;vl_pending=2;vl_deadline=gw_now()+10000;console_logf("[voice] reconnect queued attempt=%u",vl_retry_count);}
   }else{vl_state=VL_FAILED;vl_deadline=gw_now()+5000;}
@@ -1324,7 +1338,7 @@ static int vf_voice_drain(ws_client *w){
  vf_video_stream_audio_user(watch_uid);
  vl_lock();
  vf_call_target next={0};
- if(vf_switch_take(&vl_switch,vl_state==VL_IDLE,!vl_is_ready()||vl_probe_busy||gw_now()<vl_retry_at,&next)){vl_begin(&next);console_logf("[voice] switch starting outgoing=%d",next.outgoing);}
+ if(vf_switch_take(&vl_switch,vl_state==VL_IDLE,!vl_is_ready()||vl_probe_busy||gw_now()<vl_retry_at||gw_now()<vl_leave_guard,&next)){vl_begin(&next);console_logf("[voice] switch starting outgoing=%d",next.outgoing);}
  if(vl_state!=VL_IDLE&&gw_now()>=vl_deadline){if(vl_state==VL_JOINING||vl_state==VL_PROBE)console_logf("[voice] lab timeout");vl_pending=2;vl_state=VL_LEAVING;}
  if(vl_state==VL_SIGNAL_OK&&vf_native_voice_ready()){m=vf_native_voice_muted();d=vf_native_voice_deafened();v=vf_video_camera_active();if(*watch_uid){unsigned matches=0;for(unsigned i=0;i<gw_roster.count;i++){const vf_voice_entry *e=&gw_roster.entries[i];if(!strcmp(e->uid,watch_uid)&&!strcmp(e->channel,vl_channel)&&!strcmp(e->guild,vl_guild)&&e->streaming&&vf_preview_conn(e->conn)){snprintf(watch,sizeof watch,"%s:%s:%s",*vl_guild?vl_guild:"dm",vl_channel,e->conn);matches++;}}if(matches!=1)watch[0]=0;}
  flags=vl_flags_dirty||m!=vl_last_mute||d!=vl_last_deaf||v!=vl_last_video||strcmp(watch,vl_last_watch);cp(vl_last_watch,sizeof vl_last_watch,watch);vl_flags_dirty=0;vl_last_mute=m;vl_last_deaf=d;vl_last_video=v;}
@@ -1350,7 +1364,7 @@ static int vf_voice_drain(ws_client *w){
   json_t *d=json_pack("{s:o,s:n,s:b,s:b}","guild_id",*conn&&*gid?json_string(gid):json_null(),"channel_id","self_mute",1,"self_deaf",1);
   if(d&&*conn)json_object_set_new(d,"connection_id",json_string(conn));
   int rc=ws_json(w,json_pack("{s:i,s:o}","op",4,"d",d));console_logf("[voice] leave command rc=%d",rc);
-  vl_lock();int stop=!*gid&&vl_ring_sent&&!vl_ring_answered&&vl_epoch==epoch;if(vl_epoch==epoch){if(rc<0)vf_switch_cancel(&vl_switch);vl_reset();}vl_unlock();
+  vl_lock();int stop=!*gid&&vl_ring_sent&&!vl_ring_answered&&vl_epoch==epoch;if(vl_epoch==epoch){if(rc<0)vf_switch_cancel(&vl_switch);vl_leave_guard=gw_now()+750;vl_reset();}vl_unlock();
   if(stop){int h=vl_ring(cid,1,0);if(h==404)console_logf("[voice] ring already ended");else console_logf("[voice] stop ring HTTP=%d",h);}return rc;
  }
  return 0;

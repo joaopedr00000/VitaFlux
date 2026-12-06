@@ -222,7 +222,7 @@ static void mesh_fail(call *c,int stage,int rc){
  if(c->mesh){int zero=0;if(__atomic_compare_exchange_n(&c->mesh_failure,&zero,stage,0,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE))console_logf("[p2p] failure stage=%d rc=%d",stage,rc);}
  SAVE(&c->overflow,1);
 }
-static int mesh_speaker_open(call *c){
+static int voice_speaker_open(call *c){
  int last=-1;
  for(int attempt=0;attempt<4&&!LOAD(&c->stop);attempt++){
   for(int type=0;type<2&&!LOAD(&c->stop);type++){
@@ -231,7 +231,17 @@ static int mesh_speaker_open(call *c){
    int len=sceAudioOutGetConfig(port,SCE_AUDIO_OUT_CONFIG_TYPE_LEN),rate=sceAudioOutGetConfig(port,SCE_AUDIO_OUT_CONFIG_TYPE_FREQ);
    console_logf("[p2p] speaker config type=%d len=%d rate=%d",type,len,rate);
    if(len==FRAME&&rate==48000)return port;
-   last=len<0?len:rate<0?rate:-1;sceAudioOutReleasePort(port);
+   /* Some Vita configurations return zero for both getters despite a valid
+      port. Explicitly configure our exact buffer contract before using it.
+      Never accept a positive incompatible size/rate or negative SDK result. */
+   if(len==0&&rate==0){
+    int set=sceAudioOutSetConfig(port,FRAME,48000,SCE_AUDIO_OUT_MODE_MONO);
+    int l=sceAudioOutGetConfig(port,SCE_AUDIO_OUT_CONFIG_TYPE_LEN),r=sceAudioOutGetConfig(port,SCE_AUDIO_OUT_CONFIG_TYPE_FREQ);
+    console_logf("[rtc] speaker reconfig rc=%d len=%d rate=%d",set,l,r);
+    if(set>=0&&((l==FRAME&&r==48000)||(l==0&&r==0)))return port;
+    last=set<0?set:-1;
+   }else last=len<0?len:rate<0?rate:-1;
+   sceAudioOutReleasePort(port);
   }
   if(attempt<3)sceKernelDelayThread(100000);
  }
@@ -240,10 +250,8 @@ static int mesh_speaker_open(call *c){
 }
 static int rx_worker(SceSize n,void *arg){
  (void)n;call *c=*(call**)arg;
- int port=c->mesh?mesh_speaker_open(c):sceAudioOutOpenPort(SCE_AUDIO_OUT_PORT_TYPE_MAIN,FRAME,48000,SCE_AUDIO_OUT_MODE_MONO);
- if(!c->mesh&&port<0)port=sceAudioOutOpenPort(SCE_AUDIO_OUT_PORT_TYPE_BGM,FRAME,48000,SCE_AUDIO_OUT_MODE_MONO);
+ int port=voice_speaker_open(c);
  if(port<0){console_logf("[rtc] speaker open=%d",port);if(!LOAD(&c->stop))SAVE(&c->overflow,1);return 0;}
- if(!c->mesh&&(sceAudioOutGetConfig(port,SCE_AUDIO_OUT_CONFIG_TYPE_LEN)!=FRAME||sceAudioOutGetConfig(port,SCE_AUDIO_OUT_CONFIG_TYPE_FREQ)!=48000)){sceAudioOutReleasePort(port);SAVE(&c->overflow,1);return 0;}
  console_logf("[rtc] speaker open=%d",port);SAVE(&c->rx_port,1);
  int16_t pcm[2][FRAME] __attribute__((aligned(64)));int index=0;
  int16_t frame[FRAME];int32_t mix[FRAME],stream_mix[FRAME];
@@ -629,6 +637,7 @@ int vf_native_voice_run(ws_client *w,int (*alive)(void *),void (*ready)(void *),
   sceKernelDelayThread(10000);
  }
  if(!alive(opaque))result=0;
+ else if(LOAD(&c->overflow)&&result==-2)result=-7;
  SAVE(&media_ready,0);SAVE(&signal_rtt,-1);SAVE(&muted,1);SAVE(&deafened,1);SAVE(&c->stop,1);
  vf_video_end();stop_thread(c->tx);stop_thread(c->rx);
  /* End the server session before waiting on local teardown. */
