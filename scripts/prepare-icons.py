@@ -36,6 +36,37 @@ for key in set(required)-catalog.keys():
     local=Path('upstream/third_party/phosphor')/(key.lower().replace('_','-')+'.svg')
     if local.is_file():
         catalog[key]=local.read_text().replace('currentColor','#ffffff').encode('utf-8')
+# Import exact static channel glyphs from the pinned official client. Do not
+# evaluate JSX or silently flatten masks/brand art. Keep complex variants in
+# the fetched source for future native porting.
+official=Path(sys.argv[2]) if len(sys.argv)>2 else None
+official_count=0
+if official:
+    folder=official/"fluxer_app/src/features/ui/components/icons"
+    static_names=("TextChannel","VoiceChannel","ForumChannel","AnnouncementChannel","LockedVoiceChannel")
+    attrmap={"fillRule":"fill-rule","clipRule":"clip-rule","strokeLinecap":"stroke-linecap","strokeLinejoin":"stroke-linejoin","strokeWidth":"stroke-width"}
+    for name in static_names:
+        source=(folder/(name+"Icon.tsx")).read_text()
+        view=re.search(r'viewBox="([^"]+)"',source)
+        paths=re.findall(r'<path\b(.*?)/>',source,re.S)
+        if not view or not paths: raise SystemExit("Official glyph structure changed: "+name)
+        svg=ET.Element("svg",{"xmlns":"http://www.w3.org/2000/svg","viewBox":view.group(1),"width":"256","height":"256"})
+        for path in paths:
+            attrs={}
+            for key,value in re.findall(r'(\w+)="([^"]*)"',path):
+                if key in ("fill","stroke","d","fillRule","clipRule","strokeLinecap","strokeLinejoin"):
+                    attrs[attrmap.get(key,key)]=value.replace("currentColor","#ffffff")
+            for key,value in re.findall(r'(\w+)=\{(\d+(?:\.\d+)?)\}',path):
+                if key=="strokeWidth": attrs[attrmap[key]]=value
+            if "d" not in attrs: raise SystemExit("Missing path: "+name)
+            ET.SubElement(svg,"path",attrs)
+        key="FLUXER_"+re.sub(r"(?<!^)(?=[A-Z])","_",name).upper()
+        catalog[key]=ET.tostring(svg,encoding="utf-8")
+        official_count+=1
+    shutil.copyfile(official/"LICENSE",out/"Fluxer-LICENSE")
+else:
+    raise SystemExit("Pinned official icon source is required")
+
 missing=set(required)-catalog.keys()
 if missing: raise SystemExit("Missing required icons: "+str(missing))
 # Keep the old public names and make all other variants available to C code.
@@ -69,6 +100,6 @@ if not lic: raise SystemExit("Missing upstream license")
 shutil.copyfile(lic,out/"LICENSE")
 print(f"Packed {core_count} official SVG variants plus {len(keys)-core_count} extensions, {offset} bytes.")
 
-manifest={"core_version":"2.1.1","official_react_version":"2.1.10","weights":counts,"core_count":core_count,"extensions":len(keys)-core_count,"native_ids":sorted(used),"sha256":hashlib.sha256((out/"phosphor.bin").read_bytes()).hexdigest(),"bytes":offset}
+manifest={"core_version":"2.1.1","official_react_version":"2.1.10","weights":counts,"core_count":core_count,"extensions":len(keys)-core_count,"official_static_glyphs":official_count,"fluxer_source_revision":"6ec0610baa92b698106f707daf86a151dd2d6239","native_ids":sorted(used),"sha256":hashlib.sha256((out/"phosphor.bin").read_bytes()).hexdigest(),"bytes":offset}
 (out/"manifest.json").write_text(json.dumps(manifest,indent=2)+"\n")
 print("Native referenced IDs:",len(used))
