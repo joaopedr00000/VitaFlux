@@ -1928,19 +1928,23 @@ gp_replace('ui_rounded_rect(x+12,ry,w-24,49,14,i==s_menu_sel?COL_SELECTED:COL_SI
            'vf_context_row(x+12,ry,w-24,49,14,i==s_menu_sel);')
 gp_replace('pi_draw(s_menu_acts[i]==ACT_REACT?PI_SMILEY:s_menu_acts[i]==ACT_REPLY?PI_CHAT_CIRCLE:s_menu_acts[i]==ACT_PIN?PI_PUSH_PIN:PI_LIST,x+38,ry+25,24,col);',r'''phosphor_icon icon=PI_LIST;
             switch(s_menu_acts[i]){
-                case ACT_DOWNLOAD:icon=PI_DOWNLOAD;break;
+                case ACT_DOWNLOAD:icon=PI_DOWNLOAD_SIMPLE;break;
                 case ACT_REACT:icon=PI_SMILEY;break;
                 case ACT_REPLY:icon=PI_ARROW_BEND_UP_LEFT;break;
-                case ACT_THREAD:icon=PI_HASH;break;
-                case ACT_FORWARD:icon=PI_SHARE_FAT;break;
+                case ACT_THREAD:icon=PI_FLUXER_FORUM_CHANNEL;break;
+                case ACT_FORWARD:icon=PI_ARROW_BEND_UP_RIGHT;break;
                 case ACT_PIN:icon=PI_PUSH_PIN;break;
-                case ACT_COPY:case ACT_COPYLINK:icon=PI_COPY;break;
+                case ACT_COPY:icon=PI_CLIPBOARD_TEXT;break;
+                case ACT_COPYLINK:icon=PI_LINK;break;
                 case ACT_EDIT:icon=PI_PENCIL_SIMPLE;break;
                 case ACT_DELETE:icon=PI_TRASH;break;
-                case ACT_SAVE:case ACT_UNSAVE:case ACT_BOOKMARK_CHECK:icon=PI_STAR;break;
-                case ACT_REPORT:icon=PI_WARNING_CIRCLE;break;
+                case ACT_SAVE:icon=PI_BOOKMARK_SIMPLE;break;
+                case ACT_UNSAVE:icon=PI_BOOKMARK_SIMPLE_FILL;break;
+                case ACT_BOOKMARK_CHECK:icon=PI_ARROWS_CLOCKWISE;break;
+                case ACT_REPORT:icon=PI_FLAG;break;
                 case ACT_AUDIO:icon=PI_SPEAKER_HIGH;break;
                 case ACT_JOIN_HISTORY:icon=PI_PHONE;break;
+                case ACT_PUBLISH:icon=PI_FLUXER_ANNOUNCEMENT_CHANNEL;break;
                 default:break;
             }
             pi_draw(icon,x+38,ry+25,26,col);''')
@@ -1956,7 +1960,7 @@ gp_replace('ui_rounded_rect(182,y,596,58,15,i==vf_server_sel?COL_SELECTED:COL_EL
 gp_replace('ui_rounded_rect(182,y,596,51,14,i==vf_server_sel?COL_SELECTED:COL_ELEVATED);',
            'vf_context_row(182,y,596,51,14,i==vf_server_sel);')
 gp_replace('pi_draw(i==5?PI_CHECK:i==3||i==4?PI_BELL:PI_LIST,210,y+25,24,col);',
-           'const phosphor_icon icons[]={PI_FOLDER_OPEN,PI_PENCIL_SIMPLE,PI_FOLDER_OPEN,PI_SPEAKER_SLASH,PI_BELL,PI_CHECK,PI_SIGN_OUT,PI_COPY,PI_DOWNLOAD,PI_WARNING_CIRCLE};pi_draw(icons[i],210,y+25,26,col);')
+           'const phosphor_icon icons[]={PI_FOLDER_PLUS,PI_PENCIL_SIMPLE,PI_FOLDER_MINUS,PI_BELL_SLASH,PI_BELL,PI_CHECK,PI_SIGN_OUT,PI_SNOWFLAKE,PI_DOWNLOAD_SIMPLE,PI_FLAG};pi_draw(icons[i],210,y+25,26,col);')
 gp_replace('ui_rounded_rect(212,y,536,40,6,i==vf_folder_sel?COL_SELECTED:COL_ELEVATED);',
            'vf_context_row(212,y,536,40,12,i==vf_folder_sel);')
 # Voice preview: large connect surface and three rounded controls, same actions.
@@ -1977,3 +1981,14 @@ gp_replace('ui_rounded_rect(170,96,620,68+n*64,20,COL_SIDEBAR);',
            'ui_rounded_rect(170,96,620,68+n*64,20,COL_ELEVATED);')
 p.write_text(s)
 print("Applied active-theme contextual focus and native rounded actions")
+
+
+# Official channel glyphs and distinct contextual action icons.
+p=Path("upstream/src/ui/browser.c")
+s=p.read_text()
+s=s.replace("ty==CH_FORUM?PI_CHAT_TEARDROP_TEXT:ty==CH_VOICE?(vf_visual_locked(row->ch->id)?PI_LOCK_KEY:PI_SPEAKER_HIGH):ty==CH_ANNOUNCE?PI_MEGAPHONE:PI_HASH","ty==CH_FORUM?PI_FLUXER_FORUM_CHANNEL:ty==CH_VOICE?(vf_visual_locked(row->ch->id)?PI_FLUXER_LOCKED_VOICE_CHANNEL:PI_FLUXER_VOICE_CHANNEL):ty==CH_ANNOUNCE?PI_FLUXER_ANNOUNCEMENT_CHANNEL:PI_FLUXER_TEXT_CHANNEL")
+s=s.replace("c->type==CH_FORUM?PI_CHAT_TEARDROP_TEXT:c->type==CH_VOICE?PI_SPEAKER_HIGH:c->type==CH_ANNOUNCE?PI_MEGAPHONE:PI_HASH","c->type==CH_FORUM?PI_FLUXER_FORUM_CHANNEL:c->type==CH_VOICE?PI_FLUXER_VOICE_CHANNEL:c->type==CH_ANNOUNCE?PI_FLUXER_ANNOUNCEMENT_CHANNEL:PI_FLUXER_TEXT_CHANNEL")
+s=s.replace("vf_visual_locked(row->ch->id)?PI_LOCK_KEY:PI_SPEAKER_HIGH","vf_visual_locked(row->ch->id)?PI_FLUXER_LOCKED_VOICE_CHANNEL:PI_FLUXER_VOICE_CHANNEL")
+gp_replace("pi_draw(i==0?PI_CHAT_CIRCLE:PI_LIST,210,y+29,26,COL_TEXT_BRIGHT);","pi_draw(vf_side_is_friend?(i==0?PI_USER_CIRCLE:PI_SNOWFLAKE):(i==0?PI_CHAT_CIRCLE:i==1?PI_LINK:i==2?PI_SNOWFLAKE:PI_USER_CIRCLE),210,y+29,26,COL_TEXT_BRIGHT);")
+gp_replace("pi_draw(i==0?PI_CHECK:i==1?PI_BELL:PI_LIST,210,y+29,26,COL_TEXT_BRIGHT);","pi_draw(quick?(i==0?PI_CHECK:i==1?PI_BELL:PI_DOTS_THREE):(i==0?PI_BELL_SLASH:PI_BELL),210,y+29,26,COL_TEXT_BRIGHT);")
+p.write_text(s)
