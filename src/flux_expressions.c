@@ -47,19 +47,19 @@ void vf_expression_modal(const char *cid,const char *gid){
   imagecache_pump();imagecache_frame_begin();
   vita2d_start_drawing();vita2d_clear_screen();ui_rect(0,0,960,544,COL_CHAT);
   ui_text_bold(24,10,FS_TITLE,COL_TEXT_BRIGHT,stickers?TR("Server stickers","Stickers do servidor"):TR("GIFs - trending / search","GIFs - populares / busca"));
-  if(preview&&n>0){vf_expression *e=&items[sel];ui_text_clip(24,48,FS_SMALL,COL_TEXT_MUTED,e->title,912);ui_rounded_rect(180,80,600,380,12,COL_ELEVATED);
+  if(preview&&n>0){vf_expression *e=&items[sel];ui_text_clip(24,48,FS_SMALL,COL_TEXT_MUTED,e->title,912);ui_rounded_rect(180,80,600,380,20,COL_ELEVATED);
    vita2d_texture *t=e->preview[0]?imagecache_get_anim(e->preview,sceKernelGetProcessTimeWide()/1000ull):NULL;fit(t,190,90,580,340);
    if(!t)ui_text_clip(200,260,FS_BODY,COL_TEXT_MUTED,e->preview[0]?TR("Loading preview...","Carregando prévia..."):TR("Preview unavailable","Prévia indisponível"),550);
    ui_text_clip(200,432,FS_TINY,COL_TEXT_MUTED,status?TR("Send failed - try again","Falha ao enviar - tente novamente"):e->provider,550);
   }else{
    char page[64];snprintf(page,sizeof page,"L  %d/%d  R",offset/PAGE+1,n>0?(n+PAGE-1)/PAGE:1);ui_text_clip(820,48,FS_SMALL,COL_TEXT_MUTED,page,130);
    ui_text_clip(24,48,FS_SMALL,COL_TEXT_MUTED,n<0?TR("Unavailable","Indisponível"):n==0?TR("No results","Nenhum resultado"):TR("Select to preview","Selecione para visualizar"),760);
-   for(int k=0;k<PAGE&&offset+k<n;k++){int i=offset+k,x=10+(k%COLS)*188,y=80+(k/COLS)*128;vf_expression *e=&items[i];ui_rounded_rect(x,y,180,122,8,i==sel?COL_BLURPLE:COL_ELEVATED);
+   for(int k=0;k<PAGE&&offset+k<n;k++){int i=offset+k,x=10+(k%COLS)*188,y=80+(k/COLS)*128;vf_expression *e=&items[i];ui_rounded_rect(x,y,180,122,14,i==sel?COL_BLURPLE:COL_ELEVATED);
     vita2d_texture *t=e->preview[0]?imagecache_get(e->preview):NULL;fit(t,x+5,y+5,170,88);if(!t)ui_text_clip(x+8,y+35,FS_SMALL,COL_TEXT_MUTED,e->preview[0]?"...":TR("No preview","Sem prévia"),160);
     ui_text_clip(x+8,y+95,FS_TINY,COL_TEXT_BRIGHT,e->title,164);}
   }
   const char *labels[]={TR("GIF / Sticker","GIF / Sticker"),TR("Search","Buscar"),preview?TR("Send","Enviar"):TR("Preview","Visualizar"),preview?TR("Back","Voltar"):TR("Close","Fechar")};
-  for(int i=0;i<4;i++){ui_rounded_rect(i*240+4,476,232,56,8,i==2?COL_BLURPLE:COL_ELEVATED);ui_text_clip(i*240+12,492,FS_BODY,COL_TEXT_BRIGHT,labels[i],216);}
+  for(int i=0;i<4;i++){ui_rounded_rect(i*240+4,476,232,56,16,i==2?COL_BLURPLE:COL_ELEVATED);ui_text_clip(i*240+12,492,FS_BODY,COL_TEXT_BRIGHT,labels[i],216);}
   vita2d_end_drawing();vita2d_swap_buffers();sceDisplayWaitVblankStart();
  }
  free(items);
