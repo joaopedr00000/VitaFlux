@@ -1828,3 +1828,72 @@ gp_replace('    ui_prime_glyphs();  // one-time; inside the draw frame (safe on 
 gp_replace('bool browser_wants_redraw(void)\n{','bool browser_wants_redraw(void)\n{\n    if(s_lightbox_open)return true;')
 p.write_text(s)
 print("Focused animation viewer installed (48 frames maximum, 4 MiB aligned texture budget)")
+
+
+# Low-cost native interaction polish: geometry and hit boxes stay unchanged.
+p=Path("upstream/src/ui/browser.c")
+s=p.read_text()
+gp_replace('static int  s_msg_scroll = 0;',r'''static int  s_msg_scroll = 0;
+static float vf_scroll_v,vf_scroll_frac;
+static long long vf_scroll_drag_at,vf_scroll_at;
+static char vf_scroll_cid[24];
+void browser_scroll_cancel(void){vf_scroll_v=0;vf_scroll_frac=0;vf_scroll_drag_at=0;vf_scroll_at=0;}
+void browser_scroll_release(void){
+    long long now=now_ms();
+    if(!vf_scroll_drag_at||now-vf_scroll_drag_at>150){browser_scroll_cancel();return;}
+    vf_scroll_at=now;
+}''')
+gp_replace('s_msg_scroll -= (dy*3)/2;  // faster direct scrolling, no artificial frame delay',r'''/* Direct finger tracking; momentum only begins after physical release. */
+        s_msg_scroll -= dy;
+        long long t=now_ms(),dt=vf_scroll_drag_at?t-vf_scroll_drag_at:16;
+        if(dt<8)dt=8;if(dt>120)dt=120;
+        float v=-(float)dy/(float)dt;if(v>2.0f)v=2.0f;if(v< -2.0f)v=-2.0f;
+        vf_scroll_v=vf_scroll_drag_at?vf_scroll_v*0.35f+v*0.65f:v;
+        vf_scroll_drag_at=t;vf_scroll_at=0;
+        snprintf(vf_scroll_cid,sizeof vf_scroll_cid,"%s",s_open_ch.id);''')
+gp_replace('void browser_input(unsigned pressed, unsigned held, int ly)\n{','void browser_input(unsigned pressed, unsigned held, int ly)\n{\n    if(pressed||ly>40||ly< -40)browser_scroll_cancel();')
+gp_replace('    if(s_lightbox_open)return true;','    if(s_lightbox_open||vf_scroll_at)return true;')
+gp_replace('    ui_prime_glyphs();  // one-time; inside the draw frame (safe on Vita3K)',r'''    ui_prime_glyphs();  // one-time; inside the draw frame (safe on Vita3K)
+    if(vf_scroll_at){
+        if(g_settings.low_battery||!s_have_open||strcmp(vf_scroll_cid,s_open_ch.id)||s_menu||vf_side_context||vf_server_menu||vf_social_mode||s_inbox_mode||s_settings_open||s_friends_open||s_discover_open||s_lightbox_open||s_prof_open||s_compose_active||s_attach_open||s_search_open||s_confirm_open||s_forward_open||s_mention_open||s_pins_open||s_forum_view){browser_scroll_cancel();}
+        else{
+            long long t=now_ms(),dt=t-vf_scroll_at;vf_scroll_at=t;
+            if(dt>50)dt=50;if(dt<0)dt=0;
+            vf_scroll_frac+=vf_scroll_v*(float)dt;
+            int pixels=(int)vf_scroll_frac;vf_scroll_frac-=pixels;s_msg_scroll+=pixels;
+            if(s_msg_scroll<0){s_msg_scroll=0;browser_scroll_cancel();}
+            else{float decay=1.0f-(float)dt/180.0f;if(decay<0)decay=0;vf_scroll_v*=decay;
+                if(vf_scroll_v<0.045f&&vf_scroll_v> -0.045f)browser_scroll_cancel();
+                s_want_bottom=false;s_want_unread=false;}
+        }
+    }''')
+# Deliberately animate opacity, not hitbox positions. No extra render targets.
+a=s.index('static void draw_action_menu(void)')
+s=s[:a]+r'''static long long vf_context_fade_at;
+static int vf_context_fade_kind;
+static unsigned vf_context_dim(int kind,int alpha){
+    long long t=now_ms();
+    if(kind!=vf_context_fade_kind){vf_context_fade_kind=kind;vf_context_fade_at=t;}
+    if(!kind)return 0;
+    long long elapsed=t-vf_context_fade_at;
+    if(g_settings.low_battery||elapsed>=120)return RGBA8(0,0,0,alpha);
+    if(elapsed<0)elapsed=0;
+    return RGBA8(0,0,0,(int)(alpha*(60+elapsed/3)/100));
+}
+'''+s[a:]
+# Track closed state even when the draw function is not reached.
+gp_replace('    draw_action_menu();','    if(!s_menu)vf_context_dim(0,0);\n    draw_action_menu();')
+# Target the action menu backdrop only.
+a=s.index('static void draw_action_menu(void)')
+b=s.index('static void draw_profile_popout',a)
+part=s[a:b]
+old='RGBA8(0, 0, 0, 0x80)'
+if part.count(old)!=1:raise SystemExit('message backdrop anchor')
+part=part.replace(old,'vf_context_dim(1,160)')
+s=s[:a]+part+s[b:]
+# Bigger corner radii on actions and composer, without changing bounds.
+for old,new in [('w-24,49,9,i==s_menu_sel','w-24,49,14,i==s_menu_sel'),('620,68+n*64,14,COL_SIDEBAR','620,68+n*64,20,COL_SIDEBAR'),('596,58,9,i==vf_side_sel','596,58,15,i==vf_side_sel'),('right-left,h,12,COL_ELEVATED','right-left,h,17,COL_ELEVATED'),('slot-8,h-6,9,COL_BLURPLE','slot-8,h-6,14,COL_BLURPLE'),('600,64,10,vf_voice_preview_sel','600,64,16,vf_voice_preview_sel')]:
+    gp_replace(old,new)
+p.write_text(s)
+p=Path("upstream/src/ui/browser.h")
+p.write_text(p.read_text()+'\nvoid browser_scroll_cancel(void);\nvoid browser_scroll_release(void);\n')
