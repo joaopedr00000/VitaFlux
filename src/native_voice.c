@@ -30,7 +30,7 @@
 #define SAVE(p,v) __atomic_store_n((p),(v),__ATOMIC_RELEASE)
 typedef struct {int field,target;uint32_t sdp_id;char *sdp;char mid[80],cand[512];} event;
 typedef struct {uint16_t seq;uint32_t ts;unsigned n,samples;unsigned char data[PACKET_MAX];} packet;
-typedef struct {int id,pt,red_pt;unsigned count;int started;uint16_t next;uint32_t next_ts;unsigned losses,last_samples,observed;packet q[QMAX];vf_voice_pcm pcm;OpusDecoder *dec;unsigned activity;char remote_sid[128],uid[24];int source;} speaker;
+typedef struct {int id,pt,red_pt;unsigned count;int started;uint16_t next;uint32_t next_ts;unsigned losses,last_samples,observed;packet q[QMAX];vf_voice_pcm pcm;OpusDecoder *dec;unsigned activity;char remote_sid[128],uid[24];int source;unsigned retired,last_inbound;} speaker;
 typedef struct {
  SceUID mux,tx,rx;
  int pc[2],track,st[2],described[2],remote[2],offer_seen,stop,overflow;uint32_t answer_id;
@@ -128,10 +128,11 @@ static void on_rtp(int id,const char *message,int n,void *ptr){
  call *c=ptr;if(!c||n<=0||LOAD(&c->stop)||!lock(c))return;
  for(unsigned i=0;i<c->nsp;i++){
   speaker *s=&c->sp[i];if(s->id!=id)continue;
+  if(!c->mesh&&s->retired)break;
   /* Do not decode an unrequested mesh screenshare audio track. Some peers
    * send audio on both negotiated sections even with no active share. */
   if(c->mesh&&s->source==4&&!c->stream_uid[0])break;
-  __atomic_add_fetch(&c->rtp_in,1,__ATOMIC_RELAXED);
+  __atomic_add_fetch(&c->rtp_in,1,__ATOMIC_RELAXED);s->last_inbound=(unsigned)now();
   vf_span b;uint16_t seq;uint32_t ts;
   const unsigned char *raw=(const unsigned char*)message;int pt=n>=2?raw[1]&127:-1;
   if(!s->observed++){console_logf("[rtc] first RTP size=%d version=%d pt=%d opus=%d red=%d",n,n>0?raw[0]>>6:-1,pt,s->pt,s->red_pt);}
@@ -156,6 +157,10 @@ static void on_rtp(int id,const char *message,int n,void *ptr){
   s->q[k].seq=seq;s->q[k].ts=ts;s->q[k].samples=(unsigned)samples;s->q[k].n=(unsigned)b.n;memcpy(s->q[k].data,b.p,b.n);
   break;
  }unlock(c);
+}
+static void speaker_reset(speaker *s){
+ s->count=0;s->started=0;s->next=0;s->next_ts=0;s->losses=0;s->last_samples=0;s->observed=0;s->last_inbound=0;vf_voice_pcm_set(&s->pcm,0);
+ if(s->dec){opus_decoder_destroy(s->dec);s->dec=NULL;}
 }
 static void map_speaker(call *c,speaker *s){
  s->uid[0]=0;s->source=0;if(!s->remote_sid[0])return;
@@ -260,6 +265,7 @@ static int rx_worker(SceSize n,void *arg){
   if(lock(c)){
    for(unsigned i=0;i<c->nsp;i++){
     speaker *s=&c->sp[i];
+    if(!c->mesh&&s->retired)continue;
     /* Idle tracks need no decoder or concealment work. Unselected screen
      * audio must not retain old packets when the viewer changes. */
     if(s->source==4&&(!c->stream_uid[0]||strcmp(c->stream_uid,s->uid))){s->count=0;s->started=0;vf_voice_pcm_set(&s->pcm,0);if(s->dec){opus_decoder_destroy(s->dec);s->dec=NULL;}continue;}
@@ -413,7 +419,10 @@ static void participant_summary(call *c,vf_span body){
  if(!own&&lock(c)){
   for(unsigned i=0;i<c->remote_n;){if(!strcmp(c->remote_tracks[i].participant,participant)){
     int found=0;vf_pb p={.rest=body};int z;while(state!=3&&(z=vf_next(&p))>0)if(p.field==4&&p.wire==2){vf_pb t={.rest=p.bytes};while(vf_next(&t)>0)if(t.field==1&&t.wire==2&&t.bytes.n==strlen(c->remote_tracks[i].sid)&&!memcmp(t.bytes.p,c->remote_tracks[i].sid,t.bytes.n))found=1;}
-    if(!found){c->remote_tracks[i]=c->remote_tracks[--c->remote_n];continue;}
+    if(!found){
+     for(unsigned j=0;j<c->nsp;j++)if(!strcmp(c->sp[j].remote_sid,c->remote_tracks[i].sid)){speaker_reset(&c->sp[j]);c->sp[j].retired=1;}
+     c->remote_tracks[i]=c->remote_tracks[--c->remote_n];c->subscription_dirty=1;continue;
+    }
    }i++;
   }unlock(c);
  }
@@ -546,6 +555,40 @@ static int publish(call *c,vf_span body){
  if(rtcSetOpusPacketizer(c->track,&p)<0||rtcChainRtcpSrReporter(c->track)<0||rtcSetLocalDescription(c->pc[0],"offer")<0)return 0;
  c->added=1;console_logf("[rtc] publisher track acknowledged");return 1;
 }
+static int sdp_token_in_section(const char *start,const char *end,const char *token){
+ size_t n=strlen(token);if(!n)return 0;
+ for(const char *p=start;p+n<=end;p++){
+  if(memcmp(p,token,n))continue;
+  if(p>start&&p[-1]!=' '&&p[-1]!=':'&&p[-1]!='|'&&p[-1]!='\t'&&p[-1]!='\n')continue;
+  if(p+n==end||p[n]==' '||p[n]=='\r'||p[n]=='\n'||p[n]=='|'||p[n]=='\t')return 1;
+ }return 0;
+}
+static void refresh_audio_receivers(call *c,const char *sdp){
+ if(!lock(c))return;
+ for(unsigned j=0;j<c->nsp;j++){
+  speaker *s=&c->sp[j];char mid[80]={0},line[96];
+  if(rtcGetTrackMid(s->id,mid,sizeof mid)<=0||!mid[0])continue;
+  snprintf(line,sizeof line,"a=mid:%s",mid);
+  const char *section=sdp;
+  while((section=strstr(section,"m="))){
+   if(section!=sdp&&section[-1]!='\n'){section+=2;continue;}
+   const char *end=strstr(section+2,"\nm=");if(!end)end=section+strlen(section);
+   if(!strncmp(section,"m=audio ",8)&&sdp_token_in_section(section,end,line)){
+    int match=-1;
+    for(unsigned i=0;i<c->remote_n;i++)if(c->remote_tracks[i].type==0&&sdp_token_in_section(section,end,c->remote_tracks[i].sid)){if(match>=0){match=-2;break;}match=(int)i;}
+    if(match>=0){
+     const char *sid=c->remote_tracks[match].sid;
+     if(s->retired||strcmp(s->remote_sid,sid)){
+      speaker_reset(s);snprintf(s->remote_sid,sizeof s->remote_sid,"%s",sid);s->retired=0;map_speaker(c,s);
+      console_logf("[rtc] audio receiver rebound");
+     }
+    }
+    break;
+   }
+   section=end;if(*section)section++;
+  }
+ }unlock(c);
+}
 static int desc(call *c,vf_span body,int target){
  if(!c->joined)return 0;char type[16]="";char *sdp=malloc(SDP_MAX);if(!sdp)return 0;*sdp=0;vf_pb r={.rest=body};int k,ok=1;
  uint32_t id=0;
@@ -557,6 +600,7 @@ static int desc(call *c,vf_span body,int target){
  console_logf("[rtc] SDP media target=%d audio=%d application=%d video=%d",target,strstr(sdp,"m=audio ")!=NULL,strstr(sdp,"m=application ")!=NULL,strstr(sdp,"m=video ")!=NULL);
  if(ok&&target){int changed=vf_sdp_prefer_h264(sdp,SDP_MAX);console_logf("[video] SDP H264 preference sections=%d",changed);}
  if(ok){int rc=rtcSetRemoteDescription(c->pc[target],sdp,type);ok=rc>=0;console_logf("[rtc] remote SDP apply target=%d rc=%d",target,rc);}
+ if(ok&&target)refresh_audio_receivers(c,sdp);
  if(ok&&!target&&c->video_track>=0&&strstr(sdp,"m=video "))c->video_answered=1;
  vf_clear(sdp,SDP_MAX);free(sdp);if(!ok)return 0;c->remote[target]=1;
  for(int i=0;i<c->remote_count;i++)if(c->remote_q[i].field&&c->remote_q[i].target==target){
@@ -612,7 +656,7 @@ int vf_native_voice_run(ws_client *w,int (*alive)(void *),void (*ready)(void *),
  c->pc[0]=c->pc[1]=c->track=c->tx=c->rx=c->video_track=-1;c->mux=sceKernelCreateMutex("vf_rtc",0,0,NULL);if(c->mux<0){free(c);return -1;}
  SAVE(&media_ready,0);SAVE(&muted,1);SAVE(&deafened,1);SAVE(&ptt,0);SAVE(&received,0);SAVE(&signal_rtt,-1);peer_reset();vf_video_begin();rtcInitLogger(RTC_LOG_NONE,NULL);
  console_logf("[rtc] signaling entered");
- char *buf=NULL;size_t cap=0;int result=-2;unsigned long long deadline=now()+45000,last=now(),ping=now(),disconnected_at=0,negotiated_at=0;
+ char *buf=NULL;size_t cap=0;int result=-2;unsigned long long deadline=now()+45000,last=now(),ping=now(),disconnected_at=0,negotiated_at=0,rx_watch_at=0;unsigned rx_watch_packets=0;int rx_watch_retry=0;
  while(alive(opaque)&&!LOAD(&c->overflow)){
   if(!c->media&&now()>deadline){result=-3;break;}
   if(!c->media&&c->added&&c->remote[0]&&c->remote[1]){if(!negotiated_at)negotiated_at=now();else if(now()-negotiated_at>=10000){console_logf("[rtc] media startup timeout pub=%d sub=%d track=%d",LOAD(&c->st[0]),LOAD(&c->st[1]),c->track>=0&&rtcIsOpen(c->track));result=-3;break;}}
@@ -631,6 +675,19 @@ int vf_native_voice_run(ws_client *w,int (*alive)(void *),void (*ready)(void *),
   }
   if(c->workers_started&&!c->media&&LOAD(&c->rx_port)&&LOAD(&c->mesh_tx_ready)&&!LOAD(&c->overflow)&&alive(opaque)){c->media=1;SAVE(&media_ready,1);SAVE(&deafened,0);ready(opaque);console_logf("[rtc] secure media ready");}
   if(!request_audio_subscriptions(c,w)){result=-8;break;}
+  if(c->media&&!LOAD(&deafened)){
+   int expected=0;
+   for(unsigned i=0;i<c->remote_n;i++)if(c->remote_tracks[i].type==0&&c->remote_tracks[i].source!=4&&!c->remote_tracks[i].muted&&c->remote_tracks[i].requested&&c->subscribe_permission!=0)expected=1;
+   unsigned packets=LOAD(&c->rtp_in);
+   if(!expected){rx_watch_at=0;rx_watch_retry=0;rx_watch_packets=packets;}
+   else if(packets!=rx_watch_packets){rx_watch_packets=packets;rx_watch_at=0;rx_watch_retry=0;}
+   else if(!rx_watch_at)rx_watch_at=now();
+   else if(!rx_watch_retry&&now()-rx_watch_at>=4000){
+    /* Re-request only current audio subscriptions. No new ringing or forced disconnect. */
+    for(unsigned i=0;i<c->remote_n;i++)if(c->remote_tracks[i].type==0&&c->remote_tracks[i].source!=4)c->remote_tracks[i].requested=0;
+    c->subscription_dirty=1;rx_watch_retry=1;console_logf("[rtc] audio receive stalled; resubscribe");
+   }
+  }
   video_pump(c,w);
   if(c->media){int m=LOAD(&muted)||LOAD(&deafened);if(m!=c->last_mute){unsigned char b[160];vf_writer x={b,0,sizeof b,1};vf_put_text(&x,1,c->sid);vf_put_num(&x,2,m);if(!x.ok||!vf_rtc_send_signal(w,5,b,x.n)){result=-8;break;}c->last_mute=m;}}
   if(c->media&&now()-last>=5000){last=now();console_logf("[rtc] packets tx=%u rx=%u",LOAD(&c->sent),LOAD(&received));console_logf("[rtc] audio controls mute=%d deaf=%d ptt=%d mic=%d",LOAD(&muted),LOAD(&deafened),vf_native_voice_ptt_blocked(),LOAD(&mic_available));console_logf("[rtc] audio capture=%u inbound=%u rejected=%u",LOAD(&c->captured),LOAD(&c->rtp_in),LOAD(&c->rtp_rejected));console_logf("[rtc] rejects header=%u type=%u red=%u size=%u opus=%u decode=%u red_ok=%u",LOAD(&c->rtp_header),LOAD(&c->rtp_type),LOAD(&c->rtp_red),LOAD(&c->rtp_size),LOAD(&c->rtp_opus),LOAD(&c->rtp_decode),LOAD(&c->rtp_red_ok));}
