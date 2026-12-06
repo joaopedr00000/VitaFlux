@@ -91,12 +91,31 @@ jobs:
         run: |
           sudo apt-get update && sudo apt-get install -y python3-pil
           /usr/bin/python3 scripts/prepare-livearea.py
-      - name: Import complete Phosphor icon library
+      - name: Fetch pinned Fluxer original icon sources
+        uses: actions/checkout@v4
+        with:
+          repository: fluxerapp/fluxer
+          ref: 6ec0610baa92b698106f707daf86a151dd2d6239
+          path: deps/fluxer-icons-source
+          persist-credentials: false
+          sparse-checkout: |
+            fluxer_app/src/features/ui/components/icons
+            fluxer_app/src/features/ui/action_menu
+            fluxer_app/src/features/ui/icons
+            LICENSE
+            pnpm-workspace.yaml
+          sparse-checkout-cone-mode: false
+      - name: Refresh complete Phosphor icon libraries
         run: |
-          mkdir -p deps/phosphor
-          npm pack @phosphor-icons/core@2.1.1 --ignore-scripts --pack-destination deps/phosphor
-          tar -xzf deps/phosphor/phosphor-icons-core-2.1.1.tgz -C deps/phosphor
-          python3 scripts/prepare-icons.py deps/phosphor/package
+          set -euo pipefail
+          rm -rf deps/phosphor
+          mkdir -p deps/phosphor/core deps/phosphor/react deps/phosphor/npm-cache
+          npm pack @phosphor-icons/core@2.1.1 --ignore-scripts --cache deps/phosphor/npm-cache --prefer-online --pack-destination deps/phosphor/core
+          npm pack @phosphor-icons/react@2.1.10 --ignore-scripts --cache deps/phosphor/npm-cache --prefer-online --pack-destination deps/phosphor/react
+          tar -xzf deps/phosphor/core/phosphor-icons-core-2.1.1.tgz -C deps/phosphor/core
+          tar -xzf deps/phosphor/react/phosphor-icons-react-2.1.10.tgz -C deps/phosphor/react
+          python3 scripts/prepare-icons.py deps/phosphor/core/package deps/fluxer-icons-source
+          cat assets/icons/manifest.json
       - name: Prepare notification and call audio
         run: |
           command -v ffmpeg || (sudo apt-get update && sudo apt-get install -y ffmpeg)
@@ -124,6 +143,8 @@ jobs:
           unzip -Z1 build/VitaFlux.vpk | grep -Fx sce_sys/param.sfo
           unzip -Z1 build/VitaFlux.vpk | grep -Fx sce_sys/icon0.png
           unzip -p build/VitaFlux.vpk data/icons/phosphor.bin | cmp - assets/icons/phosphor.bin
+          unzip -p build/VitaFlux.vpk data/icons/manifest.json | cmp - assets/icons/manifest.json
+          unzip -p build/VitaFlux.vpk data/licenses/Fluxer-Icons.txt | cmp - assets/icons/Fluxer-LICENSE
           unzip -p build/VitaFlux.vpk sce_sys/icon0.png | cmp - sce_sys/icon0.png
           for p in sce_sys/pic0.png sce_sys/livearea/contents/bg.png sce_sys/livearea/contents/startup.png sce_sys/livearea/contents/template.xml; do
             unzip -p build/VitaFlux.vpk "$p" | cmp - "$p"
