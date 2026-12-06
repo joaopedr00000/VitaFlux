@@ -41,3 +41,9 @@ Scope: owner requests fluidity, polished native UI and bug fixes; the only new f
 - https://fluxer.com/roadmap (official future Rust voice system; not current protocol)
 - https://support.discord.com/hc/en-us/articles/360040613412-Reduced-Motion-Setting
 - Existing ROADMAP.md and BUILD-162-RECOVERY.md are not superseded except by explicit owner decisions. No task checked off solely by code or CI success.
+
+
+### Adaptive scrolling — owner requirement
+- Preserve direct 1:1 finger tracking. On release, derive inertia from the last physical movement velocity, not a constant distance. Slow drags settle quickly; strong flicks travel progressively farther and decelerate more slowly. Bound velocity to 4 native pixels/ms, cap momentum at 850ms, attenuate after a pause, reset on reversal, new touch, controller input, channel/modal change and edges. Low battery retains direct dragging with inertia disabled.
+- Initial experimental implementation: chat history only. Host tests cover velocity-dependent distance, symmetry, reverse direction, pause, saturation and frame step stability. Verify on real Vita with 30/60fps rendering, short/long history, media-heavy channels, incoming messages, history pagination, opening menus and switching channels. Compare actual travel, frame pacing and RAM with #188. Tune after owner feedback, not synthetic metrics alone.
+- Extend the same tested model to server rail, channels/DMs, member lists, favorites, GIF/media lists and long contextual menus where appropriate; each list has independent bounds and state. No inertial movement across panes or accidental long-press/like. Preserve D-pad precision. Keep visual theme work in its independent PR until both builds pass; no release or merge authorization.
