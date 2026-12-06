@@ -1,4 +1,7 @@
 #include "native_video.h"
+#ifdef VF_RUST_LAB
+#include "rust_lab.h"
+#endif
 #include <psp2/ctrl.h>
 #include <psp2/kernel/processmgr.h>
 #include <psp2/kernel/threadmgr.h>
@@ -242,6 +245,9 @@ extern void vf_rtc_pthread_boot(void);
 int main(void){
  if(!update_recover_startup()){sceKernelExitProcess(0);return 0;}
  vf_log_init();console_logf("[ui] startup");
+#ifdef VF_RUST_LAB
+ vf_rust_lab_boot();
+#endif
  vf_rtc_pthread_boot();vf_native_voice_init_controls();vf_video_cap_init();
  sceKernelChangeThreadCpuAffinityMask(sceKernelGetThreadId(),SCE_KERNEL_CPU_MASK_USER_0);
  if(vita2d_init_advanced_with_msaa(16*1024*1024,SCE_GXM_MULTISAMPLE_2X)<0){console_logf("[gpu] init failed");return 1;}
