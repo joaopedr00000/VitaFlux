@@ -41,6 +41,16 @@ static inline int vf_mesh_layout(const char *s,vf_mesh_line out[4]){
 static inline int vf_mesh_new_generation(int offerer,int remote,json_int_t current,json_int_t incoming){
  return !offerer&&remote&&incoming>current;
 }
+/* Generations must be monotonic during a process lifetime: the answerer
+ * rejects a stale generation. A random number for every new offer violates
+ * this rule. The first seed is random, later generations increment. */
+static inline json_int_t vf_mesh_next_generation(json_int_t previous,uint64_t seed){
+ if(previous>0&&previous<INT64_C(9007199254740991))return previous+1;
+ return (json_int_t)((seed&UINT64_C(0x000fffffffffffff))|1u);
+}
+static inline int vf_mesh_rejoin_budget(unsigned used,unsigned long long elapsed){
+ return elapsed>=30000||used<3;
+}
 static inline int vf_mesh_offerer(const char *self,const char *peer){return strcmp(self,peer)<0;}
 static inline int vf_mesh_conn_ok(const char *s){return s&&*s&&strlen(s)<129&&strspn(s,"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")==strlen(s);}
 static inline int vf_mesh_signal_ok(json_t *j){

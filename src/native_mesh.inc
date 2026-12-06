@@ -57,6 +57,7 @@ static void mesh_description(int pc,const char *sdp,const char *type,void *ptr){
  size_t n=strlen(sdp);if(n>=VF_MESH_SDP_MAX||!n||(strcmp(type,"offer")&&strcmp(type,"answer"))){SAVE(&c->overflow,1);return;}
  event e={.field=!strcmp(type,"offer")?1:2};e.sdp=malloc(n+1);if(!e.sdp){SAVE(&c->overflow,1);return;}memcpy(e.sdp,sdp,n+1);if(!push(c,&e))clear_event(&e);
 }
+static json_int_t mesh_local_generation;
 static int vf_native_mesh_run_once(const vf_mesh_io *io,const char *self,const char *peer,const char *uid,json_t *ice,json_t **pending){
  if(!io||!vf_mesh_conn_ok(self)||!vf_mesh_conn_ok(peer)||!vf_id(uid)||quarantined)return quarantined?-9:-1;
  call *c=calloc(1,sizeof *c);if(!c)return -1;
@@ -84,7 +85,7 @@ static int vf_native_mesh_run_once(const vf_mesh_io *io,const char *self,const c
  unsigned long long deadline=now()+45000,last=now(),disconnected_at=0;int last_mute=1;
  if(offer){
   vf_mesh_line lines[4]={{"0",111,0},{"1",102,2},{"2",102,2},{"3",111,0}};memcpy(negotiated,lines,sizeof negotiated);
-  uint64_t seed=0;if(!rng(&seed,sizeof seed))goto cleanup;gen=(json_int_t)((seed&UINT64_C(0x1fffffffffffff))|1u);if(!mesh_add(c,lines,1,tr,uid)||rtcSetLocalDescription(c->pc[0],"offer")<0)goto cleanup;
+  uint64_t seed=0;if(!rng(&seed,sizeof seed))goto cleanup;gen=mesh_local_generation=vf_mesh_next_generation(mesh_local_generation,seed);if(!mesh_add(c,lines,1,tr,uid)||rtcSetLocalDescription(c->pc[0],"offer")<0)goto cleanup;
  }else if(!*pending&&!mesh_send(io,json_pack("{s:s,s:i}","t","need-offer","g",0)))goto cleanup;
  if(!mesh_send(io,mesh_track_info(self,1,0,version)))goto cleanup;
  while(io->alive(io->opaque)&&!LOAD(&c->overflow)){

@@ -13,5 +13,11 @@ int main(void){
  assert(!vf_mesh_new_generation(0,1,101,101));
  assert(!vf_mesh_new_generation(1,1,100,101));
  assert(!vf_mesh_new_generation(0,0,0,101));
+ json_int_t first=vf_mesh_next_generation(0,99999),second=vf_mesh_next_generation(first,1),third=vf_mesh_next_generation(second,0);
+ assert(first>0&&second==first+1&&third==second+1);
+ assert(vf_mesh_new_generation(0,1,first,second));
+ assert(!vf_mesh_new_generation(0,1,third,second));
+ assert(vf_mesh_rejoin_budget(0,0)&&vf_mesh_rejoin_budget(2,1000));
+ assert(!vf_mesh_rejoin_budget(3,29999)&&vf_mesh_rejoin_budget(3,30000));
  return 0;
 }

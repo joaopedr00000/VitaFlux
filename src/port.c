@@ -1204,7 +1204,7 @@ static void vl_native_participant(void *arg,const char *uid,const char *conn,int
 }
 static void *vl_mesh_worker(void *arg){
  vl_probe_job *j=arg;char self[129]="",peer[129]="",uid[24]="";int result=-3;
- unsigned long long limit=gw_now()+65000;int waiting_again=0;char expected_uid[24]="";
+ unsigned long long limit=gw_now()+65000;unsigned rejoin_used=0;char expected_uid[24]="";
  while(gw_now()<limit){
   vl_lock();int alive=vl_epoch==j->epoch&&vl_p2p&&vl_mesh_granted&&vl_state==VL_PROBE;
   int count=alive?vl_mesh_member(peer,uid):-1;
@@ -1212,16 +1212,17 @@ static void *vl_mesh_worker(void *arg){
   if(count==1){cp(self,129,vl_conn);cp(vl_mesh_peer,129,peer);cp(vl_mesh_uid,24,uid);}
   vl_unlock();if(!alive)break; /* peer may still be accepting explicit consent */
   if(count<0){sceKernelDelayThread(100000);continue;}
-  if(count==1){console_logf("[p2p] peer consent confirmed");vf_mesh_io io={.opaque=j,.alive=vl_mesh_alive,.ready=vl_native_ready,.send=vl_mesh_send,.recv=vl_mesh_recv};result=vf_native_mesh_run(&io,self,peer,uid,j->ice);
+  if(count==1){console_logf("[p2p] peer consent confirmed");vf_mesh_io io={.opaque=j,.alive=vl_mesh_alive,.ready=vl_native_ready,.send=vl_mesh_send,.recv=vl_mesh_recv};unsigned long long started=gw_now();result=vf_native_mesh_run(&io,self,peer,uid,j->ice);
    /* If the authenticated remote connection disappears, stop all media
       first, but retain our own grant briefly to allow that same peer back.
       Explicit leave, revoked grant, changed epoch or call deletion win. */
    vl_lock();char np[129]="",nu[24]="";int nr=vl_mesh_member(np,nu);
-   int wait=!waiting_again&&(result==0||result==-8||result==-4)&&vl_epoch==j->epoch&&vl_p2p&&vl_mesh_granted&&(vl_state==VL_PROBE||vl_state==VL_SIGNAL_OK)&&(nr==0||(nr==1&&!strcmp(uid,nu)&&strcmp(peer,np)));
-   if(wait){waiting_again=1;cp(expected_uid,24,uid);
+   if(gw_now()-started>=30000)rejoin_used=0;
+   int wait=vf_mesh_rejoin_budget(rejoin_used,gw_now()-started)&&(result==0||result==-8||result==-4)&&vl_epoch==j->epoch&&vl_p2p&&vl_mesh_granted&&(vl_state==VL_PROBE||vl_state==VL_SIGNAL_OK)&&(nr==0||(nr==1&&!strcmp(uid,nu)&&strcmp(peer,np)));
+   if(wait){rejoin_used++;cp(expected_uid,24,uid);
     for(unsigned i=0;i<vl_mesh_ni;i++)json_decref(vl_mesh_in[i]);for(unsigned i=0;i<vl_mesh_no;i++)json_decref(vl_mesh_out[i]);
     vl_mesh_ni=vl_mesh_no=0;vl_mesh_peer[0]=vl_mesh_uid[0]=0;vl_state=VL_PROBE;vl_clock=0;limit=gw_now()+30000;vl_deadline=limit+45000;result=-3;
-    console_logf("[p2p] waiting for same peer rejoin");}
+    console_logf("[p2p] waiting for same peer rejoin");console_logf("[p2p] rejoin attempt=%u",rejoin_used);}
    vl_unlock();if(wait)continue;break;}
   sceKernelDelayThread(50000);
  }

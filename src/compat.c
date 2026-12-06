@@ -105,6 +105,7 @@ static void append_locked(const char *line,unsigned n){
 static void emit(const char *fmt,va_list ap){
  if(vf_log_health()<0)return;
  static const char *const safe[]={
+ "[rtc] media startup timeout pub=%d sub=%d track=%d","[p2p] rejoin attempt=%u",
  "[rtc] speaker reconfig rc=%d len=%d rate=%d","[p2p] waiting for same peer rejoin",
  "[p2p] failure stage=%d rc=%d","[p2p] speaker attempt=%d type=%d rc=%d","[p2p] speaker config type=%d len=%d rate=%d","[p2p] audio workers started","[p2p] exit detail stage=%d overflow=%d workers=%d rx_ready=%d tx_ready=%d media=%d",
  "[icons] raster or atlas unavailable; fallback active",
