@@ -3,6 +3,8 @@
 int main(void){
  const char *s="v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=mid:0\r\na=rtpmap:111 opus/48000/2\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\na=mid:1\r\na=rtpmap:96 VP8/90000\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\na=mid:2\r\na=rtpmap:96 VP8/90000\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=mid:3\r\na=rtpmap:111 opus/48000/2\r\n";
  vf_mesh_line l[4];assert(vf_mesh_layout(s,l)&&l[0].pt==111&&l[1].codec==1&&l[2].codec==1&&!strcmp(l[3].mid,"3"));
+ const char *mixed="v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=mid:0\r\na=rtpmap:111 opus/48000/2\r\nm=video 9 UDP/TLS/RTP/SAVPF 96 100 102\r\na=mid:1\r\na=rtpmap:96 VP8/90000\r\na=rtpmap:100 H264/90000\r\na=fmtp:100 packetization-mode=0;profile-level-id=42e01f\r\na=rtpmap:102 H264/90000\r\na=fmtp:102 packetization-mode=1;profile-level-id=42e01f\r\nm=video 9 UDP/TLS/RTP/SAVPF 96 104 106\r\na=mid:2\r\na=rtpmap:104 H264/90000\r\na=fmtp:104 packetization-mode=1;profile-level-id=64001f\r\na=rtpmap:96 VP8/90000\r\na=rtpmap:106 H264/90000\r\na=fmtp:106 profile-level-id=42e01f;packetization-mode=1\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=mid:3\r\na=rtpmap:111 opus/48000/2\r\n";
+ assert(vf_mesh_layout(mixed,l)&&l[1].pt==102&&l[1].codec==2&&l[2].pt==106&&l[2].codec==2);
  assert(!vf_mesh_layout("m=audio 9\r\na=mid:0\r\n",l));
  assert(vf_mesh_offerer("a","b")&&!vf_mesh_offerer("b","a"));assert(vf_mesh_conn_ok("abc_123")&&!vf_mesh_conn_ok("a/b"));
  json_t *j=json_pack("{s:s,s:I,s:s}","t","offer","g",(json_int_t)123,"sdp",s);assert(vf_mesh_signal_ok(j));json_decref(j);
