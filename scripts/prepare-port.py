@@ -1753,15 +1753,21 @@ print("Native Fluxer video-reference visual pass installed")
 # policy and original URL validation; only the opened image gets extra frames.
 p=Path("upstream/src/ui/imagecache.c")
 s=p.read_text()
-gp_replace('#define MAX_FRAMES  12', '#define MAX_FRAMES  48\n#define VF_CHAT_FRAMES 12')
+gp_replace('#define MAX_FRAMES  12', '#define MAX_FRAMES  96\n#define VF_CHAT_FRAMES 12')
 gp_replace('    if(!strncmp(url,"vf-stream:",10))return vf_stream_preview_fetch(url,out,outn);','    if(!strncmp(url,"vf-focus:",9))url+=9;\n    if(!strncmp(url,"vf-stream:",10))return vf_stream_preview_fetch(url,out,outn);')
 gp_replace('if (!url||strlen(url)>=IMG_URL_CAP||(strncmp(url,"vf-stream:",10)&&!vf_media_url(url))) return NULL;', 'if (!url||strlen(url)>=IMG_URL_CAP)return NULL;\n    const char *source=!strncmp(url,"vf-focus:",9)?url+9:url;\n    if(strncmp(source,"vf-stream:",10)&&!vf_media_url(source))return NULL;')
 # Bounded downsampling to prioritize temporal resolution in the viewer.
 a=s.index('static int gif_to_rgba(')
 s=s[:a]+r'''static int vf_focus_entry(const entry *e){return !strncmp(e->url,"vf-focus:",9);}
-static void vf_anim_dimensions(const entry *e,int w,int h,int *dw,int *dh){
+static void vf_anim_dimensions(const entry *e,int w,int h,int frames,int *dw,int *dh){
     *dw=w;*dh=h;if(!vf_focus_entry(e))return;
-    int max=w>h?w:h;if(max>192){*dw=w*192/max;*dh=h*192/max;if(*dw<1)*dw=1;if(*dh<1)*dh=1;}
+    int max=w>h?w:h,side=max>192?192:max,want=frames<MAX_FRAMES?frames:MAX_FRAMES;
+    for(;;){
+        *dw=w*side/max;*dh=h*side/max;if(*dw<1)*dw=1;if(*dh<1)*dh=1;
+        size_t cost=(size_t)((*dw+63)&~63)*(*dh)*4;
+        if(cost*(size_t)want<=4u*1024u*1024u||side<=80)break;
+        side-=8;if(side<80)side=80;
+    }
 }
 static int vf_anim_count(const entry *e,int frames,int w,int h){
     int max=vf_focus_entry(e)?MAX_FRAMES:VF_CHAT_FRAMES;
@@ -1777,7 +1783,7 @@ static void vf_anim_copy(unsigned char *dst,const unsigned char *src,int w,int h
 '''+s[a:]
 a=s.index('    int nf=frames<MAX_FRAMES?frames:MAX_FRAMES;',s.index('static int gif_to_rgba'))
 b=s.index('\n    return nf;',a)
-s=s[:a]+r'''    int dw,dh;vf_anim_dimensions(e,w,h,&dw,&dh);
+s=s[:a]+r'''    int dw,dh;vf_anim_dimensions(e,w,h,frames,&dw,&dh);
     int nf=vf_anim_count(e,frames,dw,dh);
     size_t stride=(size_t)w*h*4,ds=(size_t)dw*dh*4;
     unsigned char *out=data;
@@ -1793,7 +1799,7 @@ s=s[:a]+r'''    int dw,dh;vf_anim_dimensions(e,w,h,&dw,&dh);
     e->rgba=out;e->rgba_w=dw;e->rgba_h=dh;e->rgba_n=nf;'''+s[b:]
 a=s.index('    int nf=total<MAX_FRAMES?total:MAX_FRAMES;',s.index('static int webp_to_rgba'))
 b=s.index('\n    WebPAnimDecoderDelete(dec);',a)
-s=s[:a]+r'''    int dw,dh;vf_anim_dimensions(e,w,h,&dw,&dh);
+s=s[:a]+r'''    int dw,dh;vf_anim_dimensions(e,w,h,total,&dw,&dh);
     int nf=vf_anim_count(e,total,dw,dh);
     size_t stride=(size_t)dw*dh*4;
     unsigned char *out=malloc((size_t)nf*stride);if(!out){WebPAnimDecoderDelete(dec);return 0;}
@@ -1833,7 +1839,7 @@ gp_replace('vita2d_texture *t = s_lightbox_url[0] ? imagecache_get_anim(s_lightb
 gp_replace('    ui_prime_glyphs();  // one-time; inside the draw frame (safe on Vita3K)','    ui_prime_glyphs();  // one-time; inside the draw frame (safe on Vita3K)\n    if(s_lightbox_open){ui_rect(0,0,SCREEN_W,SCREEN_H,COL_CHAT);draw_lightbox();draw_toast();return;}')
 gp_replace('bool browser_wants_redraw(void)\n{','bool browser_wants_redraw(void)\n{\n    if(s_lightbox_open)return true;')
 p.write_text(s)
-print("Focused animation viewer installed (48 frames maximum, 4 MiB aligned texture budget)")
+print("Focused animation viewer installed (96 frames maximum, 4 MiB aligned texture budget)")
 
 
 # Low-cost native interaction polish: geometry and hit boxes stay unchanged.
@@ -2048,3 +2054,9 @@ if n!=1:
 print("Account controls:",[line.strip()[:160] for line in s.splitlines() if "setting_button(SA_SWITCH" in line or "setting_register(SA_SWITCH" in line])
 p.write_text(s)
 
+
+# Validate picker state without changing the vault or token format.
+p=Path("upstream/src/ui/browser.c")
+s=p.read_text()
+gp_replace('s_accounts_n = accounts_load(s_accounts, ACCOUNTS_MAX);','s_accounts_n = accounts_load(s_accounts, ACCOUNTS_MAX);\\n    if(s_accounts_n<0)s_accounts_n=0;if(s_accounts_n>ACCOUNTS_MAX)s_accounts_n=ACCOUNTS_MAX;\\n    s_modal_kind=0;s_modal_sel=0;')
+p.write_text(s)

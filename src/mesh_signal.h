@@ -48,6 +48,7 @@ static inline json_int_t vf_mesh_next_generation(json_int_t previous,uint64_t se
  if(previous>0&&previous<INT64_C(9007199254740991))return previous+1;
  return (json_int_t)((seed&UINT64_C(0x000fffffffffffff))|1u);
 }
+static inline int vf_mesh_retryable_transport(int result){return result==-3||result==-4||result==-6||result==-8;}
 static inline int vf_mesh_rejoin_budget(unsigned used,unsigned long long elapsed){
  return elapsed>=30000||used<3;
 }

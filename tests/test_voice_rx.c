@@ -21,5 +21,9 @@ int main(void){
  vf_roster_update(&ro,"456","2","4","c",0,0,0,0);vf_roster_remove_scope(&ro,"1",NULL);assert(ro.count==1&&!strcmp(ro.entries[0].uid,"456"));
  vf_roster_clear(&ro);assert(!ro.count);
  assert(!vf_stream_prefill(960,1,8));assert(!vf_stream_prefill(1920,2,8));assert(vf_stream_prefill(2880,3,8));assert(vf_stream_prefill(960,8,8));assert(!vf_stream_prefill(0,0,8));
+ assert(!vf_mesh_audio_overdue(5760,0)&&vf_mesh_audio_overdue(5761,0));
+ assert(!vf_mesh_audio_overdue(9600,1)&&vf_mesh_audio_overdue(9601,1));
+ assert(vf_mesh_audio_trim(3840,4,0)&&!vf_mesh_audio_trim(2880,3,0));
+ assert(!vf_mesh_audio_trim(5760,1,0)&&vf_mesh_audio_trim(6720,7,1));
  return 0;
 }

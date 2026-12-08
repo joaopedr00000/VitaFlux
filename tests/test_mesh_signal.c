@@ -24,5 +24,7 @@ int main(void){
  assert(!vf_mesh_new_generation(0,1,third,second));
  assert(vf_mesh_rejoin_budget(0,0)&&vf_mesh_rejoin_budget(2,1000));
  assert(!vf_mesh_rejoin_budget(3,29999)&&vf_mesh_rejoin_budget(3,30000));
+ assert(vf_mesh_retryable_transport(-3)&&vf_mesh_retryable_transport(-4)&&vf_mesh_retryable_transport(-6)&&vf_mesh_retryable_transport(-8));
+ assert(!vf_mesh_retryable_transport(0)&&!vf_mesh_retryable_transport(-9)&&!vf_mesh_retryable_transport(-7));
  return 0;
 }

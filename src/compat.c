@@ -105,6 +105,7 @@ static void append_locked(const char *line,unsigned n){
 static void emit(const char *fmt,va_list ap){
  if(vf_log_health()<0)return;
  static const char *const safe[]={
+ "[p2p] audio latency trim stream=%u packets=%u","[video] VP9 adaptive height=%u mean_us=%u",
  "[rtc] audio receiver capacity reached",
  "[p2p] remote microphone subscription=%d","[p2p] media advertisement refresh=%u",
  "[rtc] audio receiver rebound","[rtc] audio receive stalled; resubscribe",

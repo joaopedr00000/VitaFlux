@@ -15,3 +15,10 @@ static inline void vf_voice_pcm_set(vf_voice_pcm *p,unsigned n){p->pos=0;p->coun
 static inline int vf_stream_prefill(unsigned samples,unsigned count,unsigned capacity){return count&&(samples>=2880u||count>=capacity);}
 
 static inline int vf_audio_prefill(unsigned samples,unsigned count,unsigned cap,unsigned target){return count&&(samples>=target||count>=cap);}
+
+/* Bound mesh latency in samples, not packet count: Opus frames vary in size.
+ * Retain at least one packet and use hysteresis to avoid repeated trimming. */
+static inline unsigned vf_mesh_audio_target(int share){return share?5760u:2880u;}
+static inline unsigned vf_mesh_audio_ceiling(int share){return share?9600u:5760u;}
+static inline int vf_mesh_audio_trim(unsigned samples,unsigned count,int share){return count>1&&samples>vf_mesh_audio_target(share);}
+static inline int vf_mesh_audio_overdue(unsigned samples,int share){return samples>vf_mesh_audio_ceiling(share);}

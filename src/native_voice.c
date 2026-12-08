@@ -38,7 +38,7 @@ typedef struct {
  unsigned head,count;event events[EVENT_MAX];
  speaker sp[TRACK_MAX];unsigned nsp;
  int mesh,mesh_want,mesh_failure,mesh_tx_ready;
- int joined,added,media,rx_port,tx_port,workers_started,rtc_started,rtc_init_ok;unsigned audio_late[2],audio_full[2],audio_plc[2],audio_refill[2],audio_played[2];unsigned sent,decoded,captured,rtp_in,rtp_rejected,rtp_header,rtp_type,rtp_red,rtp_size,rtp_opus,rtp_decode,rtp_red_ok; unsigned long long ping_sent;
+ int joined,added,media,rx_port,tx_port,workers_started,rtc_started,rtc_init_ok;unsigned audio_late[2],audio_full[2],audio_trim[2],audio_plc[2],audio_refill[2],audio_played[2];unsigned sent,decoded,captured,rtp_in,rtp_rejected,rtp_header,rtp_type,rtp_red,rtp_size,rtp_opus,rtp_decode,rtp_red_ok; unsigned long long ping_sent;
  struct {char sid[128],uid[24],participant[128];int requested,type,source,muted;} remote_tracks[32];unsigned remote_n;
  struct {int id;vf_video_pts pts;char sid[128];} videos[32];unsigned nv,last_video_roster;char viewing[128];int video_quality,video_fps,video_track,video_requested,video_mute,video_answered;char video_cid[40],video_sid[128];uint32_t video_ssrc;unsigned long long video_pli,video_remb_at;int video_remb_track;unsigned video_remb_bps;
  char self_sid[128],stream_uid[24];int subscribe_permission,subscription_dirty,leave_retry,server_leave,receiver_dirty;char *subscriber_sdp;
@@ -148,13 +148,21 @@ static void on_rtp(int id,const char *message,int n,void *ptr){
   if(s->started&&(int16_t)(seq-s->next)<0){__atomic_add_fetch(&c->audio_late[s->source==4],1,__ATOMIC_RELAXED);break;}
   unsigned k=0;while(k<s->count&&(int16_t)(s->q[k].seq-seq)<0)k++;
   if(k<s->count&&s->q[k].seq==seq)break;
-  unsigned cap=c->mesh?8u:QMAX;
+  unsigned cap=QMAX;
   if(s->count>=cap){__atomic_add_fetch(&c->audio_full[s->source==4],1,__ATOMIC_RELAXED);
-   if(!c->mesh&&k>0){s->count--;memmove(s->q,s->q+1,s->count*sizeof(packet));k--;s->started=0;}
+   if(k>0){s->count--;memmove(s->q,s->q+1,s->count*sizeof(packet));k--;s->started=0;if(c->mesh)vf_voice_pcm_set(&s->pcm,0);}
    else{if(k>=cap)break;s->count--;}
   }
   memmove(s->q+k+1,s->q+k,(s->count-k)*sizeof(packet));s->count++;
   s->q[k].seq=seq;s->q[k].ts=ts;s->q[k].samples=(unsigned)samples;s->q[k].n=(unsigned)b.n;memcpy(s->q[k].data,b.p,b.n);
+  if(c->mesh){
+   int share=s->source==4;unsigned buffered=0,trimmed=0;
+   for(unsigned q=0;q<s->count;q++)buffered+=s->q[q].samples;
+   if(vf_mesh_audio_overdue(buffered,share)){
+    while(vf_mesh_audio_trim(buffered,s->count,share)){buffered-=s->q[0].samples;s->count--;memmove(s->q,s->q+1,s->count*sizeof(packet));trimmed++;}
+    if(trimmed){s->started=0;vf_voice_pcm_set(&s->pcm,0);__atomic_add_fetch(&c->audio_trim[share],trimmed,__ATOMIC_RELAXED);}
+   }
+  }
   break;
  }unlock(c);
 }
@@ -276,8 +284,9 @@ static int rx_worker(SceSize n,void *arg){
     if(!s->dec){if(!s->count)continue;int err;s->dec=opus_decoder_create(48000,1,&err);if(!s->dec)continue;}
     if(!s->started){
      if(!c->mesh){unsigned buffered=0;for(unsigned k=0;k<s->count;k++)buffered+=s->q[k].samples;if(!vf_audio_prefill(buffered,s->count,QMAX,s->source==4?3840u:1920u))continue;opus_decoder_ctl(s->dec,OPUS_RESET_STATE);vf_voice_pcm_set(&s->pcm,0);}
-     else if(s->source==4){unsigned buffered=0;for(unsigned k=0;k<s->count;k++)buffered+=s->q[k].samples;if(!vf_stream_prefill(buffered,s->count,8))continue;}
-     else if(s->count<2&&(!s->count||s->q[0].samples<FRAME))continue;
+     else {unsigned buffered=0;for(unsigned k=0;k<s->count;k++)buffered+=s->q[k].samples;
+      if(!vf_audio_prefill(buffered,s->count,QMAX,s->source==4?2880u:1920u))continue;
+      opus_decoder_ctl(s->dec,OPUS_RESET_STATE);vf_voice_pcm_set(&s->pcm,0);}
      s->started=1;s->next=s->q[0].seq;s->next_ts=s->q[0].ts;s->last_samples=FRAME;s->losses=0;
     }
     unsigned filled=0;int audible=0;memset(frame,0,sizeof frame);
@@ -294,7 +303,7 @@ static int rx_worker(SceSize n,void *arg){
       s->count--;memmove(s->q,s->q+1,s->count*sizeof(packet));s->losses=0;
       if(got>0){__atomic_add_fetch(&c->audio_played[s->source==4],1,__ATOMIC_RELAXED);c->decoded++;__atomic_add_fetch(&received,1,__ATOMIC_RELAXED);}
       else __atomic_add_fetch(&c->rtp_decode,1,__ATOMIC_RELAXED);
-     }else if((s->source==4||!c->mesh)&&!s->count){
+     }else if(!s->count){
       __atomic_add_fetch(&c->audio_refill[s->source==4],1,__ATOMIC_RELAXED);s->started=0;opus_decoder_ctl(s->dec,OPUS_RESET_STATE);break;
      }else if(s->losses++<3){
       __atomic_add_fetch(&c->audio_plc[s->source==4],1,__ATOMIC_RELAXED);
@@ -320,7 +329,7 @@ static int rx_worker(SceSize n,void *arg){
 }
 static void playout_log(call *c){
  console_logf("[rtc] DSP frames echo=%u noise=%u max_us=%u",LOAD(&c->aec_frames),LOAD(&c->ns_frames),LOAD(&c->dsp_max_us));
- for(unsigned i=0;i<2;i++)console_logf("[rtc] playout stream=%u packets=%u late=%u full=%u plc=%u refill=%u",i,LOAD(&c->audio_played[i]),LOAD(&c->audio_late[i]),LOAD(&c->audio_full[i]),LOAD(&c->audio_plc[i]),LOAD(&c->audio_refill[i]));
+ for(unsigned i=0;i<2;i++){console_logf("[rtc] playout stream=%u packets=%u late=%u full=%u plc=%u refill=%u",i,LOAD(&c->audio_played[i]),LOAD(&c->audio_late[i]),LOAD(&c->audio_full[i]),LOAD(&c->audio_plc[i]),LOAD(&c->audio_refill[i]));if(c->mesh)console_logf("[p2p] audio latency trim stream=%u packets=%u",i,LOAD(&c->audio_trim[i]));}
 }
 static int tx_worker(SceSize n,void *arg){
  (void)n;call *c=*(call**)arg;

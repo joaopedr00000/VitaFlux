@@ -329,11 +329,12 @@ int vf_folder_remote_edit(int op,const char (*ids)[24],int n,const char *name,un
  if(j)json_decref(j);console_logf("[folders] remote edit result=%d",rc);return rc;
 }
 static int sync_worker(SceSize n,void *arg){
- (void)n;(void)arg;unsigned delay=5000;unsigned long long nextdm=0,nextfriends=0,nextguilds=0,nextfolders=0;
+ (void)n;(void)arg;unsigned delay=5000;unsigned long long boot=sceKernelGetProcessTimeWide()/1000ull,nextdm=boot+30000,nextfriends=0,nextguilds=boot+120000,nextfolders=boot+120000,nextchat=boot+5000;int previous_ready=0;
  for(;;){
   sceKernelDelayThread(delay*1000);
   if(!net_is_connected()){delay=10000;continue;}
-  int rc=sync_chat();unsigned long long now=sceKernelGetProcessTimeWide()/1000ull;
+  unsigned long long now=sceKernelGetProcessTimeWide()/1000ull;int ready=__atomic_load_n(&gw_ready,__ATOMIC_ACQUIRE);if(previous_ready&&!ready){nextchat=nextdm=nextfriends=now;}previous_ready=ready;
+  int rc=200;if(now>=nextchat){rc=sync_chat();nextchat=now+(ready?45000:5000);}
   if(rc!=429&&rc!=401&&now>=nextdm){int d=sync_dms();nextdm=now+30000;if(d!=200)rc=d;}
   if(rc!=429&&rc!=401&&now>=nextfriends){int f=sync_relationships();nextfriends=now+60000;if(f!=200)rc=f;}
   /* Refresh guild identity / icon hashes even if no gateway event arrived. */
@@ -362,8 +363,8 @@ static int bootstrap(SceSize n,void *arg){
  char p[100];snprintf(p,sizeof p,"/v1/guilds/%s/channels",ids[k]);json_t *a=call("GET",p,NULL,&rc);if(json_is_array(a)){store_lock();guild *g=store_find_guild(ids[k]);if(g){size_t z;json_t *c;json_array_foreach(a,z,c){const char *id=str(c,"id");if(!vf_id(id))continue;store_add_channel(g,id,str(c,"name"),(int)json_integer_value(json_object_get(c,"type")),(int)json_integer_value(json_object_get(c,"position")),str(c,"parent_id"),str(c,"last_message_id"));vf_visual_channel_note(id,g->id,c);channel *ch=store_find_channel(id);if(ch)cp(ch->avatar,sizeof ch->avatar,str(c,"icon"));}}store_touch();store_unlock();}if(a)json_decref(a);if(rc==429||rc==401)break;
  }
  }if(j)json_decref(j);
- vf_folder_refresh();int prefs[11];vf_remote_settings(-1,0,0,prefs);
- store_lock();store_set_ready(true);store_touch();store_unlock();console_logf("[port] bootstrap finished");gateway_start(session.token,gw_ca);SceUID t=sceKernelCreateThread("vf_sync",sync_worker,0x75,0x40000,0,SCE_KERNEL_CPU_MASK_USER_1,NULL);if(t>=0&&sceKernelStartThread(t,0,NULL)<0)sceKernelDeleteThread(t);return sceKernelExitDeleteThread(0);
+ store_lock();store_set_ready(true);store_touch();store_unlock();console_logf("[port] bootstrap finished");gateway_start(session.token,gw_ca);
+ vf_folder_refresh();int prefs[11];vf_remote_settings(-1,0,0,prefs);SceUID t=sceKernelCreateThread("vf_sync",sync_worker,0x75,0x40000,0,SCE_KERNEL_CPU_MASK_USER_1,NULL);if(t>=0&&sceKernelStartThread(t,0,NULL)<0)sceKernelDeleteThread(t);return sceKernelExitDeleteThread(0);
 }
 int vf_port_start(const vf_session *s,const char *ca){
  session=*s;cp(gw_ca,sizeof gw_ca,ca);mux=sceKernelCreateMutex("vf_rest",0,0,NULL);if(mux<0)return -1;store_init();browser_init(s->token,ca);
@@ -1233,7 +1234,7 @@ static void *vl_mesh_worker(void *arg){
   /* Only retry an already consented, established direct call, with the same
    * authenticated peer still in its roster. Never ring or fall back silently. */
   char current_peer[129]="",current_uid[24]="";
-  int retry=result==-4&&vl_state==VL_SIGNAL_OK&&vl_mesh_granted&&vl_retry_count<2&&!vl_switch.pending&&!vl_switch.blocked&&vl_mesh_member(current_peer,current_uid)==1&&!strcmp(peer,current_peer)&&!strcmp(uid,current_uid);
+  int retry=vf_mesh_retryable_transport(result)&&(vl_state==VL_SIGNAL_OK||vl_state==VL_PROBE)&&vl_mesh_granted&&vl_retry_count<2&&!vl_switch.pending&&!vl_switch.blocked&&vl_mesh_member(current_peer,current_uid)==1&&!strcmp(peer,current_peer)&&!strcmp(uid,current_uid);
   if(retry){vf_call_target target={0};cp(target.channel,24,vl_channel);cp(target.guild,24,vl_guild);cp(target.me,24,vl_me);target.p2p=1;target.outgoing=0;
    retry=vf_switch_queue(&vl_switch,&target);
    if(retry){vl_retry_at=gw_now()+(2000ull<<vl_retry_count++);vl_state=VL_LEAVING;vl_pending=2;vl_deadline=gw_now()+10000;console_logf("[voice] reconnect queued attempt=%u",vl_retry_count);}
