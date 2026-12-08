@@ -1,4 +1,6 @@
-# VitaFlux
+# VitaFluxer
+
+Formerly VitaFlux. Renamed to distinguish the independent Fluxer client from the unrelated VitaFlux plugin. The current 01.41 test branch uses the new branding while preserving the installed title ID and existing data. Existing releases retain their original names.
 
 Native Fluxer client for PlayStation Vita, derived from ThePurpleChat and Cordless. Credits: Brendon Moncada (Cordless), all Cordless and ThePurpleChat contributors, VitaSDK and libvita2d contributors. MIT license for the reused components; third-party licenses remain applicable.
 
