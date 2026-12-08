@@ -205,6 +205,8 @@ jobs:
       - name: Validate VitaParty Flux Lab
         if: github.ref_name == 'experimental/background-voice-0141'
         run: |
+          test -s build/vf_bg_service.bin
+          test -s build/vf_bg_param2.sfo
           unzip -t build/VitaParty-Flux-L1.vpk
           for p in eboot.bin eboot2.bin sce_sys/param.sfo sce_sys/param2.sfo; do unzip -Z1 build/VitaParty-Flux-L1.vpk | grep -Fx "$p"; done
           unzip -p build/VitaParty-Flux-L1.vpk eboot2.bin | cmp - build/vf_bg_service.bin
