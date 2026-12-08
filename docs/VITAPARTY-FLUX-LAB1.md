@@ -7,3 +7,6 @@ Video correction: #208 log first offer selected VP8 and rejected 1920x1080, afte
 
 ## Build #209 linker correction
 All host tests and the production client linked successfully. The secondary service failed to link because it omitted the existing Vita mbedTLS hardware entropy and monotonic-time platform hooks (`mbedtls_hardware_poll`, `mbedtls_ms_time`). Link the same upstream pinned `vita_mbedtls_port.c` already used by the main client. No fallback RNG, no TLS policy changes. Validate both nonempty secondary package components before upload. Hardware tests remain pending.
+
+## Build #210 packaging correction
+Both executables linked and all host tests passed. CI rejected the background VPK because its eboot2.bin differed from the final generated SELF. Build log shows packaging completed before vf_bg_self, consistent with parallel generation/packaging race. Add explicit target dependencies on SELF and SFO owners (including launcher) before packaging; retain byte-for-byte comparison and add primary SELF comparison. No runtime or security changes. Require green validation and uploaded lab artifact before device testing.

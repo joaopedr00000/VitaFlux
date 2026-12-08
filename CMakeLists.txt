@@ -182,6 +182,12 @@ function(vf_background_lab)
   FILE "${CMAKE_CURRENT_BINARY_DIR}/vf_bg_service.bin" eboot2.bin
   FILE "${CMAKE_CURRENT_BINARY_DIR}/vf_bg_param2.sfo" sce_sys/param2.sfo
   FILE sce_sys/icon0.png sce_sys/icon0.png)
+ # Serialize package creation with the single owner of each generated file.
+ if(TARGET VitaParty-Flux-L1.vpk-vpk)
+  add_dependencies(VitaParty-Flux-L1.vpk-vpk vf_bg_self vf_bg_sfo vf_bg_launcher.bin-self)
+ else()
+  add_dependencies(VitaParty-Flux-L1.vpk vf_bg_self vf_bg_sfo vf_bg_launcher.bin-self)
+ endif()
 endfunction()
 if(NOT VF_TITLEID STREQUAL "VFLX00001")
  message(STATUS "Background lab disabled for custom instances")
