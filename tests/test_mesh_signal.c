@@ -8,6 +8,11 @@ int main(void){
  json_t *j=json_pack("{s:s,s:I,s:s}","t","offer","g",(json_int_t)123,"sdp",s);assert(vf_mesh_signal_ok(j));json_decref(j);
  j=json_pack("{s:s,s:i,s:n}","t","ice","g",1,"c");assert(vf_mesh_signal_ok(j));json_decref(j);
  j=json_pack("{s:s,s:i}","t","offer","g",0);assert(!vf_mesh_signal_ok(j));json_decref(j);
+ j=json_pack("{s:s,s:i,s:[s]}","t","want","v",1,"sids","TR_peer_microphone");assert(vf_mesh_signal_ok(j));json_decref(j);
+ j=json_pack("{s:s,s:i,s:[i]}","t","want","v",1,"sids",42);assert(!vf_mesh_signal_ok(j));json_decref(j);
+ j=json_pack("{s:s,s:I,s:[]}","t","want","v",(json_int_t)INT64_C(9007199254740992),"sids");assert(!vf_mesh_signal_ok(j));json_decref(j);
+ j=json_pack("{s:s,s:i,s:[{s:s,s:s}]}","t","tracks","v",1,"tracks","sid","TR_peer_microphone","src","microphone");assert(vf_mesh_signal_ok(j));json_decref(j);
+ j=json_pack("{s:s,s:i,s:[{}]}","t","tracks","v",1,"tracks");assert(!vf_mesh_signal_ok(j));json_decref(j);
  assert(vf_mesh_new_generation(0,1,100,101));
  assert(!vf_mesh_new_generation(0,1,101,100));
  assert(!vf_mesh_new_generation(0,1,101,101));

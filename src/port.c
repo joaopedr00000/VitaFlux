@@ -1172,7 +1172,8 @@ static int vl_mesh_send(void *arg,json_t *data){
 }
 static json_t *vl_mesh_recv(void *arg){
  vl_probe_job *j=arg;vl_lock();json_t *v=NULL;
- if(vl_epoch==j->epoch&&vl_mesh_granted&&vl_mesh_ni){v=vl_mesh_in[0];memmove(vl_mesh_in,vl_mesh_in+1,(--vl_mesh_ni)*sizeof *vl_mesh_in);}
+ char peer[129]="",uid[24]="";
+ if(vl_epoch==j->epoch&&vl_mesh_granted&&(vl_state==VL_PROBE||vl_state==VL_SIGNAL_OK)&&vl_mesh_ni&&vl_mesh_member(peer,uid)==1&&!strcmp(peer,vl_mesh_peer)&&!strcmp(uid,vl_mesh_uid)){v=vl_mesh_in[0];memmove(vl_mesh_in,vl_mesh_in+1,(--vl_mesh_ni)*sizeof *vl_mesh_in);}
  vl_unlock();return v;
 }
 static void vl_mesh_signal(json_t *d){
@@ -1218,7 +1219,7 @@ static void *vl_mesh_worker(void *arg){
       Explicit leave, revoked grant, changed epoch or call deletion win. */
    vl_lock();char np[129]="",nu[24]="";int nr=vl_mesh_member(np,nu);
    if(gw_now()-started>=30000)rejoin_used=0;
-   int wait=vf_mesh_rejoin_budget(rejoin_used,gw_now()-started)&&(result==0||result==-8||result==-4)&&vl_epoch==j->epoch&&vl_p2p&&vl_mesh_granted&&(vl_state==VL_PROBE||vl_state==VL_SIGNAL_OK)&&(nr==0||(nr==1&&!strcmp(uid,nu)&&strcmp(peer,np)));
+   int wait=vf_mesh_rejoin_budget(rejoin_used,gw_now()-started)&&(result==0||result==-8||result==-4||result==-6)&&vl_epoch==j->epoch&&vl_p2p&&vl_mesh_granted&&(vl_state==VL_PROBE||vl_state==VL_SIGNAL_OK)&&(nr==0||(nr==1&&!strcmp(uid,nu)&&strcmp(peer,np)));
    if(wait){rejoin_used++;cp(expected_uid,24,uid);
     for(unsigned i=0;i<vl_mesh_ni;i++)json_decref(vl_mesh_in[i]);for(unsigned i=0;i<vl_mesh_no;i++)json_decref(vl_mesh_out[i]);
     vl_mesh_ni=vl_mesh_no=0;vl_mesh_peer[0]=vl_mesh_uid[0]=0;vl_state=VL_PROBE;vl_clock=0;limit=gw_now()+30000;vl_deadline=limit+45000;result=-3;
