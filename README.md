@@ -12,4 +12,7 @@ The native-voice branch adds the full shared UI snapshot, local lock, optional p
 Development priorities: [VitaFluxer roadmap](docs/ROADMAP.md) and [Video Lab 1.0](docs/VIDEO_LAB.md).
 
 ## Rename and compatibility
-The project is now **VitaFluxer**, formerly VitaFlux, to distinguish it from the unrelated VitaFlux plugin. Title ID `VFLX00001`, existing `ux0:data/VitaFlux/` and `ux0:Downloads/VitaFlux/` folders, vault derivation labels and legacy signed updater asset names are unchanged. Test builds use `VitaFluxer.vpk`; official signed release publishing must still provide the legacy `VitaFlux.vpk` asset and its matching manifest/signature/checksum for older clients. No migration or uninstall required for the existing client. GitHub repository URL remains unchanged until its owner renames it in Settings. VitaParty remains a separate lab. Existing supplied artwork is unchanged.
+The project is now **VitaFluxer**, formerly VitaFlux, to distinguish it from the unrelated VitaFlux plugin. Title ID `VFLX00001`, existing `ux0:data/VitaFlux/` and `ux0:Downloads/VitaFlux/` folders, vault derivation labels and legacy signed updater asset names are unchanged. Beta builds use `VitaFluxer.vpk`; future stable signed release publishing must still provide the legacy `VitaFlux.vpk` asset and its matching manifest/signature/checksum for older clients. No migration or uninstall required for the existing client. GitHub repository URL remains unchanged until its owner renames it in Settings. VitaParty remains a separate lab. Existing supplied artwork is unchanged.
+
+## Public beta 1
+See [release notes](docs/RELEASE-01.41-BETA1.md). Manual installation only; background voice is excluded. The source for this beta is tagged on publication.

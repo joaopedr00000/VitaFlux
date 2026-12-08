@@ -154,43 +154,4 @@ if(EXISTS "${VIDEO_LAB_ASSETS}/SHA256SUMS")
   FILE assets/licenses/libvpx-PATENTS.txt data/licenses/libvpx-PATENTS.txt)
 endif()
 
-# Isolated VitaParty Fluxer feasibility VPK: production app stays unchanged.
-function(vf_background_lab)
- add_executable(vf_bg_launcher src/party_lab/launcher.c)
- target_include_directories(vf_bg_launcher PRIVATE src)
- target_compile_options(vf_bg_launcher PRIVATE -O2 -Wall -fno-pic -fno-pie)
- target_link_libraries(vf_bg_launcher vita2d freetype png jpeg webp pthread bz2 z ScePgf_stub ScePvf_stub SceDisplay_stub SceGxm_stub SceCtrl_stub SceAppMgr_stub SceLibKernel_stub SceKernelThreadMgr_stub SceProcessmgr_stub SceIofilemgr_stub SceSysmodule_stub SceBgAppUtil_stub SceRtc_stub ScePower_stub SceCommonDialog_stub m)
- add_executable(vf_bg_service src/party_lab/service.c src/party_lab/sim_call.c src/rtc_runtime.cpp src/vita_rtc_compat.c ${BASE}/src/tls/vita_mbedtls_port.c)
- target_include_directories(vf_bg_service PRIVATE src ${BASE}/src)
- target_compile_definitions(vf_bg_service PRIVATE VF_BUILD_ID="${VF_BUILD_ID}")
- target_compile_options(vf_bg_service PRIVATE -O2 -Wall -fno-pic -fno-pie -mfpu=neon)
- target_link_options(vf_bg_service PRIVATE "-Wl,--defsym=__sce_headroom=0x4000" "-Wl,--wrap=pthread_create" "-Wl,-u,pthread_cancel" "-Wl,-u,pthread_once")
- target_link_libraries(vf_bg_service PRIVATE -Wl,--start-group datachannel-static usrsctp juice-static srtp2 mbedtls mbedx509 mbedcrypto opus SceNet_stub SceNetCtl_stub SceLibKernel_stub SceKernelThreadMgr_stub SceKernelModulemgr_stub SceSysmodule_stub SceProcessmgr_stub SceIofilemgr_stub SceRtc_stub SceAppMgr_stub SceSysmem_stub SceAudio_stub SceAudioIn_stub ScePower_stub m -Wl,--whole-archive pthread -Wl,--no-whole-archive -Wl,--end-group)
- vita_create_self(vf_bg_launcher.bin vf_bg_launcher UNSAFE)
- add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/vf_bg_service.bin"
-  COMMAND ${VITA_ELF_CREATE} $<TARGET_FILE:vf_bg_service> "${CMAKE_CURRENT_BINARY_DIR}/vf_bg_service.velf"
-  COMMAND ${VITA_MAKE_FSELF} -c -m 16384 -at 3 "${CMAKE_CURRENT_BINARY_DIR}/vf_bg_service.velf" "${CMAKE_CURRENT_BINARY_DIR}/vf_bg_service.bin"
-  DEPENDS vf_bg_service VERBATIM)
- add_custom_target(vf_bg_self ALL DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/vf_bg_service.bin")
- add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/vf_bg_param2.sfo"
-  COMMAND ${VITA_MKSFOEX} -s APP_VER=01.00 -d ATTRIBUTE=528384 -d ATTRIBUTE2=0 -d PARENTAL_LEVEL=1 -d REGION_DENY=0 -d SAVEDATA_MAX_SIZE=1048576 -s VERSION=01.00 -s CONTENT_ID=HB0001-VFPBG0002_00-0000000000000000 -s CATEGORY=gdd -s INSTALL_DIR_ADDCONT=VFPBG0001 -s INSTALL_DIR_SAVEDATA=VFPBG0001 -s TITLE_ID=VFPBG0002 -s STITLE=VitaParty -s TITLE=VitaParty VitaParty "${CMAKE_CURRENT_BINARY_DIR}/vf_bg_param2.sfo" VERBATIM)
- add_custom_target(vf_bg_sfo ALL DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/vf_bg_param2.sfo")
- set(resources "")
- set(VITA_PACK_VPK_FLAGS "")
- set(VITA_MKSFOEX_FLAGS "-d ATTRIBUTE=16814080 -d ATTRIBUTE_MINOR=17 -d ATTRIBUTE2=0 -d PARENTAL_LEVEL=1 -s PSP2_DISP_VER=03.600 -d PSP2_SYSTEM_VER=56623104 -s CONTENT_ID=HB0001-VFPBG0001_00-0000000000000000 -s CATEGORY=gdc -s PUBTOOLINFO=has_bg=1")
- vita_create_vpk(VitaParty-Flux-L1.vpk VFPBG0001 vf_bg_launcher.bin VERSION "01.00" NAME "VitaParty Flux Lab 1"
-  FILE "${CMAKE_CURRENT_BINARY_DIR}/vf_bg_service.bin" eboot2.bin
-  FILE "${CMAKE_CURRENT_BINARY_DIR}/vf_bg_param2.sfo" sce_sys/param2.sfo
-  FILE sce_sys/icon0.png sce_sys/icon0.png)
- # Serialize package creation with the single owner of each generated file.
- if(TARGET VitaParty-Flux-L1.vpk-vpk)
-  add_dependencies(VitaParty-Flux-L1.vpk-vpk vf_bg_self vf_bg_sfo vf_bg_launcher.bin-self)
- else()
-  add_dependencies(VitaParty-Flux-L1.vpk vf_bg_self vf_bg_sfo vf_bg_launcher.bin-self)
- endif()
-endfunction()
-if(NOT VF_TITLEID STREQUAL "VFLX00001")
- message(STATUS "Background lab disabled for custom instances")
-else()
- vf_background_lab()
-endif()
+# Background voice remains in the separate experimental branch; not in beta 1.

@@ -1,7 +1,7 @@
 name: VitaFluxer CI
 on:
   push:
-    branches: [main, native-voice, next-0141, experimental/background-voice-0141]
+    branches: [main, native-voice, next-0141, release/01.41-beta1]
   pull_request:
   workflow_dispatch:
     inputs:
@@ -202,24 +202,54 @@ jobs:
             build/VitaFluxer.vpk.sha256
           if-no-files-found: error
 
-      - name: Validate VitaParty Flux Lab
-        if: github.ref_name == 'experimental/background-voice-0141'
+      - name: Verify beta package contains no background service
+        if: github.ref_name == 'release/01.41-beta1'
         run: |
-          test -s build/vf_bg_service.bin
-          test -s build/vf_bg_param2.sfo
-          unzip -t build/VitaParty-Flux-L1.vpk
-          for p in eboot.bin eboot2.bin sce_sys/param.sfo sce_sys/param2.sfo; do unzip -Z1 build/VitaParty-Flux-L1.vpk | grep -Fx "$p"; done
-          unzip -p build/VitaParty-Flux-L1.vpk eboot.bin | cmp - build/vf_bg_launcher.bin
-          unzip -p build/VitaParty-Flux-L1.vpk eboot2.bin | cmp - build/vf_bg_service.bin
-          unzip -p build/VitaParty-Flux-L1.vpk sce_sys/param2.sfo | cmp - build/vf_bg_param2.sfo
-          (cd build && sha256sum VitaParty-Flux-L1.vpk > VitaParty-Flux-L1.vpk.sha256)
-      - uses: actions/upload-artifact@v4
-        if: github.ref_name == 'experimental/background-voice-0141'
-        with:
-          name: VitaParty-Flux-L1-${{ github.run_number }}
-          path: |
-            build/VitaParty-Flux-L1.vpk
-            build/VitaParty-Flux-L1.vpk.sha256
-          if-no-files-found: error
+          python3 - <<'PY'
+          from zipfile import ZipFile
+          from pathlib import Path
+          with ZipFile('build/VitaFluxer.vpk') as z:
+              names = z.namelist()
+              assert len(names) == len(set(names)), 'duplicate entries'
+              assert {'eboot.bin','sce_sys/param.sfo'}.issubset(names)
+              assert not any(n.lower().endswith(('eboot2.bin','param2.sfo','.suprx','.skprx')) for n in names)
+              assert z.testzip() is None
+          assert not list(Path('build').glob('VitaParty*.vpk'))
+          PY
+          (cd build && sha256sum -c VitaFluxer.vpk.sha256)
 
-  # Release publication intentionally disabled pending owner approval.
+  publish-beta1:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/release/01.41-beta1'
+    needs: [host-tests, vita-build]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: VitaFluxer-Native-Voice-01.41-${{ github.run_number }}
+          path: release-package
+      - name: Publish verified manual-install prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          (cd release-package && sha256sum -c VitaFluxer.vpk.sha256)
+          python3 - <<'PY'
+          from zipfile import ZipFile
+          with ZipFile('release-package/VitaFluxer.vpk') as z:
+              assert z.testzip() is None
+              assert 'eboot.bin' in z.namelist()
+              assert 'eboot2.bin' not in z.namelist()
+              assert 'sce_sys/param2.sfo' not in z.namelist()
+          PY
+          if gh release view v01.41-beta1 >/dev/null 2>&1; then
+            echo "Existing beta release must not be overwritten."
+            exit 1
+          fi
+          gh release create v01.41-beta1 --target "$GITHUB_SHA" --prerelease --title "VitaFluxer 01.41 — Public Beta 1" --notes-file docs/RELEASE-01.41-BETA1.md release-package/VitaFluxer.vpk release-package/VitaFluxer.vpk.sha256
+          gh release view v01.41-beta1 --json tagName,isPrerelease,isDraft,assets,url
