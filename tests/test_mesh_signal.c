@@ -8,10 +8,23 @@ int main(void){
  json_t *j=json_pack("{s:s,s:I,s:s}","t","offer","g",(json_int_t)123,"sdp",s);assert(vf_mesh_signal_ok(j));json_decref(j);
  j=json_pack("{s:s,s:i,s:n}","t","ice","g",1,"c");assert(vf_mesh_signal_ok(j));json_decref(j);
  j=json_pack("{s:s,s:i}","t","offer","g",0);assert(!vf_mesh_signal_ok(j));json_decref(j);
+ j=json_pack("{s:s,s:i,s:[s]}","t","want","v",1,"sids","TR_peer_microphone");assert(vf_mesh_signal_ok(j));json_decref(j);
+ j=json_pack("{s:s,s:i,s:[i]}","t","want","v",1,"sids",42);assert(!vf_mesh_signal_ok(j));json_decref(j);
+ j=json_pack("{s:s,s:I,s:[]}","t","want","v",(json_int_t)INT64_C(9007199254740992),"sids");assert(!vf_mesh_signal_ok(j));json_decref(j);
+ j=json_pack("{s:s,s:i,s:[{s:s,s:s}]}","t","tracks","v",1,"tracks","sid","TR_peer_microphone","src","microphone");assert(vf_mesh_signal_ok(j));json_decref(j);
+ j=json_pack("{s:s,s:i,s:[{}]}","t","tracks","v",1,"tracks");assert(!vf_mesh_signal_ok(j));json_decref(j);
  assert(vf_mesh_new_generation(0,1,100,101));
  assert(!vf_mesh_new_generation(0,1,101,100));
  assert(!vf_mesh_new_generation(0,1,101,101));
  assert(!vf_mesh_new_generation(1,1,100,101));
  assert(!vf_mesh_new_generation(0,0,0,101));
+ json_int_t first=vf_mesh_next_generation(0,99999),second=vf_mesh_next_generation(first,1),third=vf_mesh_next_generation(second,0);
+ assert(first>0&&second==first+1&&third==second+1);
+ assert(vf_mesh_new_generation(0,1,first,second));
+ assert(!vf_mesh_new_generation(0,1,third,second));
+ assert(vf_mesh_rejoin_budget(0,0)&&vf_mesh_rejoin_budget(2,1000));
+ assert(!vf_mesh_rejoin_budget(3,29999)&&vf_mesh_rejoin_budget(3,30000));
+ assert(vf_mesh_retryable_transport(-3)&&vf_mesh_retryable_transport(-4)&&vf_mesh_retryable_transport(-6)&&vf_mesh_retryable_transport(-8));
+ assert(!vf_mesh_retryable_transport(0)&&!vf_mesh_retryable_transport(-9)&&!vf_mesh_retryable_transport(-7));
  return 0;
 }

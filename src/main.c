@@ -35,6 +35,7 @@ const char *vf_log_display(void);
 #include "qrcodegen.h"
 #include "login_url.h"
 #include "update/updater.h"
+#include "tls/ca_bundle.h"
 #include <psp2/appmgr.h>
 #include <psp2/kernel/sysmem.h>
 #include <psp2/power.h>
@@ -246,7 +247,7 @@ int main(void){
  sceKernelChangeThreadCpuAffinityMask(sceKernelGetThreadId(),SCE_KERNEL_CPU_MASK_USER_0);
  if(vita2d_init_advanced_with_msaa(16*1024*1024,SCE_GXM_MULTISAMPLE_2X)<0){console_logf("[gpu] init failed");return 1;}
  console_logf("[gpu] pool=16 MiB MSAA=2x");char a[256],b[256],c[256];net_app_path(a,sizeof a,"data/fonts/Inter-Regular.ttf");net_app_path(b,sizeof b,"data/fonts/Inter-SemiBold.ttf");net_app_path(c,sizeof c,"data/emoji_atlas.png");if(!ui_init(a,b,c)){vita2d_fini();return 1;}
- settings_load();draw_brand_splash();update_confirm_boot();sounds_init();settings_apply_mic_source();if(!unlock_app()){sceKernelExitProcess(0);return 0;}vault_ok=startup_vault();int add=take_add_account();console_logf("[vault] open result=%d",vault_ok);if(!add&&vault_ok&&tokenstore_load(s.token,sizeof s.token)&&vf_token(s.token)){snprintf(status,sizeof status,"Restoring saved session...");}else{vf_clear(s.token,sizeof s.token);if(!vault_ok)snprintf(status,sizeof status,"Storage unavailable; login may be temporary");}int net=net_init();console_logf("[net] init=%d",net);if(net<0)snprintf(status,sizeof status,"Network init failed");else{char ca[256];net_app_path(ca,sizeof ca,"data/cacert.pem");update_start(ca);}unsigned prev=0;int run=1;int down=0,sx=0,sy=0,py=0,drag=0;vf_touch_gesture hold={0};int touch_mode=-1,touch_guard=0;uint64_t stats_at=0,last_stamp=0;unsigned samples=0,contacts=0,fresh=0;int last_touch_error=0,home_sampling_logged=0;sceCtrlSetSamplingMode(SCE_CTRL_MODE_ANALOG);int touch_init=sceTouchSetSamplingState(SCE_TOUCH_PORT_FRONT,SCE_TOUCH_SAMPLING_STATE_START);console_logf("[touch] home sampling start rc=%d",touch_init);
+ settings_load();draw_brand_splash();update_confirm_boot();sounds_init();settings_apply_mic_source();if(!unlock_app()){sceKernelExitProcess(0);return 0;}vault_ok=startup_vault();int add=take_add_account();console_logf("[vault] open result=%d",vault_ok);if(!add&&vault_ok&&tokenstore_load(s.token,sizeof s.token)&&vf_token(s.token)){snprintf(status,sizeof status,"Restoring saved session...");}else{vf_clear(s.token,sizeof s.token);if(!vault_ok)snprintf(status,sizeof status,"Storage unavailable; login may be temporary");}int net=net_init();console_logf("[net] init=%d",net);if(net<0)snprintf(status,sizeof status,"Network init failed");else{char ca[256];net_app_path(ca,sizeof ca,"data/cacert.pem");ca_bundle_init(ca);if(ca_bundle_get())update_start(ca);}unsigned prev=0;int run=1;int down=0,sx=0,sy=0,py=0,drag=0;vf_touch_gesture hold={0};int touch_mode=-1,touch_guard=0;uint64_t stats_at=0,last_stamp=0;unsigned samples=0,contacts=0,fresh=0;int last_touch_error=0,home_sampling_logged=0;sceCtrlSetSamplingMode(SCE_CTRL_MODE_ANALOG);int touch_init=sceTouchSetSamplingState(SCE_TOUCH_PORT_FRONT,SCE_TOUCH_SAMPLING_STATE_START);console_logf("[touch] home sampling start rc=%d",touch_init);
  int call_locked=0,call_guard=0;uint64_t power_next=0,unlock_start=0;
  while(run){SceCtrlData p={0};sceCtrlPeekBufferPositive(0,&p,1);unsigned e=p.buttons&~prev;prev=p.buttons;
  uint64_t power_now=sceKernelGetSystemTimeWide();

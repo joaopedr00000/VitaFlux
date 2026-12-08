@@ -810,13 +810,19 @@ profile_replace('draw_avatar(cx+56,132,42,u,name,COL_BLURPLE);',r'''unsigned rgb
         unsigned swatch=0xff000000u|((rgb&0xffu)<<16)|(rgb&0xff00u)|((rgb>>16)&0xffu);
         if(vf_accent_preview>=0||s_me_accent)ui_rounded_rect(cx+8,80,8,100,4,swatch);
         draw_avatar(cx+56,132,42,u,name,COL_BLURPLE);''')
-profile_replace('setting_button(SA_LOGOUT,cx+2*(bw+8),432,cw-2*(bw+8),52,TR("Log out","Sair da conta"),COL_RED,COL_WHITE);',r'''setting_button(SA_LOGOUT,cx+2*(bw+8),432,cw-2*(bw+8),52,TR("Log out","Sair da conta"),COL_RED,COL_WHITE);
+# Existing profile action layout, verified by #191. Preserve the original logout anchor.
+# Remove any old small switch/lock widgets from the same profile row.
+s=re.sub(r'(?m)^\s*setting_button\(SA_SWITCH,[^\n]*;','',s)
+s=re.sub(r'(?m)^\s*setting_button\(SA_LOCK,[^\n]*;','',s)
+profile_replace('setting_button(SA_LOGOUT,cx+2*(bw+8),432,cw-2*(bw+8),52,TR("Log out","Sair da conta"),COL_RED,COL_WHITE);',r'''setting_button(SA_SWITCH,cx,416,cw,60,TR("Switch saved account","Trocar conta salva"),COL_BLURPLE,COL_TEXT_BRIGHT);
+        setting_button(SA_LOCK,cx,480,(cw-8)/2,29,TR("App lock","Senha local"),COL_ELEVATED,COL_TEXT_BRIGHT);
+        setting_button(SA_LOGOUT,cx+(cw+8)/2,480,(cw-8)/2,29,TR("Log out","Sair da conta"),COL_RED,COL_WHITE);
         int pw=(cw-24)/4;
         char hexlabel[24];snprintf(hexlabel,sizeof hexlabel,"#%06X",rgb);
-        setting_button(VF_SA_ACCENT_HEX,cx,492,pw,40,hexlabel,COL_ELEVATED,COL_TEXT_BRIGHT);
-        setting_button(VF_SA_ACCENT_PALETTE,cx+pw+8,492,pw,40,TR("Palette","Paleta"),COL_ELEVATED,COL_TEXT_BRIGHT);
-        setting_button(VF_SA_ACCENT_SAVE,cx+2*(pw+8),492,pw,40,TR("Save colour","Salvar cor"),vf_accent_preview>=0?COL_BLURPLE:COL_ELEVATED,COL_TEXT_BRIGHT);
-        setting_button(VF_SA_BANNER,cx+3*(pw+8),492,cw-3*(pw+8),40,TR("Banner","Banner"),COL_ELEVATED,COL_TEXT_BRIGHT);''')
+        setting_button(VF_SA_ACCENT_HEX,cx,513,pw,29,hexlabel,COL_ELEVATED,COL_TEXT_BRIGHT);
+        setting_button(VF_SA_ACCENT_PALETTE,cx+pw+8,513,pw,29,TR("Palette","Paleta"),COL_ELEVATED,COL_TEXT_BRIGHT);
+        setting_button(VF_SA_ACCENT_SAVE,cx+2*(pw+8),513,pw,29,TR("Save colour","Salvar cor"),vf_accent_preview>=0?COL_BLURPLE:COL_ELEVATED,COL_TEXT_BRIGHT);
+        setting_button(VF_SA_BANNER,cx+3*(pw+8),513,cw-3*(pw+8),29,TR("Banner","Banner"),COL_ELEVATED,COL_TEXT_BRIGHT);''')
 # Count UTF-8 code points in the saved bio; the provider enforces the actual instance limit.
 profile_replace('setting_button(SA_BIO,cx+12,300,half-24,40,TR("Edit bio","Editar biografia"),COL_SIDEBAR,COL_TEXT_BRIGHT);',r'''unsigned bio_count=0;for(const unsigned char *bp=(const unsigned char *)s_me_bio;*bp;bp++)if((*bp&0xc0)!=0x80)bio_count++;
         char bio_count_text[24];snprintf(bio_count_text,sizeof bio_count_text,"%u",bio_count);
@@ -1747,15 +1753,21 @@ print("Native Fluxer video-reference visual pass installed")
 # policy and original URL validation; only the opened image gets extra frames.
 p=Path("upstream/src/ui/imagecache.c")
 s=p.read_text()
-gp_replace('#define MAX_FRAMES  12', '#define MAX_FRAMES  48\n#define VF_CHAT_FRAMES 12')
+gp_replace('#define MAX_FRAMES  12', '#define MAX_FRAMES  96\n#define VF_CHAT_FRAMES 12')
 gp_replace('    if(!strncmp(url,"vf-stream:",10))return vf_stream_preview_fetch(url,out,outn);','    if(!strncmp(url,"vf-focus:",9))url+=9;\n    if(!strncmp(url,"vf-stream:",10))return vf_stream_preview_fetch(url,out,outn);')
 gp_replace('if (!url||strlen(url)>=IMG_URL_CAP||(strncmp(url,"vf-stream:",10)&&!vf_media_url(url))) return NULL;', 'if (!url||strlen(url)>=IMG_URL_CAP)return NULL;\n    const char *source=!strncmp(url,"vf-focus:",9)?url+9:url;\n    if(strncmp(source,"vf-stream:",10)&&!vf_media_url(source))return NULL;')
 # Bounded downsampling to prioritize temporal resolution in the viewer.
 a=s.index('static int gif_to_rgba(')
 s=s[:a]+r'''static int vf_focus_entry(const entry *e){return !strncmp(e->url,"vf-focus:",9);}
-static void vf_anim_dimensions(const entry *e,int w,int h,int *dw,int *dh){
+static void vf_anim_dimensions(const entry *e,int w,int h,int frames,int *dw,int *dh){
     *dw=w;*dh=h;if(!vf_focus_entry(e))return;
-    int max=w>h?w:h;if(max>192){*dw=w*192/max;*dh=h*192/max;if(*dw<1)*dw=1;if(*dh<1)*dh=1;}
+    int max=w>h?w:h,side=max>192?192:max,want=frames<MAX_FRAMES?frames:MAX_FRAMES;
+    for(;;){
+        *dw=w*side/max;*dh=h*side/max;if(*dw<1)*dw=1;if(*dh<1)*dh=1;
+        size_t cost=(size_t)((*dw+63)&~63)*(*dh)*4;
+        if(cost*(size_t)want<=4u*1024u*1024u||side<=80)break;
+        side-=8;if(side<80)side=80;
+    }
 }
 static int vf_anim_count(const entry *e,int frames,int w,int h){
     int max=vf_focus_entry(e)?MAX_FRAMES:VF_CHAT_FRAMES;
@@ -1771,7 +1783,7 @@ static void vf_anim_copy(unsigned char *dst,const unsigned char *src,int w,int h
 '''+s[a:]
 a=s.index('    int nf=frames<MAX_FRAMES?frames:MAX_FRAMES;',s.index('static int gif_to_rgba'))
 b=s.index('\n    return nf;',a)
-s=s[:a]+r'''    int dw,dh;vf_anim_dimensions(e,w,h,&dw,&dh);
+s=s[:a]+r'''    int dw,dh;vf_anim_dimensions(e,w,h,frames,&dw,&dh);
     int nf=vf_anim_count(e,frames,dw,dh);
     size_t stride=(size_t)w*h*4,ds=(size_t)dw*dh*4;
     unsigned char *out=data;
@@ -1787,7 +1799,7 @@ s=s[:a]+r'''    int dw,dh;vf_anim_dimensions(e,w,h,&dw,&dh);
     e->rgba=out;e->rgba_w=dw;e->rgba_h=dh;e->rgba_n=nf;'''+s[b:]
 a=s.index('    int nf=total<MAX_FRAMES?total:MAX_FRAMES;',s.index('static int webp_to_rgba'))
 b=s.index('\n    WebPAnimDecoderDelete(dec);',a)
-s=s[:a]+r'''    int dw,dh;vf_anim_dimensions(e,w,h,&dw,&dh);
+s=s[:a]+r'''    int dw,dh;vf_anim_dimensions(e,w,h,total,&dw,&dh);
     int nf=vf_anim_count(e,total,dw,dh);
     size_t stride=(size_t)dw*dh*4;
     unsigned char *out=malloc((size_t)nf*stride);if(!out){WebPAnimDecoderDelete(dec);return 0;}
@@ -1827,28 +1839,30 @@ gp_replace('vita2d_texture *t = s_lightbox_url[0] ? imagecache_get_anim(s_lightb
 gp_replace('    ui_prime_glyphs();  // one-time; inside the draw frame (safe on Vita3K)','    ui_prime_glyphs();  // one-time; inside the draw frame (safe on Vita3K)\n    if(s_lightbox_open){ui_rect(0,0,SCREEN_W,SCREEN_H,COL_CHAT);draw_lightbox();draw_toast();return;}')
 gp_replace('bool browser_wants_redraw(void)\n{','bool browser_wants_redraw(void)\n{\n    if(s_lightbox_open)return true;')
 p.write_text(s)
-print("Focused animation viewer installed (48 frames maximum, 4 MiB aligned texture budget)")
+print("Focused animation viewer installed (96 frames maximum, 4 MiB aligned texture budget)")
 
 
 # Low-cost native interaction polish: geometry and hit boxes stay unchanged.
 p=Path("upstream/src/ui/browser.c")
 s=p.read_text()
+gp_replace('#include "ui/browser.h"','#include "ui/browser.h"\n#include "scroll_physics.h"')
 gp_replace('static int  s_msg_scroll = 0;',r'''static int  s_msg_scroll = 0;
-static float vf_scroll_v,vf_scroll_frac;
+static float vf_scroll_v;
+static vf_scroll_motion vf_scroll_m;
 static long long vf_scroll_drag_at,vf_scroll_at;
 static char vf_scroll_cid[24];
-void browser_scroll_cancel(void){vf_scroll_v=0;vf_scroll_frac=0;vf_scroll_drag_at=0;vf_scroll_at=0;}
+void browser_scroll_cancel(void){vf_scroll_v=0;vf_scroll_m=(vf_scroll_motion){0};vf_scroll_drag_at=0;vf_scroll_at=0;}
 void browser_scroll_release(void){
     long long now=now_ms();
-    if(!vf_scroll_drag_at||now-vf_scroll_drag_at>150){browser_scroll_cancel();return;}
+    if(!vf_scroll_drag_at||g_settings.low_battery){browser_scroll_cancel();return;}
+    vf_scroll_m=vf_scroll_launch(vf_scroll_v,now-vf_scroll_drag_at);
+    if(!vf_scroll_m.v){browser_scroll_cancel();return;}
     vf_scroll_at=now;
 }''')
 gp_replace('s_msg_scroll -= (dy*3)/2;  // faster direct scrolling, no artificial frame delay',r'''/* Direct finger tracking; momentum only begins after physical release. */
         s_msg_scroll -= dy;
         long long t=now_ms(),dt=vf_scroll_drag_at?t-vf_scroll_drag_at:16;
-        if(dt<8)dt=8;if(dt>120)dt=120;
-        float v=-(float)dy/(float)dt;if(v>2.0f)v=2.0f;if(v< -2.0f)v=-2.0f;
-        vf_scroll_v=vf_scroll_drag_at?vf_scroll_v*0.35f+v*0.65f:v;
+        vf_scroll_v=vf_scroll_sample(vf_scroll_v,-dy,dt,vf_scroll_drag_at!=0);
         vf_scroll_drag_at=t;vf_scroll_at=0;
         snprintf(vf_scroll_cid,sizeof vf_scroll_cid,"%s",s_open_ch.id);''')
 gp_replace('void browser_input(unsigned pressed, unsigned held, int ly)\n{','void browser_input(unsigned pressed, unsigned held, int ly)\n{\n    if(pressed||ly>40||ly< -40)browser_scroll_cancel();')
@@ -1858,13 +1872,14 @@ gp_replace('    ui_prime_glyphs();  // one-time; inside the draw frame (safe on 
         if(g_settings.low_battery||!s_have_open||strcmp(vf_scroll_cid,s_open_ch.id)||s_menu||vf_side_context||vf_server_menu||vf_social_mode||s_inbox_mode||s_settings_open||s_friends_open||s_discover_open||s_lightbox_open||s_prof_open||s_compose_active||s_attach_open||s_search_open||s_confirm_open||s_forward_open||s_mention_open||s_pins_open||s_forum_view){browser_scroll_cancel();}
         else{
             long long t=now_ms(),dt=t-vf_scroll_at;vf_scroll_at=t;
-            if(dt>50)dt=50;if(dt<0)dt=0;
-            vf_scroll_frac+=vf_scroll_v*(float)dt;
-            int pixels=(int)vf_scroll_frac;vf_scroll_frac-=pixels;s_msg_scroll+=pixels;
-            if(s_msg_scroll<0){s_msg_scroll=0;browser_scroll_cancel();}
-            else{float decay=1.0f-(float)dt/180.0f;if(decay<0)decay=0;vf_scroll_v*=decay;
-                if(vf_scroll_v<0.045f&&vf_scroll_v> -0.045f)browser_scroll_cancel();
-                s_want_bottom=false;s_want_unread=false;}
+            if(dt<0||dt>150){browser_scroll_cancel();}
+            else{
+                int pixels=vf_scroll_step(&vf_scroll_m,(unsigned)dt);
+                s_msg_scroll+=pixels;s_want_bottom=false;s_want_unread=false;
+                if(s_msg_scroll<=0&&pixels<0){s_msg_scroll=0;browser_scroll_cancel();}
+                else if(s_msg_scroll>=s_prev_max&&pixels>0){s_msg_scroll=s_prev_max;browser_scroll_cancel();}
+                else if(!vf_scroll_m.v)browser_scroll_cancel();
+            }
         }
     }''')
 # Deliberately animate opacity, not hitbox positions. No extra render targets.
@@ -1928,19 +1943,23 @@ gp_replace('ui_rounded_rect(x+12,ry,w-24,49,14,i==s_menu_sel?COL_SELECTED:COL_SI
            'vf_context_row(x+12,ry,w-24,49,14,i==s_menu_sel);')
 gp_replace('pi_draw(s_menu_acts[i]==ACT_REACT?PI_SMILEY:s_menu_acts[i]==ACT_REPLY?PI_CHAT_CIRCLE:s_menu_acts[i]==ACT_PIN?PI_PUSH_PIN:PI_LIST,x+38,ry+25,24,col);',r'''phosphor_icon icon=PI_LIST;
             switch(s_menu_acts[i]){
-                case ACT_DOWNLOAD:icon=PI_DOWNLOAD;break;
+                case ACT_DOWNLOAD:icon=PI_DOWNLOAD_SIMPLE;break;
                 case ACT_REACT:icon=PI_SMILEY;break;
                 case ACT_REPLY:icon=PI_ARROW_BEND_UP_LEFT;break;
-                case ACT_THREAD:icon=PI_HASH;break;
-                case ACT_FORWARD:icon=PI_SHARE_FAT;break;
+                case ACT_THREAD:icon=PI_FLUXER_FORUM_CHANNEL;break;
+                case ACT_FORWARD:icon=PI_ARROW_BEND_UP_RIGHT;break;
                 case ACT_PIN:icon=PI_PUSH_PIN;break;
-                case ACT_COPY:case ACT_COPYLINK:icon=PI_COPY;break;
+                case ACT_COPY:icon=PI_CLIPBOARD_TEXT;break;
+                case ACT_COPYLINK:icon=PI_LINK;break;
                 case ACT_EDIT:icon=PI_PENCIL_SIMPLE;break;
                 case ACT_DELETE:icon=PI_TRASH;break;
-                case ACT_SAVE:case ACT_UNSAVE:case ACT_BOOKMARK_CHECK:icon=PI_STAR;break;
-                case ACT_REPORT:icon=PI_WARNING_CIRCLE;break;
+                case ACT_SAVE:icon=PI_BOOKMARK_SIMPLE;break;
+                case ACT_UNSAVE:icon=PI_BOOKMARK_SIMPLE_FILL;break;
+                case ACT_BOOKMARK_CHECK:icon=PI_ARROWS_CLOCKWISE;break;
+                case ACT_REPORT:icon=PI_FLAG;break;
                 case ACT_AUDIO:icon=PI_SPEAKER_HIGH;break;
                 case ACT_JOIN_HISTORY:icon=PI_PHONE;break;
+                case ACT_PUBLISH:icon=PI_FLUXER_ANNOUNCEMENT_CHANNEL;break;
                 default:break;
             }
             pi_draw(icon,x+38,ry+25,26,col);''')
@@ -1956,7 +1975,7 @@ gp_replace('ui_rounded_rect(182,y,596,58,15,i==vf_server_sel?COL_SELECTED:COL_EL
 gp_replace('ui_rounded_rect(182,y,596,51,14,i==vf_server_sel?COL_SELECTED:COL_ELEVATED);',
            'vf_context_row(182,y,596,51,14,i==vf_server_sel);')
 gp_replace('pi_draw(i==5?PI_CHECK:i==3||i==4?PI_BELL:PI_LIST,210,y+25,24,col);',
-           'const phosphor_icon icons[]={PI_FOLDER_OPEN,PI_PENCIL_SIMPLE,PI_FOLDER_OPEN,PI_SPEAKER_SLASH,PI_BELL,PI_CHECK,PI_SIGN_OUT,PI_COPY,PI_DOWNLOAD,PI_WARNING_CIRCLE};pi_draw(icons[i],210,y+25,26,col);')
+           'const phosphor_icon icons[]={PI_FOLDER_PLUS,PI_PENCIL_SIMPLE,PI_FOLDER_MINUS,PI_BELL_SLASH,PI_BELL,PI_CHECK,PI_SIGN_OUT,PI_SNOWFLAKE,PI_DOWNLOAD_SIMPLE,PI_FLAG};pi_draw(icons[i],210,y+25,26,col);')
 gp_replace('ui_rounded_rect(212,y,536,40,6,i==vf_folder_sel?COL_SELECTED:COL_ELEVATED);',
            'vf_context_row(212,y,536,40,12,i==vf_folder_sel);')
 # Voice preview: large connect surface and three rounded controls, same actions.
@@ -1977,3 +1996,67 @@ gp_replace('ui_rounded_rect(170,96,620,68+n*64,20,COL_SIDEBAR);',
            'ui_rounded_rect(170,96,620,68+n*64,20,COL_ELEVATED);')
 p.write_text(s)
 print("Applied active-theme contextual focus and native rounded actions")
+
+
+# Official channel glyphs and distinct contextual action icons.
+p=Path("upstream/src/ui/browser.c")
+s=p.read_text()
+s=s.replace("ty==CH_FORUM?PI_CHAT_TEARDROP_TEXT:ty==CH_VOICE?(vf_visual_locked(row->ch->id)?PI_LOCK_KEY:PI_SPEAKER_HIGH):ty==CH_ANNOUNCE?PI_MEGAPHONE:PI_HASH","ty==CH_FORUM?PI_FLUXER_FORUM_CHANNEL:ty==CH_VOICE?(vf_visual_locked(row->ch->id)?PI_FLUXER_LOCKED_VOICE_CHANNEL:PI_FLUXER_VOICE_CHANNEL):ty==CH_ANNOUNCE?PI_FLUXER_ANNOUNCEMENT_CHANNEL:PI_FLUXER_TEXT_CHANNEL")
+s=s.replace("c->type==CH_FORUM?PI_CHAT_TEARDROP_TEXT:c->type==CH_VOICE?PI_SPEAKER_HIGH:c->type==CH_ANNOUNCE?PI_MEGAPHONE:PI_HASH","c->type==CH_FORUM?PI_FLUXER_FORUM_CHANNEL:c->type==CH_VOICE?PI_FLUXER_VOICE_CHANNEL:c->type==CH_ANNOUNCE?PI_FLUXER_ANNOUNCEMENT_CHANNEL:PI_FLUXER_TEXT_CHANNEL")
+s=s.replace("vf_visual_locked(row->ch->id)?PI_LOCK_KEY:PI_SPEAKER_HIGH","vf_visual_locked(row->ch->id)?PI_FLUXER_LOCKED_VOICE_CHANNEL:PI_FLUXER_VOICE_CHANNEL")
+gp_replace("pi_draw(i==0?PI_CHAT_CIRCLE:PI_LIST,210,y+29,26,COL_TEXT_BRIGHT);","pi_draw(vf_side_is_friend?(i==0?PI_USER_CIRCLE:PI_SNOWFLAKE):(i==0?PI_CHAT_CIRCLE:i==1?PI_LINK:i==2?PI_SNOWFLAKE:PI_USER_CIRCLE),210,y+29,26,COL_TEXT_BRIGHT);")
+gp_replace("pi_draw(i==0?PI_CHECK:i==1?PI_BELL:PI_LIST,210,y+29,26,COL_TEXT_BRIGHT);","pi_draw(quick?(i==0?PI_CHECK:i==1?PI_BELL:PI_DOTS_THREE):(i==0?PI_BELL_SLASH:PI_BELL),210,y+29,26,COL_TEXT_BRIGHT);")
+p.write_text(s)
+
+
+
+# Account picker: enlarge native touch surfaces independently of profile layout.
+p=Path("upstream/src/ui/browser.c")
+s=p.read_text()
+# Use a fixed safe rectangle for up to eight accounts.
+pattern=r'(?s)(static void draw_accounts\s*\(void\)\s*\{).*?\n\}'
+def vf_account_draw(m):
+    return m.group(1)+r'''
+    if (!s_accounts_open) return;
+    ui_rect(0,0,SCREEN_W,SCREEN_H,RGBA8(0,0,0,176));
+    int count=s_accounts_n;if(count<0)count=0;if(count>ACCOUNTS_MAX)count=ACCOUNTS_MAX;
+    int cw=700,ch=112+count*48,cx=(SCREEN_W-cw)/2,cy=(SCREEN_H-ch)/2;
+    ui_rounded_rect(cx,cy,cw,ch,20,COL_ELEVATED);
+    ui_text_bold_clip(cx+24,cy+14,FS_HEADER,COL_TEXT_BRIGHT,TR("Saved accounts","Contas salvas"),cw-80);
+    pi_draw(PI_X,cx+cw-30,cy+28,24,COL_TEXT_MUTED);
+    int y=cy+56;
+    for(int i=0;i<count;i++){
+        bool active=store_me_id()[0]&&!strcmp(s_accounts[i].id,store_me_id());
+        vf_context_row(cx+12,y,cw-24,44,13,active||(s_modal_kind==2&&i==s_modal_sel));
+        char url[256]="";
+        if(s_accounts[i].avatar[0]&&s_accounts[i].id[0])
+            snprintf(url,sizeof url,"https://fluxerusercontent.com/avatars/%s/%s.png?size=64",s_accounts[i].id,s_accounts[i].avatar);
+        draw_avatar(cx+38,y+22,18,url,s_accounts[i].name,COL_BLURPLE);
+        ui_text_bold_clip(cx+70,y+10,FS_BODY,COL_TEXT_BRIGHT,s_accounts[i].name,cw-206);
+        if(active){pi_draw(PI_CHECK,cx+cw-110,y+22,20,COL_GREEN);ui_text_clip(cx+cw-92,y+12,FS_TINY,COL_GREEN,TR("Active","Ativa"),72);}
+        else pi_draw(PI_CARET_RIGHT,cx+cw-30,y+22,18,COL_TEXT_MUTED);
+        s_acc_hit_y0[i]=y;s_acc_hit_y1[i]=y+44;y+=48;
+    }
+    int bx=cx+12,bw=cw-24,bh=48;
+    ui_rounded_rect(bx,y,bw,bh,14,COL_BLURPLE);
+    pi_draw(PI_PLUS,bx+28,y+24,24,COL_TEXT_BRIGHT);
+    ui_text_bold_clip(bx+52,y+12,FS_BODY,COL_TEXT_BRIGHT,TR("Add account","Adicionar conta"),bw-64);
+    s_acc_add_r[0]=bx;s_acc_add_r[1]=y;s_acc_add_r[2]=bw;s_acc_add_r[3]=bh;
+    if(s_modal_kind==2&&s_modal_sel==count)focus_outline(s_acc_add_r);
+}'''
+before_picker=s
+s,n=re.subn(pattern,vf_account_draw,s)
+if n!=1: print("Account picker variant not converted; existing picker retained",n)
+s,n=re.subn(r'if\s*\(\s*y\s*>=\s*s_acc_hit_y0\[i\]\s*&&\s*y\s*<\s*s_acc_hit_y1\[i\]\s*\)', 'if (x>=142&&x<818&&y>=s_acc_hit_y0[i]&&y<s_acc_hit_y1[i])',s)
+if n!=1:
+    print("Account picker touch variant unchanged; restoring original picker",n)
+    s=before_picker
+print("Account controls:",[line.strip()[:160] for line in s.splitlines() if "setting_button(SA_SWITCH" in line or "setting_register(SA_SWITCH" in line])
+p.write_text(s)
+
+
+# Validate picker state without changing the vault or token format.
+p=Path("upstream/src/ui/browser.c")
+s=p.read_text()
+gp_replace('s_accounts_n = accounts_load(s_accounts, ACCOUNTS_MAX);','s_accounts_n = accounts_load(s_accounts, ACCOUNTS_MAX);\n    if(s_accounts_n<0)s_accounts_n=0;if(s_accounts_n>ACCOUNTS_MAX)s_accounts_n=ACCOUNTS_MAX;\n    s_modal_kind=0;s_modal_sel=0;')
+p.write_text(s)

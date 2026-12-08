@@ -2,6 +2,7 @@
 #include "ui/ime.h"
 #include "ui/ui.h"
 #include "ui/theme.h"
+#include "ui/phosphor.h"
 #include "ui/imagecache.h"
 #include "model/settings.h"
 #include <vita2d.h>
@@ -48,7 +49,7 @@ void vf_expression_modal(const char *cid,const char *gid){
   vita2d_start_drawing();vita2d_clear_screen();ui_rect(0,0,960,544,COL_CHAT);
   ui_text_bold(24,10,FS_TITLE,COL_TEXT_BRIGHT,stickers?TR("Server stickers","Stickers do servidor"):TR("GIFs - trending / search","GIFs - populares / busca"));
   if(preview&&n>0){vf_expression *e=&items[sel];ui_text_clip(24,48,FS_SMALL,COL_TEXT_MUTED,e->title,912);ui_rounded_rect(180,80,600,380,20,COL_ELEVATED);
-   vita2d_texture *t=e->preview[0]?imagecache_get_anim(e->preview,sceKernelGetProcessTimeWide()/1000ull):NULL;fit(t,190,90,580,340);
+   long long ms=sceKernelGetProcessTimeWide()/1000ull;vita2d_texture *t=e->preview[0]?imagecache_get_focus(e->preview,ms):NULL;if(!t&&e->preview[0])t=imagecache_get_anim(e->preview,ms);fit(t,190,90,580,340);
    if(!t)ui_text_clip(200,260,FS_BODY,COL_TEXT_MUTED,e->preview[0]?TR("Loading preview...","Carregando prévia..."):TR("Preview unavailable","Prévia indisponível"),550);
    ui_text_clip(200,432,FS_TINY,COL_TEXT_MUTED,status?TR("Send failed - try again","Falha ao enviar - tente novamente"):e->provider,550);
   }else{
@@ -59,7 +60,7 @@ void vf_expression_modal(const char *cid,const char *gid){
     ui_text_clip(x+8,y+95,FS_TINY,COL_TEXT_BRIGHT,e->title,164);}
   }
   const char *labels[]={TR("GIF / Sticker","GIF / Sticker"),TR("Search","Buscar"),preview?TR("Send","Enviar"):TR("Preview","Visualizar"),preview?TR("Back","Voltar"):TR("Close","Fechar")};
-  for(int i=0;i<4;i++){ui_rounded_rect(i*240+4,476,232,56,16,i==2?COL_BLURPLE:COL_ELEVATED);ui_text_clip(i*240+12,492,FS_BODY,COL_TEXT_BRIGHT,labels[i],216);}
+  for(int i=0;i<4;i++){ui_rounded_rect(i*240+4,476,232,56,16,i==2?COL_BLURPLE:COL_ELEVATED);const phosphor_icon icons[]={PI_STICKER,PI_MAGNIFYING_GLASS,preview?PI_PAPER_PLANE_RIGHT:PI_EYE,preview?PI_ARROW_LEFT:PI_X};pi_draw(icons[i],i*240+24,504,24,COL_TEXT_BRIGHT);ui_text_clip(i*240+45,492,FS_BODY,COL_TEXT_BRIGHT,labels[i],184);}
   vita2d_end_drawing();vita2d_swap_buffers();sceDisplayWaitVblankStart();
  }
  free(items);

@@ -41,11 +41,27 @@ static inline int vf_mesh_layout(const char *s,vf_mesh_line out[4]){
 static inline int vf_mesh_new_generation(int offerer,int remote,json_int_t current,json_int_t incoming){
  return !offerer&&remote&&incoming>current;
 }
+/* Generations must be monotonic during a process lifetime: the answerer
+ * rejects a stale generation. A random number for every new offer violates
+ * this rule. The first seed is random, later generations increment. */
+static inline json_int_t vf_mesh_next_generation(json_int_t previous,uint64_t seed){
+ if(previous>0&&previous<INT64_C(9007199254740991))return previous+1;
+ return (json_int_t)((seed&UINT64_C(0x000fffffffffffff))|1u);
+}
+static inline int vf_mesh_retryable_transport(int result){return result==-3||result==-4||result==-6||result==-8;}
+static inline int vf_mesh_rejoin_budget(unsigned used,unsigned long long elapsed){
+ return elapsed>=30000||used<3;
+}
 static inline int vf_mesh_offerer(const char *self,const char *peer){return strcmp(self,peer)<0;}
 static inline int vf_mesh_conn_ok(const char *s){return s&&*s&&strlen(s)<129&&strspn(s,"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")==strlen(s);}
 static inline int vf_mesh_signal_ok(json_t *j){
  const char *t=json_string_value(json_object_get(j,"t"));if(!t)return 0;
- if(!strcmp(t,"tracks")||!strcmp(t,"want")){json_t *v=json_object_get(j,"v"),*a=json_object_get(j,!strcmp(t,"tracks")?"tracks":"sids");return json_is_integer(v)&&json_integer_value(v)>0&&json_is_array(a)&&json_array_size(a)<=4;}
+ if(!strcmp(t,"tracks")||!strcmp(t,"want")){json_t *v=json_object_get(j,"v"),*a=json_object_get(j,!strcmp(t,"tracks")?"tracks":"sids");if(!json_is_integer(v)||json_integer_value(v)<=0||json_integer_value(v)>INT64_C(9007199254740991)||!json_is_array(a)||json_array_size(a)>4)return 0;
+  size_t i;json_t *item;json_array_foreach(a,i,item){
+   const char *sid=json_string_value(!strcmp(t,"tracks")?json_object_get(item,"sid"):item);
+   if(!sid||!*sid||strlen(sid)>=160)return 0;
+   if(!strcmp(t,"tracks")){const char *src=json_string_value(json_object_get(item,"src"));if(!src||!*src||strlen(src)>=48)return 0;}
+  }return 1;}
  json_t *g=json_object_get(j,"g");if(!json_is_integer(g)||json_integer_value(g)<0||json_integer_value(g)>INT64_C(9007199254740991))return 0;
  if(!strcmp(t,"offer")||!strcmp(t,"answer")){const char *s=json_string_value(json_object_get(j,"sdp"));return s&&*s&&strlen(s)<VF_MESH_SDP_MAX&&json_integer_value(g)>0;}
  if(!strcmp(t,"need-offer"))return 1;

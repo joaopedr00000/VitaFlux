@@ -105,6 +105,14 @@ static void append_locked(const char *line,unsigned n){
 static void emit(const char *fmt,va_list ap){
  if(vf_log_health()<0)return;
  static const char *const safe[]={
+ "[p2p] audio latency trim stream=%u packets=%u","[video] VP9 adaptive height=%u mean_us=%u",
+ "[rtc] audio receiver capacity reached",
+ "[p2p] remote microphone subscription=%d","[p2p] media advertisement refresh=%u",
+ "[rtc] audio receiver rebound","[rtc] audio receive stalled; resubscribe",
+ "[rtc] media startup timeout pub=%d sub=%d track=%d","[p2p] rejoin attempt=%u",
+ "[rtc] speaker reconfig rc=%d len=%d rate=%d","[p2p] waiting for same peer rejoin",
+ "[p2p] failure stage=%d rc=%d","[p2p] speaker attempt=%d type=%d rc=%d","[p2p] speaker config type=%d len=%d rate=%d","[p2p] audio workers started","[p2p] exit detail stage=%d overflow=%d workers=%d rx_ready=%d tx_ready=%d media=%d",
+ "[icons] raster or atlas unavailable; fallback active",
  "[video] HD window height=%u fps=%u mean_us=%u samples=%u","[video] HD adaptive fps=10 mean_us=%u","[video] HD adaptive fps=24 mean_us=%u","[video] HD adaptive fps=15 mean_us=%u","[video] HD YUV fallback rc=%d","[video] HD YUV stages decode_us=%u scale_us=%u output=%ux%u",
  "[video] HD AVC stage=%d rc=%d bytes=%u","[video] HD AVC ready %ux%u refs=%u","[video] HD AVC setup failed rc=%d","[video] HD local fallback height=%u us=%u",
  "[video] AVC alloc fallback bytes=%u phy_rc=%d cdram_rc=%d","[video] AVC open stage=%d rc=%d bytes=%u","[p2p] video feedback height=%u fps=%u bps=%u remb=%d pli=%d",
