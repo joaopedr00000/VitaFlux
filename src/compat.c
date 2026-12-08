@@ -60,7 +60,7 @@ static int make_session(const char *dir){
  for(unsigned attempt=0;attempt<32;attempt++){
   snprintf(session,sizeof session,"session-%016llx-%08x.txt",(unsigned long long)tick.tick,rnd+attempt);
   snprintf(active,sizeof active,"%s/%s",dir,session);
-  char head[256];int n=snprintf(head,sizeof head,"VitaFlux %s build=%s session=%s\nLocal diagnostics; no credentials or messages.\n",VF_APP_VERSION,VF_BUILD_ID,session);
+  char head[256];int n=snprintf(head,sizeof head,"VitaFluxer %s build=%s session=%s\nLocal diagnostics; no credentials or messages.\n",VF_APP_VERSION,VF_BUILD_ID,session);
   if(n<0||n>=(int)sizeof head)break;
   SceUID fd=sceIoOpen(active,SCE_O_WRONLY|SCE_O_CREAT|SCE_O_EXCL,0600);
   if(fd<0)continue;
@@ -84,7 +84,7 @@ void vf_log_init(void){
  if(!make_session(primary)&&!make_session(fallback))__atomic_store_n(&health,-1,__ATOMIC_RELEASE);
 }
 int vf_log_health(void){return __atomic_load_n(&health,__ATOMIC_ACQUIRE);}
-const char *vf_log_build(void){return "VitaFlux " VF_APP_VERSION " / " VF_BUILD_ID;}
+const char *vf_log_build(void){return "VitaFluxer " VF_APP_VERSION " / " VF_BUILD_ID;}
 const char *vf_log_display(void){
  static char text[192];if(!lock())return "Logger unavailable";
  if(vf_log_health()<0)snprintf(text,sizeof text,"Write failed: %s",*active?active:"no writable log directory");

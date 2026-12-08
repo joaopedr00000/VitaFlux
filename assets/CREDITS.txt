@@ -1,11 +1,11 @@
-VitaFlux — projeto independente CangaçoDev BR (Brasil)
+VitaFluxer — projeto independente CangaçoDev BR (Brasil)
 Unofficial PlayStation Vita client for Fluxer. Not endorsed, sponsored or operated by Fluxer Platform AB.
 Fluxer and the Fluxer logo are trademarks of Fluxer Platform AB (Sweden).
 Fluxer source: AGPL-3.0; Fluxer artwork: CC BY-SA 4.0.
 https://fluxer.com/about
 https://fluxer.com/trademark
 https://github.com/fluxerapp/fluxer
-Brand artwork supplied for VitaFlux; resized for the Vita.
+Brand artwork supplied for VitaFluxer; resized for the Vita.
 Based on ThePurpleChat and Cordless by Brendon Moncada and contributors (MIT).
 Additional credits: VitaSDK, libvita2d, Phosphor, NanoSVG, LiveKit, libdatachannel, libjuice, libsrtp, usrsctp, Mbed TLS, Opus, QR Code generator by Project Nayuki, and all contributors. Third-party licenses remain applicable.
 

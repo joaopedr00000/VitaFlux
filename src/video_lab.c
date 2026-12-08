@@ -21,7 +21,7 @@
 #ifndef VF_BUILD_ID
 #define VF_BUILD_ID "unknown"
 #endif
-#define LAB "VitaFlux Video Lab 1.1"
+#define LAB "VitaFluxer Video Lab 1.1"
 #define N 120
 #define MAX_AU (2u*1024u*1024u)
 static FILE *lab_log;

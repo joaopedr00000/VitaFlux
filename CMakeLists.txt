@@ -2,14 +2,14 @@ cmake_minimum_required(VERSION 3.16)
 if(NOT DEFINED CMAKE_TOOLCHAIN_FILE)
  set(CMAKE_TOOLCHAIN_FILE "$ENV{VITASDK}/share/vita.toolchain.cmake" CACHE PATH "Vita toolchain")
 endif()
-project(VitaFlux C CXX)
+project(VitaFluxer C CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 include("$ENV{VITASDK}/share/vita.cmake" REQUIRED)
 set(CMAKE_C_STANDARD 11)
 set(VF_APP_VERSION "01.41")
 set(VF_TITLEID "VFLX00001")
-set(VF_PACKAGE_NAME "VitaFlux")
+set(VF_PACKAGE_NAME "VitaFluxer")
 include(cmake/instance-build.cmake OPTIONAL)
 file(WRITE "${CMAKE_BINARY_DIR}/vpk-client-identity.txt" "${VF_TITLEID}\n${VF_APP_VERSION}\n")
 set(VF_BUILD_ID "$ENV{VF_BUILD_ID}")
@@ -46,7 +46,7 @@ function(vf_create_vpk target titleid eboot)
  vita_create_vpk(${target} ${titleid} ${eboot} ${ARGN})
 endfunction()
 vita_create_self(eboot.bin vitaflux)
-vf_create_vpk(VitaFlux.vpk ${VF_TITLEID} eboot.bin VERSION "${VF_APP_VERSION}" NAME "${VF_PACKAGE_NAME}"
+vf_create_vpk(VitaFluxer.vpk ${VF_TITLEID} eboot.bin VERSION "${VF_APP_VERSION}" NAME "${VF_PACKAGE_NAME}"
  FILE sce_sys/icon0.png sce_sys/icon0.png
  FILE sce_sys/pic0.png sce_sys/pic0.png
  FILE sce_sys/livearea/contents/bg.png sce_sys/livearea/contents/bg.png
@@ -121,7 +121,7 @@ if(EXISTS "${VP9_LAB_ASSETS}/motion360.ivf" AND EXISTS "${VP9_LAB_ASSETS}/detail
  target_link_options(vp9_lab PRIVATE "-Wl,--defsym=__sce_headroom=0x4000")
  target_link_libraries(vp9_lab PRIVATE -Wl,--start-group vpx vita2d freetype png jpeg z m SceLibKernel_stub SceKernelThreadMgr_stub SceSysmem_stub SceIofilemgr_stub SceDisplay_stub SceCtrl_stub SceGxm_stub ScePgf_stub ScePvf_stub SceRtc_stub SceProcessmgr_stub ScePower_stub SceSysmodule_stub SceAppMgr_stub SceCommonDialog_stub -Wl,--whole-archive pthread -Wl,--no-whole-archive -Wl,--end-group)
  vita_create_self(vp9_lab_eboot.bin vp9_lab)
- vf_create_vpk(VitaFlux-VP9-Lab.vpk VFLABVP03 vp9_lab_eboot.bin VERSION "00.03" NAME "VitaFlux VP9 Lab 0.3"
+ vf_create_vpk(VitaFluxer-VP9-Lab.vpk VFLABVP03 vp9_lab_eboot.bin VERSION "00.03" NAME "VitaFluxer VP9 Lab 0.3"
   FILE ${VP9_LAB_ASSETS}/motion360.ivf data/lab/motion360.ivf
   FILE ${VP9_LAB_ASSETS}/detail360.ivf data/lab/detail360.ivf
   FILE ${VP9_LAB_ASSETS}/fallback240.ivf data/lab/fallback240.ivf
@@ -146,7 +146,7 @@ if(EXISTS "${VIDEO_LAB_ASSETS}/SHA256SUMS")
   get_filename_component(name "${clip}" NAME)
   list(APPEND lab_resources FILE "${clip}" "data/video-lab/${name}")
  endforeach()
- vf_create_vpk(VitaFlux-Video-Lab.vpk VFVIDLAB1 video_lab_eboot.bin VERSION "01.01" NAME "VitaFlux Video Lab"
+ vf_create_vpk(VitaFluxer-Video-Lab.vpk VFVIDLAB1 video_lab_eboot.bin VERSION "01.01" NAME "VitaFluxer Video Lab"
   ${lab_resources}
   FILE ${VIDEO_LAB_ASSETS}/SHA256SUMS data/video-lab/SHA256SUMS
   FILE assets/licenses/VitaIPTV.txt data/licenses/VitaIPTV.txt

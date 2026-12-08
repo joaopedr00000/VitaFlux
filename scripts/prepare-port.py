@@ -6,7 +6,7 @@ s=p.read_text()
 s=s.replace('ux0:data/discord','ux0:data/VitaFlux')
 s=s.replace('https://discord.com/channels/','https://web.fluxer.app/channels/')
 s=s.replace('https://cdn.discordapp.com','https://fluxerusercontent.com')
-s=s.replace('Discord','Fluxer').replace('ThePurpleChat','VitaFlux')
+s=s.replace('Discord','Fluxer').replace('ThePurpleChat','VitaFluxer')
 s=re.sub(r'\btoken\[128\]', 'token[512]',s)
 s=s.replace('s_token[128]','s_token[512]')
 key='static void settings_action(int id,int x,int tap){'
@@ -383,7 +383,7 @@ s=s.replace('TR("Diagnostics","Diagnóstico")};','TR("Diagnostics","Diagnóstico
 s=s.replace('PI_SHIELD,PI_WRENCH};','PI_SHIELD,PI_WRENCH,PI_USER};')
 s=s.replace('static void settings_action(int id,int x,int tap){','static int vf_log_view;\nstatic void settings_action(int id,int x,int tap){\n    if(id==SA_LOG_VIEW){vf_log_view=!vf_log_view;return;}')
 s=s.replace('if(s_settings_page==9){','''if(s_settings_page==10){
-        ui_text_bold(cx,84,FS_HEADER,COL_TEXT_BRIGHT,"VitaFlux");
+        ui_text_bold(cx,84,FS_HEADER,COL_TEXT_BRIGHT,"VitaFluxer");
         ui_text_bold(cx,120,FS_BODY,COL_BLURPLE,"CangaçoDev BR");
         ui_text_wrapped(cx,155,FS_SMALL,COL_TEXT_MUTED,TR("Independent project for PS Vita. Not endorsed by Fluxer Platform AB.","Projeto independente para PS Vita. Sem endosso da Fluxer Platform AB."),cw,FS_SMALL+5);
         ui_text_clip(cx,216,FS_SMALL,COL_TEXT_BRIGHT,"Fluxer / logo: Fluxer Platform AB",cw);

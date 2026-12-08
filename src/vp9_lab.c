@@ -23,7 +23,7 @@
 #ifndef VF_BUILD_ID
 #define VF_BUILD_ID "unknown"
 #endif
-#define LAB_ID "VitaFlux VP9 Lab 0.3"
+#define LAB_ID "VitaFluxer VP9 Lab 0.3"
 static vita2d_pgf *font;
 static char report_path[96];
 static const char *report_root="ux0:data/VFVP9-03";

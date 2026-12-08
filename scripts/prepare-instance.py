@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Create a separate VitaFlux package for one explicitly trusted HTTPS instance.
+"""Create a separate VitaFluxer package for one explicitly trusted HTTPS instance.
 Run after preparing upstream UI and vault. Only modifies the disposable checkout.
 No official account state is reused. The official updater is disabled in this build.
 """
@@ -52,7 +52,7 @@ def prepare(raw):
             if s != old:
                 p.write_text(s,encoding="utf-8")
     header.write_text('#pragma once\n#define VF_SELFHOST_ORIGIN "' + origin + '"\n#define VF_SELFHOST_HOST "' + host + '"\n')
-    Path("cmake/instance-build.cmake").write_text('set(VF_TITLEID "' + title + '")\nset(VF_PACKAGE_NAME "VitaFlux Instance")\n')
+    Path("cmake/instance-build.cmake").write_text('set(VF_TITLEID "' + title + '")\nset(VF_PACKAGE_NAME "VitaFluxer Instance")\n')
     print("Isolated instance package:",title,"storage:",folder)
 
 if __name__ == "__main__":

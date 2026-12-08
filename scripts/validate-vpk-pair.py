@@ -41,10 +41,10 @@ def validate(path, titleid, version, eboot, lab):
 
 titleid, version = Path("build/vpk-client-identity.txt").read_text().splitlines()
 check(titleid not in ("VFLABVP09", "VFLABVP03", "VFVIDLAB1"), "Client and lab must have separate TITLE_IDs")
-validate(Path("build/VitaFlux.vpk"), titleid, version, Path("build/eboot.bin"), False)
-validate(Path("build/VitaFlux-VP9-Lab.vpk"), "VFLABVP03", "00.03", Path("build/vp9_lab_eboot.bin"), True)
+validate(Path("build/VitaFluxer.vpk"), titleid, version, Path("build/eboot.bin"), False)
+validate(Path("build/VitaFluxer-VP9-Lab.vpk"), "VFLABVP03", "00.03", Path("build/vp9_lab_eboot.bin"), True)
 
-video=Path("build/VitaFlux-Video-Lab.vpk")
+video=Path("build/VitaFluxer-Video-Lab.vpk")
 if video.exists():
     with ZipFile(video) as z:
         names=z.namelist()

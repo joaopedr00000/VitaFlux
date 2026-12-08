@@ -496,7 +496,7 @@ static int vf_draw_workspace(int cx,int cw,const char *name,const char *username
         vf_section(x,&y,w,"Fluxer Plutonium",TR("Subscription status from your Fluxer account.","Estado da assinatura da sua conta Fluxer."));
         vf_line(x,&y,w,vf_premium<0?TR("Subscription status unavailable","Estado da assinatura indisponível"):vf_premium==0?TR("No active subscription","Sem assinatura ativa"):vf_premium==1?TR("Premium subscription active","Assinatura premium ativa"):TR("Premium account active","Conta premium ativa"));
         vf_btn(VF_ACT_REFRESH,x,&y,w,TR("Refresh account","Atualizar conta"),COL_ELEVATED);
-        vf_line(x,&y,w,TR("Purchases and billing are handled in the official client. No payment is collected by VitaFlux.","Compras e cobrança são feitas no cliente oficial. O VitaFlux não recebe pagamentos."));
+        vf_line(x,&y,w,TR("Purchases and billing are handled in the official client. No payment is collected by VitaFluxer.","Compras e cobrança são feitas no cliente oficial. O VitaFluxer não recebe pagamentos."));
     }else if(page==VF_PAGE_GIFTS){
         vf_section(x,&y,w,TR("Gift inventory","Inventário de presentes"),TR("Gift codes are not displayed or stored on the Vita.","Códigos de presente não são exibidos nem armazenados no Vita."));
         vf_btn(VF_ACT_EXTRA_REFRESH,x,&y,w,vf_extra_busy?TR("Loading...","Carregando..."):TR("Refresh gift inventory","Atualizar inventário"),COL_ELEVATED);

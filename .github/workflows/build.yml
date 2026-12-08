@@ -1,4 +1,4 @@
-name: VitaFlux CI
+name: VitaFluxer CI
 on:
   push:
     branches: [main, native-voice, next-0141, experimental/background-voice-0141]
@@ -84,7 +84,7 @@ jobs:
           path: upstream
           persist-credentials: false
       - name: Adapt shared keyboard branding
-        run: sed -i 's/u"Discord"/u"VitaFlux"/g' upstream/src/ui/inlinekbd.c
+        run: sed -i 's/u"Discord"/u"VitaFluxer"/g' upstream/src/ui/inlinekbd.c
       - name: Prepare full upstream UI port
         run: python3 scripts/prepare-ui-0131.py && python3 scripts/prepare-port.py && python3 scripts/prepare-vault.py
       - name: Prepare user-supplied LiveArea artwork
@@ -138,52 +138,52 @@ jobs:
       - name: Validate
         run: |
           set -x
-          unzip -t build/VitaFlux.vpk
-          unzip -Z1 build/VitaFlux.vpk | grep -Fx eboot.bin
-          unzip -Z1 build/VitaFlux.vpk | grep -Fx sce_sys/param.sfo
-          unzip -Z1 build/VitaFlux.vpk | grep -Fx sce_sys/icon0.png
-          unzip -p build/VitaFlux.vpk data/icons/phosphor.bin | cmp - assets/icons/phosphor.bin
-          unzip -p build/VitaFlux.vpk data/icons/manifest.json | cmp - assets/icons/manifest.json
-          unzip -p build/VitaFlux.vpk data/licenses/Fluxer-Icons.txt | cmp - assets/icons/Fluxer-LICENSE
-          unzip -p build/VitaFlux.vpk sce_sys/icon0.png | cmp - sce_sys/icon0.png
+          unzip -t build/VitaFluxer.vpk
+          unzip -Z1 build/VitaFluxer.vpk | grep -Fx eboot.bin
+          unzip -Z1 build/VitaFluxer.vpk | grep -Fx sce_sys/param.sfo
+          unzip -Z1 build/VitaFluxer.vpk | grep -Fx sce_sys/icon0.png
+          unzip -p build/VitaFluxer.vpk data/icons/phosphor.bin | cmp - assets/icons/phosphor.bin
+          unzip -p build/VitaFluxer.vpk data/icons/manifest.json | cmp - assets/icons/manifest.json
+          unzip -p build/VitaFluxer.vpk data/licenses/Fluxer-Icons.txt | cmp - assets/icons/Fluxer-LICENSE
+          unzip -p build/VitaFluxer.vpk sce_sys/icon0.png | cmp - sce_sys/icon0.png
           for p in sce_sys/pic0.png sce_sys/livearea/contents/bg.png sce_sys/livearea/contents/startup.png sce_sys/livearea/contents/template.xml; do
-            unzip -p build/VitaFlux.vpk "$p" | cmp - "$p"
+            unzip -p build/VitaFluxer.vpk "$p" | cmp - "$p"
           done
-          unzip -p build/VitaFlux.vpk data/brand/loading.png | cmp - assets/generated/loading.png
-          unzip -p build/VitaFlux.vpk data/brand/splash.png | cmp - sce_sys/pic0.png
-          for p in bg137.png startup137.png; do unzip -p build/VitaFlux.vpk sce_sys/livearea/contents/$p | cmp - sce_sys/livearea/contents/$p; done
-          for p in assets/generated/sounds/*.pcm; do unzip -p build/VitaFlux.vpk "data/sounds/$(basename "$p")" | cmp - "$p"; done
-          for p in NOTICE.md manifest.json; do unzip -p build/VitaFlux.vpk "data/licenses/Fluxer-Sounds-$p" | cmp - "assets/fluxer-sounds/$p"; done
-          for p in AGPL Artwork; do unzip -p build/VitaFlux.vpk "data/licenses/Fluxer-Sounds-$p.txt" | cmp - "assets/fluxer-sounds/LICENSE-$p.txt"; done
+          unzip -p build/VitaFluxer.vpk data/brand/loading.png | cmp - assets/generated/loading.png
+          unzip -p build/VitaFluxer.vpk data/brand/splash.png | cmp - sce_sys/pic0.png
+          for p in bg137.png startup137.png; do unzip -p build/VitaFluxer.vpk sce_sys/livearea/contents/$p | cmp - sce_sys/livearea/contents/$p; done
+          for p in assets/generated/sounds/*.pcm; do unzip -p build/VitaFluxer.vpk "data/sounds/$(basename "$p")" | cmp - "$p"; done
+          for p in NOTICE.md manifest.json; do unzip -p build/VitaFluxer.vpk "data/licenses/Fluxer-Sounds-$p" | cmp - "assets/fluxer-sounds/$p"; done
+          for p in AGPL Artwork; do unzip -p build/VitaFluxer.vpk "data/licenses/Fluxer-Sounds-$p.txt" | cmp - "assets/fluxer-sounds/LICENSE-$p.txt"; done
           arm_build_id="${GITHUB_SHA:0:12}"
-          strings build/vitaflux | grep -F "VitaFlux 01.41 / $arm_build_id"
-          (cd build && sha256sum VitaFlux.vpk > VitaFlux.vpk.sha256)
+          strings build/vitaflux | grep -F "VitaFluxer 01.41 / $arm_build_id"
+          (cd build && sha256sum VitaFluxer.vpk > VitaFluxer.vpk.sha256)
       - name: Validate VP9 Lab
         run: |
           python3 scripts/validate-vpk-pair.py
-          strings build/vp9_lab | grep -F "VitaFlux VP9 Lab 0.3 build=${GITHUB_SHA:0:12}"
-          unzip -t build/VitaFlux-VP9-Lab.vpk
-          for p in motion360.ivf detail360.ivf fallback240.ivf SHA256SUMS; do unzip -p build/VitaFlux-VP9-Lab.vpk "data/lab/$p" | cmp - "assets/generated/vp9-lab/$p"; done
-          (cd build && sha256sum VitaFlux-VP9-Lab.vpk > VitaFlux-VP9-Lab.vpk.sha256)
+          strings build/vp9_lab | grep -F "VitaFluxer VP9 Lab 0.3 build=${GITHUB_SHA:0:12}"
+          unzip -t build/VitaFluxer-VP9-Lab.vpk
+          for p in motion360.ivf detail360.ivf fallback240.ivf SHA256SUMS; do unzip -p build/VitaFluxer-VP9-Lab.vpk "data/lab/$p" | cmp - "assets/generated/vp9-lab/$p"; done
+          (cd build && sha256sum VitaFluxer-VP9-Lab.vpk > VitaFluxer-VP9-Lab.vpk.sha256)
       - uses: actions/upload-artifact@v4
         with:
-          name: VitaFlux-VP9-Lab-0.3-${{ github.run_number }}
+          name: VitaFluxer-VP9-Lab-0.3-${{ github.run_number }}
           path: |
-            build/VitaFlux-VP9-Lab.vpk
-            build/VitaFlux-VP9-Lab.vpk.sha256
+            build/VitaFluxer-VP9-Lab.vpk
+            build/VitaFluxer-VP9-Lab.vpk.sha256
           if-no-files-found: error
       - name: Validate Video Lab
         run: |
-          unzip -t build/VitaFlux-Video-Lab.vpk
-          strings build/video_lab | grep -F "VitaFlux Video Lab 1.1 build=${GITHUB_SHA:0:12}"
-          for p in assets/generated/video-lab/*; do unzip -p build/VitaFlux-Video-Lab.vpk "data/video-lab/$(basename "$p")" | cmp - "$p"; done
-          (cd build && sha256sum VitaFlux-Video-Lab.vpk > VitaFlux-Video-Lab.vpk.sha256)
+          unzip -t build/VitaFluxer-Video-Lab.vpk
+          strings build/video_lab | grep -F "VitaFluxer Video Lab 1.1 build=${GITHUB_SHA:0:12}"
+          for p in assets/generated/video-lab/*; do unzip -p build/VitaFluxer-Video-Lab.vpk "data/video-lab/$(basename "$p")" | cmp - "$p"; done
+          (cd build && sha256sum VitaFluxer-Video-Lab.vpk > VitaFluxer-Video-Lab.vpk.sha256)
       - uses: actions/upload-artifact@v4
         with:
-          name: VitaFlux-Video-Lab-1.1-${{ github.run_number }}
+          name: VitaFluxer-Video-Lab-1.1-${{ github.run_number }}
           path: |
-            build/VitaFlux-Video-Lab.vpk
-            build/VitaFlux-Video-Lab.vpk.sha256
+            build/VitaFluxer-Video-Lab.vpk
+            build/VitaFluxer-Video-Lab.vpk.sha256
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: failure()
@@ -196,10 +196,10 @@ jobs:
           if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         with:
-          name: VitaFlux-Native-Voice-01.41-${{ github.run_number }}
+          name: VitaFluxer-Native-Voice-01.41-${{ github.run_number }}
           path: |
-            build/VitaFlux.vpk
-            build/VitaFlux.vpk.sha256
+            build/VitaFluxer.vpk
+            build/VitaFluxer.vpk.sha256
           if-no-files-found: error
 
       - name: Validate VitaParty Flux Lab
