@@ -2058,5 +2058,5 @@ p.write_text(s)
 # Validate picker state without changing the vault or token format.
 p=Path("upstream/src/ui/browser.c")
 s=p.read_text()
-gp_replace('s_accounts_n = accounts_load(s_accounts, ACCOUNTS_MAX);','s_accounts_n = accounts_load(s_accounts, ACCOUNTS_MAX);\\n    if(s_accounts_n<0)s_accounts_n=0;if(s_accounts_n>ACCOUNTS_MAX)s_accounts_n=ACCOUNTS_MAX;\\n    s_modal_kind=0;s_modal_sel=0;')
+gp_replace('s_accounts_n = accounts_load(s_accounts, ACCOUNTS_MAX);','s_accounts_n = accounts_load(s_accounts, ACCOUNTS_MAX);\n    if(s_accounts_n<0)s_accounts_n=0;if(s_accounts_n>ACCOUNTS_MAX)s_accounts_n=ACCOUNTS_MAX;\n    s_modal_kind=0;s_modal_sel=0;')
 p.write_text(s)
