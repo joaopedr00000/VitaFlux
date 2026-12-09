@@ -15,6 +15,9 @@
 unsigned int _newlib_heap_size_user=8*1024*1024;
 extern void vf_log_init(void),vf_rtc_pthread_boot(void);
 extern int vf_rtc_pthread_ready(void);
+#ifdef VF_BG_PREFLIGHT_ONLY
+extern int vf_bg_rtc_preflight(void);
+#endif
 static vf_bg_request req;
 static vf_session session;
 static char ca[256],media_url[4096],conn[129];
@@ -56,7 +59,7 @@ int main(void){
  uint64_t start=sceKernelGetSystemTimeWide();deadline=start+VF_BG_MAX_US;int rc=-1,net=0,joined=0,started=0;pthread_t th;ws_client *gw=NULL;char *buf=NULL;size_t cap=0;
  int dir_step=0;if(vf_bg_prepare(&dir_step)<0)return sceAppMgrDestroyAppByAppId(-2);vf_log_init();
  SceAppMgrBudgetInfo b={0};b.size=sizeof b;int br=sceAppMgrGetBudgetInfo(&b);console_logf("[bg] budget rc=%d total=%u free=%u heap=%u",br,b.total_user_rw_mem/1024,b.free_user_rw/1024,8192u);
- if(br<0||b.total_user_rw_mem==0||b.total_user_rw_mem/1024>24576){rc=-2;goto end;}
+ if(br<0||b.total_user_rw_mem==0||b.total_user_rw_mem/1024>16384){rc=-2;goto end;}
  if(!vf_bg_read(VF_BG_REQ,&req,sizeof req)||sceIoRemove(VF_BG_REQ)<0||!vf_bg_busy()||vf_bg_exists(VF_BG_STOP)){rc=-3;goto end;}
  settings_load();
  if(settings_locked()||tokenstore_protection()!=TOKENSTORE_AUTOMATIC||!tokenstore_open(NULL,false)){rc=-4;goto end;}
@@ -66,6 +69,13 @@ int main(void){
  net_app_path(ca,sizeof ca,"data/cacert.pem");ca_bundle_init(ca);
  if(!ca_bundle_get()||!net_wait_for_connection(10000)||!vf_discover(&session)||!check_identity()){rc=-7;goto end;}
  vf_rtc_pthread_boot();vf_native_voice_init_controls();if(!vf_rtc_pthread_ready()){rc=-8;goto end;}
+ #ifdef VF_BG_PREFLIGHT_ONLY
+ /* Validate the reduced budget with TLS/auth resources present, without joining
+  * the call or starting remote ICE/DTLS negotiation. */
+ state(6,0);
+ rc=vf_bg_rtc_preflight();
+ goto end;
+#endif
  char url[600];if(!vf_secure_endpoint(session.gateway,"wss://")||snprintf(url,sizeof url,"%s%sv=1&encoding=json",session.gateway,strchr(session.gateway+6,'/')?"?":"/?")>=(int)sizeof url){rc=-9;goto end;}
  gw=ws_open(url,ca,NULL,"VitaFluxer/0.1");if(!gw){rc=-10;goto end;}
  SET(run,1);json_int_t seq=-1;unsigned interval=0;uint64_t next=0,hb=0,last=0,join_until=0;int identified=0,awaiting=0,last_mute=1,opened=0;
@@ -105,7 +115,9 @@ end:
  if(gw)ws_close(gw);if(buf){vf_clear(buf,cap);free(buf);}
  /* Never free networking while RTC threads may still reference it. Process teardown owns it. */
  if(started){uint64_t until=sceKernelGetSystemTimeWide()+20000000ULL;while(!GET(worker_done)&&sceKernelGetSystemTimeWide()<until)sceKernelDelayThread(100000);if(GET(worker_done))pthread_join(th,NULL);else{state(5,-19);return sceAppMgrDestroyAppByAppId(-2);}}
- if(net)net_finish();tokenstore_lock();vf_clear(&session,sizeof session);vf_clear(media_url,sizeof media_url);
+ /* Do not terminate the network module underneath RTC global worker threads.
+  * Process destruction releases this process's network resources. */
+ (void)net;tokenstore_lock();vf_clear(&session,sizeof session);vf_clear(media_url,sizeof media_url);
  state(5,rc);console_logf("[bg] state=%u rc=%d",5u,rc);
  sceIoRemove(VF_BG_REQ);sceIoRemove(VF_BG_BUSY);
  return sceAppMgrDestroyAppByAppId(-2);
