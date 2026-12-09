@@ -12,3 +12,6 @@ The successful CI build still failed on the user's Vita with 0x80101104. Use fre
 
 ## Post-228 input and logging fix
 Hold L+R+START in any order, release all three buttons, then Triangle for microphone or X for listen-only. The panel reports exact preflight stage and native return code; Circle closes panel without ending active service, Square requests stop. Foreground log records numeric launch steps. Fallback service log directory: ux0:data/VitaFlux-bg-diagnostics/. Public beta remains untouched. Never share vault or request.bin. Hardware log was not supplied, so root cause remains unverified.
+
+## Hardware report after build 234
+Panel confirms Triangle reached launch step 6, sceIoOpen returned 0x80010002 (ENOENT), and foreground logger was unavailable. The service was not started. Move experimental IPC and service logs to ux0:data/VitaFlux-bg/ (flat parent under ux0:data), verify mkdir/stat at both levels, retry foreground logger after vault/storage initialization, and expose the exact directory/logger errors on screen. Reboot before testing to ensure no older background service is running. Do not delete prior account data or old logs. If storage remains inaccessible, manually create only ux0:data/VitaFlux-bg/ with VitaShell and report the exact on-screen error. Hardware verification pending.
