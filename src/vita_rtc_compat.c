@@ -6,13 +6,13 @@
 #include <netinet/in.h>
 #include <arpa/inet.h>
 #include <pthread.h>
+#include "console.h"
 #ifdef VF_BG_SERVICE
 #include <psp2/appmgr.h>
 static void vf_thread_budget(int rc,unsigned stack){SceAppMgrBudgetInfo b={0};b.size=sizeof b;int r=sceAppMgrGetBudgetInfo(&b);console_logf("[bg] thread rc=%d stack=%u budget_rc=%d free=%u",rc,stack,r,b.free_user_rw/1024);}
 #endif
 #include <psp2/kernel/processmgr.h>
 #include <psp2/kernel/threadmgr.h>
-#include "console.h"
 static int vf_pthread_ready;
 void vf_rtc_pthread_boot(void){int rc=pthread_init();vf_pthread_ready=(rc!=0);console_logf("[rtc] pthread init=%d",rc);}
 int vf_rtc_pthread_ready(void){return vf_pthread_ready;}
