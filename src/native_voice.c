@@ -50,6 +50,38 @@ typedef struct {
 extern int vf_rtc_close_session_checked(void);
 extern int vf_rtc_preload_checked(void);
 extern int vf_rtc_runtime_selftest(void);
+int vf_rtc_pool_size(void){
+#ifdef VF_BG_SERVICE
+ return 2;
+#else
+ return 4;
+#endif
+}
+#ifdef VF_BG_SERVICE
+extern int vf_rtc_cleanup_checked(void);
+/* Offline-only preflight. No remote SDP, ICE gathering, DTLS or audio device. */
+int vf_bg_rtc_preflight(void){
+ int ids[2]={-1,-1},rc=vf_rtc_runtime_selftest();
+ console_logf("[bg] preflight step=%d rc=%d",1,rc);
+ if(rc<0)return -101;
+ rc=vf_rtc_preload_checked();
+ console_logf("[bg] preflight step=%d rc=%d",2,rc);
+ if(rc<0)return -102;
+ rtcConfiguration cfg={0};cfg.certificateType=RTC_CERTIFICATE_ECDSA;cfg.disableAutoNegotiation=true;cfg.forceMediaTransport=true;cfg.mtu=1200;cfg.bindAddress="0.0.0.0";
+ for(int i=0;i<2;i++){
+  console_logf("[bg] preflight step=%d rc=%d",3+i,0);
+  ids[i]=rtcCreatePeerConnection(&cfg);
+  console_logf("[bg] preflight step=%d rc=%d",5+i,ids[i]);
+  if(ids[i]<0){rc=-103-i;break;}
+ }
+ for(int i=0;i<2;i++)if(ids[i]>=0)rtcDeletePeerConnection(ids[i]);
+ console_logf("[bg] preflight step=%d rc=%d",7,0);
+ int cleanup=vf_rtc_cleanup_checked();
+ console_logf("[bg] preflight step=%d rc=%d",8,cleanup);
+ if(cleanup<0)return -105;
+ return rc<0?rc:100;
+}
+#endif
 void vf_rtc_diag(int stage,int code){console_logf("[rtc] internal stage=%d code=%d",stage,code);}
 static int quarantined,rtc_preloaded;
 static int media_ready,muted=1,deafened=1,ptt,local_speaking,mic_available;
