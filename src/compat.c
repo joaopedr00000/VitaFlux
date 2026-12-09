@@ -38,11 +38,11 @@ static int io_error;
 static int lock(void){return log_mux>=0&&sceKernelLockMutex(log_mux,1,NULL)>=0;}
 static void unlock(void){sceKernelUnlockMutex(log_mux,1);}
 static int write_all(SceUID fd,const char *data,unsigned n){
- while(n){int r=sceIoWrite(fd,data,n);if(r<=0)return 0;data+=r;n-=(unsigned)r;}return 1;
+ while(n){int r=sceIoWrite(fd,data,n);if(r<=0){io_error=r<0?r:(int)0x80010005u;return 0;}data+=r;n-=(unsigned)r;}return 1;
 }
 static int put(const char *path,const char *data,unsigned n,int flags){
  SceUID fd=sceIoOpen(path,SCE_O_WRONLY|flags,0600);if(fd<0){io_error=fd;return 0;}
- int ok=write_all(fd,data,n);if(sceIoClose(fd)<0)ok=0;return ok;
+ int ok=write_all(fd,data,n);int cl=sceIoClose(fd);if(cl<0){io_error=cl;ok=0;}return ok;
 }
 static int own_log(const char *n){
  if(strlen(n)!=37||strncmp(n,"session-",8)||n[24]!='-'||strcmp(n+33,".txt"))return 0;
