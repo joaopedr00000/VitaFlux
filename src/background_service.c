@@ -56,6 +56,10 @@ static int check_identity(void){
  if(j)json_decref(j);return ok&&peers==1;
 }
 int main(void){
+#ifdef VF_BG_RECOVERY_ONLY
+ /* This package cannot start media, authenticate or consume requests in the secondary process. */
+ return sceAppMgrDestroyAppByAppId(-2);
+#endif
  uint64_t start=sceKernelGetSystemTimeWide();deadline=start+VF_BG_MAX_US;int rc=-1,net=0,joined=0,started=0;pthread_t th;ws_client *gw=NULL;char *buf=NULL;size_t cap=0;
  int dir_step=0;if(vf_bg_prepare(&dir_step)<0)return sceAppMgrDestroyAppByAppId(-2);vf_log_init();
  SceAppMgrBudgetInfo b={0};b.size=sizeof b;int br=sceAppMgrGetBudgetInfo(&b);console_logf("[bg] budget rc=%d total=%u free=%u heap=%u",br,b.total_user_rw_mem/1024,b.free_user_rw/1024,8192u);
