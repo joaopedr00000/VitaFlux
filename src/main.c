@@ -304,6 +304,8 @@ static int bg_launch(int mic){
  * Unknown errors or a current launch never permit clearing the reservation. */
 static void bg_recover(void){
  if(bg_waiting||bg_app_pin>=0){snprintf(bg_message,sizeof bg_message,"Current launch pending. Stop or reboot first.");return;}
+ vf_bg_state st={0};uint64_t t=sceKernelGetSystemTimeWide();
+ if(vf_bg_read(VF_BG_STATE,&st,sizeof st)&&st.stage!=5&&t>=st.tick&&t-st.tick<10000000ULL){snprintf(bg_message,sizeof bg_message,"Recent service activity. Do not clear reservation.");return;}
  SceUID self=-1,service=-1;
  int sr=sceAppMgrGetIdByName(&self,APP_TITLEID);
  int br=sceAppMgrGetIdByName(&service,"VFLX00142");
@@ -331,7 +333,7 @@ static int bg_input(unsigned e,unsigned buttons){
  if(e&(SCE_CTRL_CROSS|SCE_CTRL_TRIANGLE|SCE_CTRL_CIRCLE|SCE_CTRL_SQUARE))console_logf("[bg] panel action=0x%08x",(unsigned)(e&(SCE_CTRL_CROSS|SCE_CTRL_TRIANGLE|SCE_CTRL_CIRCLE|SCE_CTRL_SQUARE)));
  if(vf_bg_busy()){
   const unsigned recovery=SCE_CTRL_SELECT|SCE_CTRL_SQUARE;
-  if((buttons&recovery)==recovery){uint64_t t=sceKernelGetSystemTimeWide();if(!bg_recover_since)bg_recover_since=t;if(!bg_recover_latched&&t-bg_recover_since>=3000000ULL){bg_recover_latched=1;bg_recover();}return 1;}
+  if((buttons&recovery)==recovery){uint64_t t=sceKernelGetSystemTimeWide();if(!bg_recover_since)bg_recover_since=t;if(!bg_recover_latched&&t-bg_recover_since>=3000000ULL){bg_recover_latched=1;bg_recover();bg_chord_release=1;}return 1;}
   bg_recover_since=0;bg_recover_latched=0;
   if(e&SCE_CTRL_SQUARE){vf_bg_stop();console_logf("[bg] stop requested");snprintf(bg_message,sizeof bg_message,"Stop requested. Wait for service to finish.");}
   else if(e&(SCE_CTRL_CROSS|SCE_CTRL_TRIANGLE)){console_logf("[bg] launch blocked by busy marker");snprintf(bg_message,sizeof bg_message,"Busy marker blocks test. Stop first; if stale, reboot and remove busy in VitaShell.");}
