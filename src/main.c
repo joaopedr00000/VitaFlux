@@ -245,26 +245,63 @@ draw_handoff_qr();}else ui_text(150,245,FS_BODY,COL_TEXT_MUTED,auth_auto?"Connec
 /* Explicit launch from the normal client; no automatic microphone permission.
  * Busy marker remains until secondary teardown, even if heartbeat is stale. */
 extern int vf_bg_target(char me[24],char cid[24],char peer[24]);
-static int bg_prompt;
+static int bg_prompt,bg_chord_held,bg_chord_release,bg_waiting;
+static SceUID bg_app_pin=-1;
 static char bg_message[160]="";
+static int bg_fail(int step,int rc,const char *msg){
+ console_logf("[bg] launch step=%d rc=0x%08x",step,(unsigned)rc);
+ snprintf(bg_message,sizeof bg_message,"%s (0x%08x)",msg,(unsigned)rc);return 0;
+}
 static int bg_launch(int mic){
- vf_bg_request r={0};if(settings_locked()||tokenstore_protection()!=TOKENSTORE_AUTOMATIC||!tokenstore_unlocked()||!vf_bg_target(r.me,r.cid,r.peer)||(mic&&g_settings.push_to_talk)){snprintf(bg_message,sizeof bg_message,"Need existing conventional DM call, unlocked automatic vault; PTT off for mic.");return 0;}
+ vf_bg_request r={0};
+ console_logf("[bg] launch requested mic=%d",mic);
+ if(settings_locked())return bg_fail(1,-1,"App is locked");
+ if(tokenstore_protection()!=TOKENSTORE_AUTOMATIC||!tokenstore_unlocked())return bg_fail(2,-1,"Automatic unlocked vault required");
+ if(mic&&g_settings.push_to_talk)return bg_fail(3,-1,"Disable push-to-talk for this test");
+ int target=vf_bg_target(r.me,r.cid,r.peer);
+ if(target<=0){
+  const char *why=target==-1?"Gateway not ready":target==-2?"Voice service or mic test busy":target==-3?"Open a one-to-one DM":target==-4?"Leave foreground/P2P call first":"Friend not detected in conventional DM call";
+  return bg_fail(4,target,why);
+ }
  r.issued=sceKernelGetSystemTimeWide();r.magic=VF_BG_MAGIC;r.mic=mic;
- if(sceKernelGetRandomNumber(r.nonce,sizeof r.nonce)<0||!vf_bg_mac(&r,r.mac))return 0;
- sceIoMkdir(VF_BG_DIR,0700);sceIoRemove(VF_BG_STOP);sceIoRemove(VF_BG_STATE);
+ int rc=sceKernelGetRandomNumber(r.nonce,sizeof r.nonce);
+ if(rc<0||!vf_bg_mac(&r,r.mac)){vf_clear(&r,sizeof r);return bg_fail(5,rc<0?rc:-1,"Cannot authenticate request");}
+ sceIoMkdir(VF_BG_DIR,0700);
  SceUID fd=sceIoOpen(VF_BG_BUSY,SCE_O_WRONLY|SCE_O_CREAT|SCE_O_EXCL,0600);
- if(fd<0)return 0;int ok=sceIoWrite(fd,&r.issued,sizeof r.issued)==sizeof r.issued&&sceIoSyncByFd(fd,0)>=0;sceIoClose(fd);
- if(ok)ok=vf_bg_write(VF_BG_REQ,&r,sizeof r);
- int rc=-1;if(ok){rc=sceSysmoduleLoadModule(SCE_SYSMODULE_BG_APP_UTIL);if(rc>=0){rc=sceBgAppUtilStartBgApp(0);}}
- vf_clear(&r,sizeof r);if(!ok||rc<0){sceIoRemove(VF_BG_REQ);sceIoRemove(VF_BG_BUSY);snprintf(bg_message,sizeof bg_message,"Background start failed: %08x",(unsigned)rc);return 0;}
+ if(fd<0){vf_clear(&r,sizeof r);return bg_fail(6,fd,"Cannot reserve background state");}
+ sceIoRemove(VF_BG_STOP);sceIoRemove(VF_BG_STATE);
+ int wr=sceIoWrite(fd,&r.issued,sizeof r.issued);int sy=sceIoSyncByFd(fd,0);int cl=sceIoClose(fd);
+ if(wr!=sizeof r.issued||sy<0||cl<0){sceIoRemove(VF_BG_BUSY);vf_clear(&r,sizeof r);return bg_fail(7,wr<0?wr:sy<0?sy:cl<0?cl:-1,"Cannot write busy state");}
+ if(!vf_bg_write(VF_BG_REQ,&r,sizeof r)){sceIoRemove(VF_BG_REQ);sceIoRemove(VF_BG_BUSY);vf_clear(&r,sizeof r);return bg_fail(8,-1,"Cannot write authenticated request");}
+ vf_clear(&r,sizeof r);
+ // Keep the application mount referenced while the native service starts.
+ if(bg_app_pin<0)bg_app_pin=sceIoOpen("app0:data/cacert.pem",SCE_O_RDONLY,0);
+ if(bg_app_pin<0){rc=bg_app_pin;sceIoRemove(VF_BG_REQ);sceIoRemove(VF_BG_BUSY);return bg_fail(9,rc,"Cannot retain app0 mount");}
+ rc=sceSysmoduleLoadModule(SCE_SYSMODULE_BG_APP_UTIL);
+ console_logf("[bg] launch step=%d rc=0x%08x",10,(unsigned)rc);
+ if(rc>=0){rc=sceBgAppUtilStartBgApp(0);console_logf("[bg] launch step=%d rc=0x%08x",11,(unsigned)rc);}
+ if(rc<0){sceIoClose(bg_app_pin);bg_app_pin=-1;sceIoRemove(VF_BG_REQ);sceIoRemove(VF_BG_BUSY);return bg_fail(11,rc,"Native background start failed");}
+ bg_waiting=1;
  snprintf(bg_message,sizeof bg_message,"Connecting in background. Wait for Ready before opening a game.");return 1;
 }
 static int bg_input(unsigned e,unsigned buttons){
- if(!bg_prompt&&!vf_bg_busy()&&(e&SCE_CTRL_START)&&(buttons&(SCE_CTRL_LTRIGGER|SCE_CTRL_RTRIGGER))==(SCE_CTRL_LTRIGGER|SCE_CTRL_RTRIGGER)){bg_prompt=1;bg_message[0]=0;}
- if(!bg_prompt&&!vf_bg_busy())return 0;
- if(vf_bg_busy()){if(e&(SCE_CTRL_SQUARE|SCE_CTRL_CIRCLE)){vf_bg_stop();snprintf(bg_message,sizeof bg_message,"Stop requested. Wait for service to finish.");}}
- else if(e&SCE_CTRL_CIRCLE){bg_prompt=0;return 1;}
- else if(e&(SCE_CTRL_CROSS|SCE_CTRL_TRIANGLE)){if(bg_launch(!!(e&SCE_CTRL_TRIANGLE)))bg_prompt=0;}
+ const unsigned chord=SCE_CTRL_START|SCE_CTRL_LTRIGGER|SCE_CTRL_RTRIGGER;
+ int held=(buttons&chord)==chord;
+ if(held&&!bg_chord_held){bg_prompt=1;bg_chord_release=1;console_logf("[bg] panel opened");}
+ bg_chord_held=held;
+ if(bg_waiting&&!vf_bg_busy()){
+  vf_bg_state st={0};bg_waiting=0;bg_prompt=1;
+  if(vf_bg_read(VF_BG_STATE,&st,sizeof st))snprintf(bg_message,sizeof bg_message,"Service ended: stage %u / rc %d",st.stage,st.rc);
+  else snprintf(bg_message,sizeof bg_message,"Service ended without status. Check diagnostic logs.");
+  if(bg_app_pin>=0){sceIoClose(bg_app_pin);bg_app_pin=-1;}
+ }
+ if(!bg_prompt)return 0;
+ if(bg_chord_release){if(!(buttons&chord))bg_chord_release=0;return 1;}
+ if(vf_bg_busy()){
+  if(e&SCE_CTRL_SQUARE){vf_bg_stop();snprintf(bg_message,sizeof bg_message,"Stop requested. Wait for service to finish.");}
+  else if(e&SCE_CTRL_CIRCLE)bg_prompt=0;
+ }else if(e&SCE_CTRL_CIRCLE)bg_prompt=0;
+ else if(e&(SCE_CTRL_CROSS|SCE_CTRL_TRIANGLE))bg_launch(!!(e&SCE_CTRL_TRIANGLE));
  return 1;
 }
 static void bg_draw(void){
@@ -274,7 +311,7 @@ static void bg_draw(void){
  if(active){
   ui_text_clip(32,100,FS_BODY,COL_TEXT_BRIGHT,fresh&&st.stage==3?"Ready - press PS and open a game":fresh?"Connecting / stopping...":"Waiting for service heartbeat...",896);
   char line[160];snprintf(line,sizeof line,"Stage %u | RX %u | Mic %s | rc %d",st.stage,st.rx,st.mic?"ON":"muted",st.rc);ui_text_clip(32,150,FS_BODY,COL_TEXT,line,896);
-  ui_text_clip(32,210,FS_BODY,COL_TEXT_MUTED,"Square / Circle: stop background call. Keep LiveArea card.",896);
+  ui_text_clip(32,210,FS_BODY,COL_TEXT_MUTED,"Square: stop | Circle: return to chat | Keep LiveArea card.",896);
   ui_text_clip(32,250,FS_SMALL,COL_TEXT_MUTED,"If heartbeat stops, request stop. Reboot before clearing stale busy marker.",896);
  }else{
   ui_text_clip(32,100,FS_BODY,COL_TEXT_BRIGHT,"Open a friend's DM while they are already in a conventional call.",896);
@@ -282,7 +319,8 @@ static void bg_draw(void){
   ui_text_clip(32,200,FS_SMALL,COL_TEXT_MUTED,"No P2P, camera or screen sharing in background. Maximum 5 minutes.",896);
  }
  ui_text_clip(32,320,FS_SMALL,COL_TEXT_BRIGHT,bg_message,896);
- ui_text_clip(32,440,FS_SMALL,COL_TEXT_MUTED,"Logs: ux0:data/VitaFlux/background/logs/",896);
+ ui_text_clip(32,410,FS_SMALL,COL_TEXT_MUTED,vf_log_health()<0?"Main logger failed: check writable storage":"Main log: ux0:data/VitaFlux/logs/",896);
+ ui_text_clip(32,440,FS_SMALL,COL_TEXT_MUTED,"Service logs: ux0:data/VitaFlux/background/logs/",896);
  vita2d_end_drawing();vita2d_swap_buffers();
 }
 
@@ -297,7 +335,7 @@ int main(void){
  settings_load();draw_brand_splash();update_confirm_boot();sounds_init();settings_apply_mic_source();if(!unlock_app()){sceKernelExitProcess(0);return 0;}vault_ok=startup_vault();int add=take_add_account();console_logf("[vault] open result=%d",vault_ok);if(!add&&vault_ok&&tokenstore_load(s.token,sizeof s.token)&&vf_token(s.token)){snprintf(status,sizeof status,"Restoring saved session...");}else{vf_clear(s.token,sizeof s.token);if(!vault_ok)snprintf(status,sizeof status,"Storage unavailable; login may be temporary");}int net=net_init();console_logf("[net] init=%d",net);if(net<0)snprintf(status,sizeof status,"Network init failed");else{char ca[256];net_app_path(ca,sizeof ca,"data/cacert.pem");ca_bundle_init(ca);if(ca_bundle_get())update_start(ca);}unsigned prev=0;int run=1;int down=0,sx=0,sy=0,py=0,drag=0;vf_touch_gesture hold={0};int touch_mode=-1,touch_guard=0;uint64_t stats_at=0,last_stamp=0;unsigned samples=0,contacts=0,fresh=0;int last_touch_error=0,home_sampling_logged=0;sceCtrlSetSamplingMode(SCE_CTRL_MODE_ANALOG);int touch_init=sceTouchSetSamplingState(SCE_TOUCH_PORT_FRONT,SCE_TOUCH_SAMPLING_STATE_START);console_logf("[touch] home sampling start rc=%d",touch_init);
  int call_locked=0,call_guard=0;uint64_t power_next=0,unlock_start=0;
  while(run){SceCtrlData p={0};sceCtrlPeekBufferPositive(0,&p,1);unsigned e=p.buttons&~prev;prev=p.buttons;
- if(stage==2&&!inlinekbd_active()&&!browser_video_modal_active()&&bg_input(e,p.buttons)){voice_audio_ptt_set(0);down=0;bg_draw();sceKernelDelayThread(16000);continue;}
+ if(stage==2&&!call_locked&&!call_guard&&!inlinekbd_active()&&!browser_video_modal_active()&&bg_input(e,p.buttons)){voice_audio_ptt_set(0);down=0;if(bg_prompt)bg_draw();else draw();sceKernelDelayThread(16000);continue;}
  uint64_t power_now=sceKernelGetSystemTimeWide();
  if(stage==2&&voice_active()){if(power_now>=power_next){sceKernelPowerTick(SCE_KERNEL_POWER_TICK_DISABLE_AUTO_SUSPEND);power_next=power_now+10000000ULL;}}else power_next=0;
  if(stage==2&&browser_wants_call_screen_lock()&&voice_media_ready()&&!browser_video_modal_active()&&!inlinekbd_active()){call_locked=1;unlock_start=0;down=0;touch_mode=-1;voice_audio_ptt_set(0);vita2d_start_drawing();vita2d_clear_screen();vita2d_draw_rectangle(0,0,960,544,0xff000000);vita2d_end_drawing();vita2d_swap_buffers();scePowerRequestDisplayOff();}
