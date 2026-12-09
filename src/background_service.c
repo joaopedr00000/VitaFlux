@@ -54,7 +54,7 @@ static int check_identity(void){
 }
 int main(void){
  uint64_t start=sceKernelGetSystemTimeWide();deadline=start+VF_BG_MAX_US;int rc=-1,net=0,joined=0,started=0;pthread_t th;ws_client *gw=NULL;char *buf=NULL;size_t cap=0;
- sceIoMkdir(VF_BG_DIR,0700);vf_log_init();
+ int dir_step=0;if(vf_bg_prepare(&dir_step)<0)return sceAppMgrDestroyAppByAppId(-2);vf_log_init();
  SceAppMgrBudgetInfo b={0};b.size=sizeof b;int br=sceAppMgrGetBudgetInfo(&b);console_logf("[bg] budget rc=%d total=%u free=%u heap=%u",br,b.total_user_rw_mem/1024,b.free_user_rw/1024,8192u);
  if(br<0||b.total_user_rw_mem==0||b.total_user_rw_mem/1024>16384){rc=-2;goto end;}
  if(!vf_bg_read(VF_BG_REQ,&req,sizeof req)||sceIoRemove(VF_BG_REQ)<0||!vf_bg_busy()||vf_bg_exists(VF_BG_STOP)){rc=-3;goto end;}
