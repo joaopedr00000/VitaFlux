@@ -6,6 +6,10 @@
 #include <netinet/in.h>
 #include <arpa/inet.h>
 #include <pthread.h>
+#ifdef VF_BG_SERVICE
+#include <psp2/appmgr.h>
+static void vf_thread_budget(int rc,unsigned stack){SceAppMgrBudgetInfo b={0};b.size=sizeof b;int r=sceAppMgrGetBudgetInfo(&b);console_logf("[bg] thread rc=%d stack=%u budget_rc=%d free=%u",rc,stack,r,b.free_user_rw/1024);}
+#endif
 #include <psp2/kernel/processmgr.h>
 #include <psp2/kernel/threadmgr.h>
 #include "console.h"
@@ -47,9 +51,17 @@ int ioctl(int fd,unsigned long op,...){
 int __real_pthread_create(pthread_t*,const pthread_attr_t*,void*(*)(void*),void*);
 int __wrap_pthread_create(pthread_t *t,const pthread_attr_t *a,void *(*f)(void*),void *arg){
  /* Preserve caller-specified attributes. Only supply a larger default stack. */
- if(a){int r=__real_pthread_create(t,a,f,arg);if(r)console_logf("[rtc] pthread create rc=%d stack=%u",r,0u);return r;}
+ if(a){int r=__real_pthread_create(t,a,f,arg);
+#ifdef VF_BG_SERVICE
+ vf_thread_budget(r,0);
+#endif
+ if(r)console_logf("[rtc] pthread create rc=%d stack=%u",r,0u);return r;}
  pthread_attr_t tmp;int r=pthread_attr_init(&tmp);if(r)return r;
  r=pthread_attr_setstacksize(&tmp,256*1024);
  if(!r)r=__real_pthread_create(t,&tmp,f,arg);
- pthread_attr_destroy(&tmp);if(r)console_logf("[rtc] pthread create rc=%d stack=%u",r,256u*1024u);return r;
+ pthread_attr_destroy(&tmp);
+#ifdef VF_BG_SERVICE
+ vf_thread_budget(r,256u*1024u);
+#endif
+ if(r)console_logf("[rtc] pthread create rc=%d stack=%u",r,256u*1024u);return r;
 }
