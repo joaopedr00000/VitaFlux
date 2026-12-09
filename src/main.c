@@ -256,7 +256,17 @@ static int bg_fail(int step,int rc,const char *msg){
  console_logf("[bg] launch step=%d rc=0x%08x",step,(unsigned)rc);
  snprintf(bg_message,sizeof bg_message,"Step %d: %s (0x%08x)",step,msg,(unsigned)rc);return 0;
 }
+static int bg_account_blocked(void){
+#ifdef VF_BG_RECOVERY_ONLY
+ return 0;
+#else
+ return vf_bg_busy();
+#endif
+}
 static int bg_launch(int mic){
+#ifdef VF_BG_RECOVERY_ONLY
+ (void)mic;snprintf(bg_message,sizeof bg_message,"Background voice suspended. Use normal voice calls.");return 0;
+#endif
 #ifdef VF_BG_PREFLIGHT_ONLY
  if(mic){snprintf(bg_message,sizeof bg_message,"Mic disabled in crash isolation build. Press X for RTC preflight.");return 0;}
 #endif
@@ -318,6 +328,9 @@ static void bg_recover(void){
  snprintf(bg_message,sizeof bg_message,"Reservation cleared. Release buttons, then press X.");
 }
 static int bg_input(unsigned e,unsigned buttons){
+#ifdef VF_BG_RECOVERY_ONLY
+ (void)e;(void)buttons;return 0;
+#endif
  const unsigned chord=SCE_CTRL_START|SCE_CTRL_LTRIGGER|SCE_CTRL_RTRIGGER;
  int held=(buttons&chord)==chord;
  if(held&&!bg_chord_held){bg_prompt=1;bg_chord_release=1;console_logf("[bg] panel opened");console_logf("[bg] panel status busy=%d mic_test=%d",vf_bg_busy(),voice_mic_test_active());}
@@ -452,8 +465,8 @@ int main(void){
  SceCtrlData after={0};sceCtrlPeekBufferPositive(0,&after,1);prev=after.buttons;
  }else{if(touch&&!down&&!inlinekbd_system_modal())inlinekbd_format_touch(t.report[0].x/2,t.report[0].y/2);down=touch;}
  extern int vf_browser_update_relaunch(void);if(vf_browser_update_relaunch()){relaunch=1;run=0;}
- char switch_token[512]={0};if(browser_pending_switch(switch_token,sizeof switch_token)){if(voice_active()||vf_bg_busy())browser_notify(TR("Leave the call before switching accounts","Saia da chamada antes de trocar de conta"));else if(tokenstore_unlocked()&&vf_token(switch_token)&&tokenstore_save(switch_token)){voice_leave();relaunch=1;run=0;}else browser_notify(TR("Could not select saved account","Não foi possível selecionar a conta"));}vf_clear(switch_token,sizeof switch_token);
- int wants_logout=browser_wants_logout();if(wants_logout&&vf_bg_busy()){browser_notify(TR("Stop background voice before logging out","Encerre a chamada em segundo plano antes de sair"));}else if(wants_logout){char check[512]={0},uid[24];store_lock();snprintf(uid,sizeof uid,"%s",store_me_id());store_unlock();if(tokenstore_unlocked()){accounts_remove(uid);tokenstore_clear();}if(tokenstore_unlocked()&&tokenstore_load(check,sizeof check)){vf_clear(check,sizeof check);browser_notify("Could not clear saved session; try again");}else{vf_clear(check,sizeof check);console_logf("[vault] explicit logout");json_t *j=vf_request(&s,"POST","/v1/auth/logout",NULL,1);if(j)json_decref(j);run=0;}}else if(browser_wants_add_account()){if(voice_active()||vf_bg_busy())browser_notify(TR("Leave the call before adding an account","Saia da chamada antes de adicionar conta"));else if(tokenstore_unlocked()&&request_add_account()){relaunch=1;run=0;}else browser_notify(TR("Could not start account linking","Não foi possível iniciar vínculo da conta"));}
+ char switch_token[512]={0};if(browser_pending_switch(switch_token,sizeof switch_token)){if(voice_active()||bg_account_blocked())browser_notify(TR("Leave the call before switching accounts","Saia da chamada antes de trocar de conta"));else if(tokenstore_unlocked()&&vf_token(switch_token)&&tokenstore_save(switch_token)){voice_leave();relaunch=1;run=0;}else browser_notify(TR("Could not select saved account","Não foi possível selecionar a conta"));}vf_clear(switch_token,sizeof switch_token);
+ int wants_logout=browser_wants_logout();if(wants_logout&&bg_account_blocked()){browser_notify(TR("Stop background voice before logging out","Encerre a chamada em segundo plano antes de sair"));}else if(wants_logout){char check[512]={0},uid[24];store_lock();snprintf(uid,sizeof uid,"%s",store_me_id());store_unlock();if(tokenstore_unlocked()){accounts_remove(uid);tokenstore_clear();}if(tokenstore_unlocked()&&tokenstore_load(check,sizeof check)){vf_clear(check,sizeof check);browser_notify("Could not clear saved session; try again");}else{vf_clear(check,sizeof check);console_logf("[vault] explicit logout");json_t *j=vf_request(&s,"POST","/v1/auth/logout",NULL,1);if(j)json_decref(j);run=0;}}else if(browser_wants_add_account()){if(voice_active()||bg_account_blocked())browser_notify(TR("Leave the call before adding an account","Saia da chamada antes de adicionar conta"));else if(tokenstore_unlocked()&&request_add_account()){relaunch=1;run=0;}else browser_notify(TR("Could not start account linking","Não foi possível iniciar vínculo da conta"));}
  }
  draw();if(stage==2&&!vf_loading_pending()){browser_ime_pump();if(g_settings.perf_overlay||console_perf_logging())perf_sample();if(g_settings.low_battery&&!p.buttons&&!down&&!voice_active()&&!browser_video_modal_active()&&!inlinekbd_active()&&!browser_wants_redraw())sceKernelDelayThread(40000);}}
  if(stage==2){tokenstore_lock();vf_clear(&s,sizeof s);console_logf("[ui] exit");if(relaunch)sceAppMgrLoadExec("app0:eboot.bin",NULL,NULL);sceKernelExitProcess(0);return 0;}
