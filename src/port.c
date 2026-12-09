@@ -46,6 +46,7 @@
 #include <pthread.h>
 extern int vf_rtc_pthread_ready(void);
 #include "voice/voice_audio.h"
+#include "background_voice.h"
 static void vf_voice_event(const char *event,json_t *d);
 static int vf_voice_drain(ws_client *w);
 static void vf_voice_disconnect(void);
@@ -935,7 +936,7 @@ static void vl_begin(const vf_call_target *t){
 }
 static int vl_start_mode(const char *gid,const char *cid,int outgoing,int p2p){
  console_logf("[voice] start request outgoing=%d",outgoing);console_logf("[p2p] requested=%d outgoing=%d",p2p,outgoing);
- if(voice_mic_test_active()){console_logf("[voice] start rejected reason=%d",4);return -1;}
+ if(vf_bg_busy()||voice_mic_test_active()){console_logf("[voice] start rejected reason=%d",4);return -1;}
  if(!vl_is_ready()||!vf_id(cid)||(gid&&*gid&&!vf_id(gid))){console_logf("[voice] start rejected reason=%d",1);return -1;}
  vf_call_target t={0};store_lock();cp(t.me,sizeof t.me,store_me_id());store_unlock();
  if(!vf_id(t.me)){console_logf("[voice] start rejected reason=%d",2);return -1;}
@@ -1728,4 +1729,16 @@ int vf_favorite_change(const char *cid,const char *gid,int add){
  rc=owned_body("PATCH","/v1/users/@me/settings",json_pack("{s:s,s:s}","synced_preferences",(char *)enc,"synced_preferences_base_hash",hex));
 done:
  if(inner){vf_clear(inner,f.len+128);free(inner);}if(next){vf_clear(next,n+160);free(next);}if(enc){vf_clear(enc,((total+2)/3)*4+1);free(enc);}vf_clear(raw,n);free(raw);return rc;
+}
+
+/* Only an existing conventional one-to-one DM with a currently present peer.
+ * The background process gets no raw token or LiveKit grant through IPC. */
+int vf_bg_target(char me[24],char cid[24],char peer[24]){
+ if(!vl_is_ready()||vf_bg_busy()||voice_mic_test_active())return 0;
+ store_lock();cp(me,24,store_me_id());cp(cid,24,store_open_channel());channel *ch=store_find_channel(cid);
+ int ok=ch&&ch->type==CH_DM&&vf_id(ch->recipient_id);if(ok)cp(peer,24,ch->recipient_id);store_unlock();
+ if(!ok||!vf_id(me)||!vf_id(cid)||!strcmp(me,peer))return 0;
+ vl_lock();ok=vl_state==VL_IDLE&&!vl_probe_busy&&!vl_switch.pending&&!vl_switch.blocked;unsigned count=0;
+ for(unsigned i=0;i<gw_roster.count;i++){vf_voice_entry *e=&gw_roster.entries[i];if(*e->guild||strcmp(e->channel,cid))continue;if(strcmp(e->uid,peer)||e->p2p)ok=0;else count++;}
+ vl_unlock();return ok&&count==1;
 }

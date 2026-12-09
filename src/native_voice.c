@@ -243,7 +243,11 @@ static int voice_speaker_open(call *c){
  int last=-1;
  for(int attempt=0;attempt<4&&!LOAD(&c->stop);attempt++){
   for(int type=0;type<2&&!LOAD(&c->stop);type++){
+#ifdef VF_BG_SERVICE
+   if(type)break;int port=sceAudioOutOpenPort(SCE_AUDIO_OUT_PORT_TYPE_VOICE,FRAME,48000,SCE_AUDIO_OUT_MODE_MONO);
+#else
    int port=sceAudioOutOpenPort(type?SCE_AUDIO_OUT_PORT_TYPE_BGM:SCE_AUDIO_OUT_PORT_TYPE_MAIN,FRAME,48000,SCE_AUDIO_OUT_MODE_MONO);
+#endif
    if(port<0){last=port;console_logf("[p2p] speaker attempt=%d type=%d rc=%d",attempt,type,port);continue;}
    int len=sceAudioOutGetConfig(port,SCE_AUDIO_OUT_CONFIG_TYPE_LEN),rate=sceAudioOutGetConfig(port,SCE_AUDIO_OUT_CONFIG_TYPE_FREQ);
    console_logf("[p2p] speaker config type=%d len=%d rate=%d",type,len,rate);
@@ -662,7 +666,11 @@ static int handle(call *c,ws_client *w,const unsigned char *p,size_t n){
  }return k==0;
 }
 static int spawn(call *c,SceUID *t,const char *name,SceKernelThreadEntry f){
+#ifdef VF_BG_SERVICE
+ *t=sceKernelCreateThread(name,f,f==rx_worker?0x60:0x70,0x20000,0,0,NULL);
+#else
  *t=sceKernelCreateThread(name,f,f==rx_worker?0x60:0x70,0x20000,0,SCE_KERNEL_CPU_MASK_USER_2,NULL);
+#endif
  if(*t<0)return 0;if(sceKernelStartThread(*t,sizeof c,&c)<0){sceKernelDeleteThread(*t);*t=-1;return 0;}return 1;
 }
 static void stop_thread(SceUID t){if(t>=0){sceKernelWaitThreadEnd(t,NULL,NULL);sceKernelDeleteThread(t);}}
@@ -741,4 +749,6 @@ int vf_native_voice_run(ws_client *w,int (*alive)(void *),void (*ready)(void *),
  sceKernelDeleteMutex(c->mux);vf_clear(c,sizeof *c);free(c);return result;
 }
 
+#ifndef VF_BG_SERVICE
 #include "native_mesh.inc"
+#endif

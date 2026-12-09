@@ -1,4 +1,7 @@
 #include "native_video.h"
+#include "background_voice.h"
+#include <psp2/bgapputil.h>
+#include <psp2/sysmodule.h>
 #include <psp2/ctrl.h>
 #include <psp2/kernel/processmgr.h>
 #include <psp2/kernel/threadmgr.h>
@@ -239,6 +242,50 @@ draw_handoff_qr();}else ui_text(150,245,FS_BODY,COL_TEXT_MUTED,auth_auto?"Connec
  if(inlinekbd_active())inlinekbd_draw("Message");
  vita2d_end_drawing();inlinekbd_present();vita2d_swap_buffers();
 }
+/* Explicit launch from the normal client; no automatic microphone permission.
+ * Busy marker remains until secondary teardown, even if heartbeat is stale. */
+extern int vf_bg_target(char me[24],char cid[24],char peer[24]);
+static int bg_prompt;
+static char bg_message[160]="";
+static int bg_launch(int mic){
+ vf_bg_request r={0};if(settings_locked()||tokenstore_protection()!=TOKENSTORE_AUTOMATIC||!tokenstore_unlocked()||!vf_bg_target(r.me,r.cid,r.peer)||(mic&&g_settings.push_to_talk)){snprintf(bg_message,sizeof bg_message,"Need existing conventional DM call, unlocked automatic vault; PTT off for mic.");return 0;}
+ r.issued=sceKernelGetSystemTimeWide();r.magic=VF_BG_MAGIC;r.mic=mic;
+ if(sceKernelGetRandomNumber(r.nonce,sizeof r.nonce)<0||!vf_bg_mac(&r,r.mac))return 0;
+ sceIoMkdir(VF_BG_DIR,0700);sceIoRemove(VF_BG_STOP);sceIoRemove(VF_BG_STATE);
+ SceUID fd=sceIoOpen(VF_BG_BUSY,SCE_O_WRONLY|SCE_O_CREAT|SCE_O_EXCL,0600);
+ if(fd<0)return 0;int ok=sceIoWrite(fd,&r.issued,sizeof r.issued)==sizeof r.issued&&sceIoSyncByFd(fd,0)>=0;sceIoClose(fd);
+ if(ok)ok=vf_bg_write(VF_BG_REQ,&r,sizeof r);
+ int rc=-1;if(ok){rc=sceSysmoduleLoadModule(SCE_SYSMODULE_BG_APP_UTIL);if(rc>=0){rc=sceBgAppUtilStartBgApp(0);if((unsigned)rc==0x80106502u)rc=sceBgAppUtilStartBgApp(1);}}
+ vf_clear(&r,sizeof r);if(!ok||rc<0){sceIoRemove(VF_BG_REQ);sceIoRemove(VF_BG_BUSY);snprintf(bg_message,sizeof bg_message,"Background start failed: %08x",(unsigned)rc);return 0;}
+ snprintf(bg_message,sizeof bg_message,"Connecting in background. Wait for Ready before opening a game.");return 1;
+}
+static int bg_input(unsigned e,unsigned buttons){
+ if(!bg_prompt&&!vf_bg_busy()&&(e&SCE_CTRL_START)&&(buttons&(SCE_CTRL_LTRIGGER|SCE_CTRL_RTRIGGER))==(SCE_CTRL_LTRIGGER|SCE_CTRL_RTRIGGER)){bg_prompt=1;bg_message[0]=0;}
+ if(!bg_prompt&&!vf_bg_busy())return 0;
+ if(vf_bg_busy()){if(e&(SCE_CTRL_SQUARE|SCE_CTRL_CIRCLE)){vf_bg_stop();snprintf(bg_message,sizeof bg_message,"Stop requested. Wait for service to finish.");}}
+ else if(e&SCE_CTRL_CIRCLE){bg_prompt=0;return 1;}
+ else if(e&(SCE_CTRL_CROSS|SCE_CTRL_TRIANGLE)){if(bg_launch(!!(e&SCE_CTRL_TRIANGLE)))bg_prompt=0;}
+ return 1;
+}
+static void bg_draw(void){
+ vf_bg_state st={0};uint64_t now=sceKernelGetSystemTimeWide();int active=vf_bg_busy(),fresh=vf_bg_read(VF_BG_STATE,&st,sizeof st)&&now>=st.tick&&now-st.tick<5000000ULL;
+ vita2d_set_clear_color(COL_CHAT);vita2d_start_drawing();vita2d_clear_screen();
+ ui_text_bold(32,38,FS_TITLE,COL_TEXT_BRIGHT,"VitaFluxer - Background voice (experimental)");
+ if(active){
+  ui_text_clip(32,100,FS_BODY,COL_TEXT_BRIGHT,fresh&&st.stage==3?"Ready - press PS and open a game":fresh?"Connecting / stopping...":"Waiting for service heartbeat...",896);
+  char line[160];snprintf(line,sizeof line,"Stage %u | RX %u | Mic %s | rc %d",st.stage,st.rx,st.mic?"ON":"muted",st.rc);ui_text_clip(32,150,FS_BODY,COL_TEXT,line,896);
+  ui_text_clip(32,210,FS_BODY,COL_TEXT_MUTED,"Square / Circle: stop background call. Keep LiveArea card.",896);
+  ui_text_clip(32,250,FS_SMALL,COL_TEXT_MUTED,"If heartbeat stops, request stop. Reboot before clearing stale busy marker.",896);
+ }else{
+  ui_text_clip(32,100,FS_BODY,COL_TEXT_BRIGHT,"Open a friend's DM while they are already in a conventional call.",896);
+  ui_text_clip(32,150,FS_BODY,COL_TEXT,"X: listen only  |  Triangle: join with microphone  |  Circle: cancel",896);
+  ui_text_clip(32,200,FS_SMALL,COL_TEXT_MUTED,"No P2P, camera or screen sharing in background. Maximum 5 minutes.",896);
+ }
+ ui_text_clip(32,320,FS_SMALL,COL_TEXT_BRIGHT,bg_message,896);
+ ui_text_clip(32,440,FS_SMALL,COL_TEXT_MUTED,"Logs: ux0:data/VitaFlux/background/logs/",896);
+ vita2d_end_drawing();vita2d_swap_buffers();
+}
+
 extern void vf_rtc_pthread_boot(void);
 int main(void){
  if(!update_recover_startup()){sceKernelExitProcess(0);return 0;}
@@ -250,6 +297,7 @@ int main(void){
  settings_load();draw_brand_splash();update_confirm_boot();sounds_init();settings_apply_mic_source();if(!unlock_app()){sceKernelExitProcess(0);return 0;}vault_ok=startup_vault();int add=take_add_account();console_logf("[vault] open result=%d",vault_ok);if(!add&&vault_ok&&tokenstore_load(s.token,sizeof s.token)&&vf_token(s.token)){snprintf(status,sizeof status,"Restoring saved session...");}else{vf_clear(s.token,sizeof s.token);if(!vault_ok)snprintf(status,sizeof status,"Storage unavailable; login may be temporary");}int net=net_init();console_logf("[net] init=%d",net);if(net<0)snprintf(status,sizeof status,"Network init failed");else{char ca[256];net_app_path(ca,sizeof ca,"data/cacert.pem");ca_bundle_init(ca);if(ca_bundle_get())update_start(ca);}unsigned prev=0;int run=1;int down=0,sx=0,sy=0,py=0,drag=0;vf_touch_gesture hold={0};int touch_mode=-1,touch_guard=0;uint64_t stats_at=0,last_stamp=0;unsigned samples=0,contacts=0,fresh=0;int last_touch_error=0,home_sampling_logged=0;sceCtrlSetSamplingMode(SCE_CTRL_MODE_ANALOG);int touch_init=sceTouchSetSamplingState(SCE_TOUCH_PORT_FRONT,SCE_TOUCH_SAMPLING_STATE_START);console_logf("[touch] home sampling start rc=%d",touch_init);
  int call_locked=0,call_guard=0;uint64_t power_next=0,unlock_start=0;
  while(run){SceCtrlData p={0};sceCtrlPeekBufferPositive(0,&p,1);unsigned e=p.buttons&~prev;prev=p.buttons;
+ if(stage==2&&!inlinekbd_active()&&!browser_video_modal_active()&&bg_input(e,p.buttons)){voice_audio_ptt_set(0);down=0;bg_draw();sceKernelDelayThread(16000);continue;}
  uint64_t power_now=sceKernelGetSystemTimeWide();
  if(stage==2&&voice_active()){if(power_now>=power_next){sceKernelPowerTick(SCE_KERNEL_POWER_TICK_DISABLE_AUTO_SUSPEND);power_next=power_now+10000000ULL;}}else power_next=0;
  if(stage==2&&browser_wants_call_screen_lock()&&voice_media_ready()&&!browser_video_modal_active()&&!inlinekbd_active()){call_locked=1;unlock_start=0;down=0;touch_mode=-1;voice_audio_ptt_set(0);vita2d_start_drawing();vita2d_clear_screen();vita2d_draw_rectangle(0,0,960,544,0xff000000);vita2d_end_drawing();vita2d_swap_buffers();scePowerRequestDisplayOff();}

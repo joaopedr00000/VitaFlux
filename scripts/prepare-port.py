@@ -2060,3 +2060,9 @@ p=Path("upstream/src/ui/browser.c")
 s=p.read_text()
 gp_replace('s_accounts_n = accounts_load(s_accounts, ACCOUNTS_MAX);','s_accounts_n = accounts_load(s_accounts, ACCOUNTS_MAX);\n    if(s_accounts_n<0)s_accounts_n=0;if(s_accounts_n>ACCOUNTS_MAX)s_accounts_n=ACCOUNTS_MAX;\n    s_modal_kind=0;s_modal_sel=0;')
 p.write_text(s)
+
+# Secondary service uses the same verified TLS paths but smaller resource ceilings.
+p=root/'net_common.c'
+s=p.read_text();s=s.replace('#define NET_MEMPOOL_SIZE (6 * 1024 * 1024)', '#ifdef VF_BG_SERVICE\n#define NET_MEMPOOL_SIZE (2 * 1024 * 1024)\n#else\n#define NET_MEMPOOL_SIZE (6 * 1024 * 1024)\n#endif');p.write_text(s)
+p=root/'tls/ws_client.c'
+s=p.read_text();s=s.replace('#define WS_MAX_FRAME (16u * 1024u * 1024u)', '#ifdef VF_BG_SERVICE\n#define WS_MAX_FRAME (4u * 1024u * 1024u)\n#else\n#define WS_MAX_FRAME (16u * 1024u * 1024u)\n#endif');p.write_text(s)

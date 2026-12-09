@@ -19,10 +19,17 @@
 #define VF_BUILD_ID "unknown"
 #endif
 #define LIMIT (512u*1024u)
+#ifdef VF_BG_SERVICE
+static const char primary[]="ux0:data/VitaFlux/background/logs";
+static const char fallback[]="ux0:data/VitaFlux/background/diagnostics";
+static const char alias[]="ux0:data/VitaFlux/background/log.txt";
+static const char prev[]="ux0:data/VitaFlux/background/log_prev.txt";
+#else
 static const char primary[]="ux0:data/VitaFlux/logs";
 static const char fallback[]="ux0:data/VitaFlux-diagnostics";
 static const char alias[]="ux0:data/VitaFlux/log.txt";
 static const char prev[]="ux0:data/VitaFlux/log_prev.txt";
+#endif
 static SceUID log_mux=-1;
 static char active[160],report[160],session[64];
 static unsigned written,seq,dropped;
@@ -105,6 +112,7 @@ static void append_locked(const char *line,unsigned n){
 static void emit(const char *fmt,va_list ap){
  if(vf_log_health()<0)return;
  static const char *const safe[]={
+ "[bg] budget rc=%d total=%u free=%u heap=%u","[bg] state=%u rc=%d","[bg] tick rx=%u mic=%d","[bg] gateway op=%d","[bg] worker result=%d",
  "[p2p] audio latency trim stream=%u packets=%u","[video] VP9 adaptive height=%u mean_us=%u",
  "[rtc] audio receiver capacity reached",
  "[p2p] remote microphone subscription=%d","[p2p] media advertisement refresh=%u",

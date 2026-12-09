@@ -45,8 +45,32 @@ function(vf_create_vpk target titleid eboot)
  set(VITA_MKSFOEX_FLAGS "")
  vita_create_vpk(${target} ${titleid} ${eboot} ${ARGN})
 endfunction()
-vita_create_self(eboot.bin vitaflux)
-vf_create_vpk(VitaFluxer.vpk ${VF_TITLEID} eboot.bin VERSION "${VF_APP_VERSION}" NAME "${VF_PACKAGE_NAME}"
+target_link_libraries(vitaflux PRIVATE SceBgAppUtil_stub)
+# Integrated experimental utility: separate process, same normal client.
+add_executable(vf_bg_service src/background_service.c src/background_stubs.c src/native_voice.c src/compat.c src/fluxer.c src/fluxer_model.c src/https_get.c src/rtc_runtime.cpp src/vita_rtc_compat.c ${BASE}/src/auth/tokenstore.c ${BASE}/src/model/settings.c ${BASE}/src/net_common.c ${BASE}/src/tls/ws_client.c ${BASE}/src/tls/ca_bundle.c ${BASE}/src/tls/vita_mbedtls_port.c ${BASE}/src/util/b64.c)
+target_include_directories(vf_bg_service PRIVATE src ${BASE}/src ${BASE}/third_party)
+target_compile_definitions(vf_bg_service PRIVATE VF_BG_SERVICE=1 APP_TITLEID="${VF_TITLEID}" VF_APP_VERSION="${VF_APP_VERSION}" VF_BUILD_ID="${VF_BUILD_ID}" VD_HAVE_AEC=1)
+target_compile_options(vf_bg_service PRIVATE -O2 -Wall -fno-pic -fno-pie -mfpu=neon -ffunction-sections -fdata-sections)
+target_link_options(vf_bg_service PRIVATE "-Wl,--gc-sections" "-Wl,--defsym=__sce_headroom=0x4000" "-Wl,--wrap=pthread_create" "-Wl,-u,pthread_cancel" "-Wl,-u,pthread_once")
+target_link_libraries(vf_bg_service PRIVATE -Wl,--start-group jansson datachannel-static usrsctp juice-static srtp2 mbedtls mbedx509 mbedcrypto opus speexdsp z SceNet_stub SceNetCtl_stub SceLibKernel_stub SceKernelThreadMgr_stub SceKernelModulemgr_stub SceSysmodule_stub SceProcessmgr_stub SceIofilemgr_stub SceRtc_stub SceAppMgr_stub SceSysmem_stub SceAudio_stub SceAudioIn_stub ScePower_stub m -Wl,--whole-archive pthread -Wl,--no-whole-archive -Wl,--end-group)
+add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/vf_bg_service.bin"
+ COMMAND ${VITA_ELF_CREATE} $<TARGET_FILE:vf_bg_service> "${CMAKE_CURRENT_BINARY_DIR}/vf_bg_service.velf"
+ COMMAND ${VITA_MAKE_FSELF} -c -m 32768 -at 3 "${CMAKE_CURRENT_BINARY_DIR}/vf_bg_service.velf" "${CMAKE_CURRENT_BINARY_DIR}/vf_bg_service.bin"
+ DEPENDS vf_bg_service VERBATIM)
+add_custom_target(vf_bg_self ALL DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/vf_bg_service.bin")
+add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/vf_bg_param2.sfo"
+ COMMAND ${VITA_MKSFOEX} -s APP_VER=${VF_APP_VERSION} -d ATTRIBUTE=528384 -d ATTRIBUTE2=0 -d PARENTAL_LEVEL=1 -d REGION_DENY=0 -d SAVEDATA_MAX_SIZE=1048576 -s VERSION=01.00 -s CONTENT_ID=HB0001-VFLX00002_00-0000000000000000 -s CATEGORY=gdd -s INSTALL_DIR_ADDCONT=VFLX00001 -s INSTALL_DIR_SAVEDATA=VFLX00001 -s TITLE_ID=VFLX00002 -s STITLE=VitaFluxer -s TITLE=VitaFluxer-Voice VitaFluxer-Voice "${CMAKE_CURRENT_BINARY_DIR}/vf_bg_param2.sfo" VERBATIM)
+add_custom_target(vf_bg_sfo ALL DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/vf_bg_param2.sfo")
+function(vf_create_integrated_vpk target titleid eboot)
+ set(resources "")
+ set(VITA_PACK_VPK_FLAGS "")
+ set(VITA_MKSFOEX_FLAGS "-d ATTRIBUTE=16814080 -d ATTRIBUTE_MINOR=17 -d ATTRIBUTE2=0 -d PARENTAL_LEVEL=1 -s PSP2_DISP_VER=03.600 -d PSP2_SYSTEM_VER=56623104 -s CONTENT_ID=HB0001-VFLX00001_00-0000000000000000 -s CATEGORY=gdc -s PUBTOOLINFO=has_bg=1")
+ vita_create_vpk(${target} ${titleid} ${eboot} ${ARGN})
+endfunction()
+vita_create_self(eboot.bin vitaflux UNSAFE)
+vf_create_integrated_vpk(VitaFluxer.vpk ${VF_TITLEID} eboot.bin VERSION "${VF_APP_VERSION}" NAME "${VF_PACKAGE_NAME}"
+ FILE "${CMAKE_CURRENT_BINARY_DIR}/vf_bg_service.bin" eboot2.bin
+ FILE "${CMAKE_CURRENT_BINARY_DIR}/vf_bg_param2.sfo" sce_sys/param2.sfo
  FILE sce_sys/icon0.png sce_sys/icon0.png
  FILE sce_sys/pic0.png sce_sys/pic0.png
  FILE sce_sys/livearea/contents/bg.png sce_sys/livearea/contents/bg.png
@@ -102,6 +126,11 @@ vf_create_vpk(VitaFluxer.vpk ${VF_TITLEID} eboot.bin VERSION "${VF_APP_VERSION}"
  FILE ${CMAKE_SOURCE_DIR}/deps/libdatachannel/deps/usrsctp/LICENSE.md data/licenses/usrsctp.txt
  FILE ${CMAKE_SOURCE_DIR}/deps/mbedtls/LICENSE data/licenses/mbedtls.txt)
 
+if(TARGET VitaFluxer.vpk-vpk)
+ add_dependencies(VitaFluxer.vpk-vpk vf_bg_self vf_bg_sfo eboot.bin-self)
+else()
+ add_dependencies(VitaFluxer.vpk vf_bg_self vf_bg_sfo eboot.bin-self)
+endif()
 # Offline publisher public key, DER SubjectPublicKeyInfo hex (never a private key).
 if(DEFINED ENV{VF_UPDATE_PUBKEY_HEX} AND NOT "$ENV{VF_UPDATE_PUBKEY_HEX}" STREQUAL "")
  if(NOT "$ENV{VF_UPDATE_PUBKEY_HEX}" MATCHES "^[0-9a-fA-F]+$")
