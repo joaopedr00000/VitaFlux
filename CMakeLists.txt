@@ -11,6 +11,10 @@ set(VF_APP_VERSION "01.41")
 set(VF_TITLEID "VFLX00001")
 set(VF_PACKAGE_NAME "VitaFluxer")
 include(cmake/instance-build.cmake OPTIONAL)
+# The experimental background identity is reserved for the official client only.
+if(NOT VF_TITLEID STREQUAL "VFLX00001")
+ message(FATAL_ERROR "Integrated background voice requires the official title identity")
+endif()
 file(WRITE "${CMAKE_BINARY_DIR}/vpk-client-identity.txt" "${VF_TITLEID}\n${VF_APP_VERSION}\n")
 set(VF_BUILD_ID "$ENV{VF_BUILD_ID}")
 if(NOT VF_BUILD_ID MATCHES "^[0-9a-f]+$")
@@ -55,16 +59,16 @@ target_link_options(vf_bg_service PRIVATE "-Wl,--gc-sections" "-Wl,--defsym=__sc
 target_link_libraries(vf_bg_service PRIVATE -Wl,--start-group jansson datachannel-static usrsctp juice-static srtp2 mbedtls mbedx509 mbedcrypto opus speexdsp z SceNet_stub SceNetCtl_stub SceLibKernel_stub SceKernelThreadMgr_stub SceKernelModulemgr_stub SceSysmodule_stub SceProcessmgr_stub SceIofilemgr_stub SceRtc_stub SceAppMgr_stub SceSysmem_stub SceAudio_stub SceAudioIn_stub ScePower_stub m -Wl,--whole-archive pthread -Wl,--no-whole-archive -Wl,--end-group)
 add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/vf_bg_service.bin"
  COMMAND ${VITA_ELF_CREATE} $<TARGET_FILE:vf_bg_service> "${CMAKE_CURRENT_BINARY_DIR}/vf_bg_service.velf"
- COMMAND ${VITA_MAKE_FSELF} -c -m 32768 -at 3 "${CMAKE_CURRENT_BINARY_DIR}/vf_bg_service.velf" "${CMAKE_CURRENT_BINARY_DIR}/vf_bg_service.bin"
+ COMMAND ${VITA_MAKE_FSELF} -c -m 16384 -at 3 "${CMAKE_CURRENT_BINARY_DIR}/vf_bg_service.velf" "${CMAKE_CURRENT_BINARY_DIR}/vf_bg_service.bin"
  DEPENDS vf_bg_service VERBATIM)
 add_custom_target(vf_bg_self ALL DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/vf_bg_service.bin")
 add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/vf_bg_param2.sfo"
- COMMAND ${VITA_MKSFOEX} -s APP_VER=${VF_APP_VERSION} -d ATTRIBUTE=528384 -d ATTRIBUTE2=0 -d PARENTAL_LEVEL=1 -d REGION_DENY=0 -d SAVEDATA_MAX_SIZE=1048576 -s VERSION=01.00 -s CONTENT_ID=HB0001-VFLX00002_00-0000000000000000 -s CATEGORY=gdd -s INSTALL_DIR_ADDCONT=VFLX00001 -s INSTALL_DIR_SAVEDATA=VFLX00001 -s TITLE_ID=VFLX00002 -s STITLE=VitaFluxer -s TITLE=VitaFluxer-Voice VitaFluxer-Voice "${CMAKE_CURRENT_BINARY_DIR}/vf_bg_param2.sfo" VERBATIM)
+ COMMAND ${VITA_MKSFOEX} -s APP_VER=${VF_APP_VERSION} -d ATTRIBUTE=17305600 -s CATEGORY=gdd -s INSTALL_DIR_ADDCONT=${VF_TITLEID} -s INSTALL_DIR_SAVEDATA=${VF_TITLEID} -s TITLE_ID=VFLX00002 -s STITLE=VitaFluxer -s TITLE=VitaFluxer-Voice VitaFluxer-Voice "${CMAKE_CURRENT_BINARY_DIR}/vf_bg_param2.sfo" VERBATIM)
 add_custom_target(vf_bg_sfo ALL DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/vf_bg_param2.sfo")
 function(vf_create_integrated_vpk target titleid eboot)
  set(resources "")
  set(VITA_PACK_VPK_FLAGS "")
- set(VITA_MKSFOEX_FLAGS "-d ATTRIBUTE=16814080 -d ATTRIBUTE_MINOR=17 -d ATTRIBUTE2=0 -d PARENTAL_LEVEL=1 -s PSP2_DISP_VER=03.600 -d PSP2_SYSTEM_VER=56623104 -s CONTENT_ID=HB0001-VFLX00001_00-0000000000000000 -s CATEGORY=gdc -s PUBTOOLINFO=has_bg=1")
+ set(VITA_MKSFOEX_FLAGS "-d ATTRIBUTE=16809984 -s CATEGORY=gdc -s PUBTOOLINFO=has_bg=1")
  vita_create_vpk(${target} ${titleid} ${eboot} ${ARGN})
 endfunction()
 vita_create_self(eboot.bin vitaflux UNSAFE)
