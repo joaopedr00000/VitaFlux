@@ -18,8 +18,13 @@ def sfo_strings(blob):
         check(keys + ko < data and data + off + length <= len(blob) and length <= maximum, "Invalid SFO entry")
         end = blob.find(b"\0", keys + ko, data)
         check(end >= 0, "Invalid SFO key")
+        key = blob[keys + ko:end].decode()
+        check(key not in result, f"Duplicate SFO key {key}")
         if fmt == 0x0204:
-            result[blob[keys + ko:end].decode()] = blob[data + off:data + off + length].rstrip(b"\0").decode()
+            result[key] = blob[data + off:data + off + length].rstrip(b"\0").decode()
+        elif fmt == 0x0404:
+            check(length == 4, f"Invalid integer SFO field {key}")
+            result[key] = struct.unpack_from("<I", blob, data + off)[0]
     return result
 
 def validate(path, titleid, version, eboot, lab):
@@ -35,6 +40,22 @@ def validate(path, titleid, version, eboot, lab):
             check(z.read("data/licenses/" + license_file) == Path("assets/licenses", license_file).read_bytes(), f"{path}: missing or wrong license")
         clips = {"data/lab/" + x for x in ("motion360.ivf", "detail360.ivf", "fallback240.ivf", "SHA256SUMS")}
         check((clips <= set(names)) if lab else not (clips & set(names)), f"{path}: wrong lab resources")
+        if not lab:
+            expected = {"CATEGORY": "gdc", "ATTRIBUTE": 16809984}
+            for k, v in expected.items():
+                check(meta.get(k) == v, f"Main SFO {k}: {meta.get(k)!r} != {v!r}")
+            check("has_bg=1" in meta.get("PUBTOOLINFO", ""), "Missing has_bg=1")
+            bg = sfo_strings(z.read("sce_sys/param2.sfo"))
+            expected = {"TITLE_ID": "VFLX00002", "APP_VER": version, "CATEGORY": "gdd",
+                        "ATTRIBUTE": 17305600, "INSTALL_DIR_ADDCONT": titleid,
+                        "INSTALL_DIR_SAVEDATA": titleid}
+            for k, v in expected.items():
+                check(bg.get(k) == v, f"Background SFO {k}: {bg.get(k)!r} != {v!r}")
+            check(z.read("eboot2.bin") == Path("build/vf_bg_service.bin").read_bytes(), "Wrong background SELF")
+            check(z.read("sce_sys/param2.sfo") == Path("build/vf_bg_param2.sfo").read_bytes(), "Wrong background SFO")
+            check(z.read("eboot2.bin")[:4] == b"SCE\\0".replace(b"\\\\0", b"\\0"), "Invalid background SELF magic")
+            check(z.read("eboot2.bin") != z.read("eboot.bin"), "Identical foreground and service executables")
+            print("Integrated SFO pair: native categories, attributes, IDs and directory bindings verified")
         if lab:
             check("data/icons/phosphor.bin" not in names and "data/cacert.pem" not in names, f"{path}: unexpected client resources")
         print(f"{path}: {titleid} {version}; {len(names)} unique entries; executable verified")
