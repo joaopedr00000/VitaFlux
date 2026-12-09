@@ -12,7 +12,7 @@
 #include <pthread.h>
 #include <stdlib.h>
 #include <malloc.h>
-unsigned int _newlib_heap_size_user=16*1024*1024;
+unsigned int _newlib_heap_size_user=8*1024*1024;
 extern void vf_log_init(void),vf_rtc_pthread_boot(void);
 extern int vf_rtc_pthread_ready(void);
 static vf_bg_request req;
@@ -55,8 +55,8 @@ static int check_identity(void){
 int main(void){
  uint64_t start=sceKernelGetSystemTimeWide();deadline=start+VF_BG_MAX_US;int rc=-1,net=0,joined=0,started=0;pthread_t th;ws_client *gw=NULL;char *buf=NULL;size_t cap=0;
  sceIoMkdir(VF_BG_DIR,0700);vf_log_init();
- SceAppMgrBudgetInfo b={0};b.size=sizeof b;int br=sceAppMgrGetBudgetInfo(&b);console_logf("[bg] budget rc=%d total=%u free=%u heap=%u",br,b.total_user_rw_mem/1024,b.free_user_rw/1024,16384u);
- if(br<0||b.total_user_rw_mem==0||b.total_user_rw_mem/1024>32768){rc=-2;goto end;}
+ SceAppMgrBudgetInfo b={0};b.size=sizeof b;int br=sceAppMgrGetBudgetInfo(&b);console_logf("[bg] budget rc=%d total=%u free=%u heap=%u",br,b.total_user_rw_mem/1024,b.free_user_rw/1024,8192u);
+ if(br<0||b.total_user_rw_mem==0||b.total_user_rw_mem/1024>16384){rc=-2;goto end;}
  if(!vf_bg_read(VF_BG_REQ,&req,sizeof req)||sceIoRemove(VF_BG_REQ)<0||!vf_bg_busy()||vf_bg_exists(VF_BG_STOP)){rc=-3;goto end;}
  settings_load();
  if(settings_locked()||tokenstore_protection()!=TOKENSTORE_AUTOMATIC||!tokenstore_open(NULL,false)){rc=-4;goto end;}
