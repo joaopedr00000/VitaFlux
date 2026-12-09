@@ -10,7 +10,7 @@
 #include <mbedtls/md.h>
 #include "auth/tokenstore.h"
 #include "fluxer.h"
-#define VF_BG_DIR "ux0:data/VitaFlux/background"
+#define VF_BG_DIR "ux0:data/VitaFlux-bg"
 #define VF_BG_REQ VF_BG_DIR "/request.bin"
 #define VF_BG_BUSY VF_BG_DIR "/busy"
 #define VF_BG_STOP VF_BG_DIR "/stop"
@@ -19,6 +19,20 @@
 #define VF_BG_MAX_US 300000000ULL
 typedef struct {uint64_t issued;uint32_t magic,mic;char me[24],cid[24],peer[24];unsigned char nonce[16],mac[32];} vf_bg_request;
 typedef struct {uint64_t tick;uint32_t stage,rx,mic;int32_t rc;unsigned char nonce[16];} vf_bg_state;
+/* Match storage_prepare: create parents in order, accept existing directories only. */
+static inline int vf_bg_dir(const char *p){
+ SceIoStat st={0};int rc=sceIoGetstat(p,&st);
+ if(rc>=0)return SCE_S_ISDIR(st.st_mode)?0:(int)0x80010014u;
+ if((unsigned)rc!=0x80010002u)return rc;
+ rc=sceIoMkdir(p,0777);
+ if(rc<0){int check=sceIoGetstat(p,&st);if(check<0)return rc;}
+ rc=sceIoGetstat(p,&st);
+ return rc<0?rc:SCE_S_ISDIR(st.st_mode)?0:(int)0x80010014u;
+}
+static inline int vf_bg_prepare(int *step){
+ *step=1;int rc=vf_bg_dir("ux0:data");if(rc<0)return rc;
+ *step=2;return vf_bg_dir(VF_BG_DIR);
+}
 static inline int vf_bg_exists(const char *p){SceIoStat s;return sceIoGetstat(p,&s)>=0;}
 static inline int vf_bg_read(const char *p,void *d,size_t n){SceUID f=sceIoOpen(p,SCE_O_RDONLY,0);if(f<0)return 0;int r=sceIoRead(f,d,n);char b;int tail=sceIoRead(f,&b,1);sceIoClose(f);return r==(int)n&&tail==0;}
 static inline int vf_bg_write(const char *p,const void *d,size_t n){SceUID f=sceIoOpen(p,SCE_O_WRONLY|SCE_O_CREAT|SCE_O_TRUNC,0600);if(f<0)return 0;int r=sceIoWrite(f,d,n),rc=sceIoSyncByFd(f,0);sceIoClose(f);return r==(int)n&&rc>=0;}
