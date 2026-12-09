@@ -1740,6 +1740,9 @@ int vf_bg_target(char me[24],char cid[24],char peer[24]){
  int ok=ch&&ch->type==CH_DM&&vf_id(ch->recipient_id);if(ok)cp(peer,24,ch->recipient_id);store_unlock();
  if(!ok||!vf_id(me)||!vf_id(cid)||!strcmp(me,peer))return -3;
  vl_lock();ok=vl_state==VL_IDLE&&!vl_probe_busy&&!vl_switch.pending&&!vl_switch.blocked;unsigned count=0;
+#ifdef VF_BG_PREFLIGHT_ONLY
+ (void)count;vl_unlock();return ok?1:-4;
+#endif
  for(unsigned i=0;i<gw_roster.count;i++){vf_voice_entry *e=&gw_roster.entries[i];if(*e->guild||strcmp(e->channel,cid))continue;if(strcmp(e->uid,peer)||e->p2p)ok=0;else count++;}
  vl_unlock();if(!ok)return -4;if(count!=1)return -5;return 1;
 }
