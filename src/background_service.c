@@ -97,7 +97,7 @@ int main(void){
   if(now-last>=1000000ULL){last=now;state(opened?3:joined?2:1,0);console_logf("[bg] tick rx=%u mic=%d",vf_native_voice_received(),!m);}
   if(!n)sceKernelDelayThread(40000);
  }
- if(opened)rc=0;
+ if(opened&&(vf_bg_exists(VF_BG_STOP)||sceKernelGetSystemTimeWide()>=deadline||!GET(peer_present)))rc=0;
 end:
  SET(run,0);vf_native_voice_mute(1);vf_native_voice_deafen(1);state(4,rc);
  if(gw&&joined&&*conn)voice_state(gw,1,1);
