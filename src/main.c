@@ -322,7 +322,11 @@ static void bg_draw(void){
   ui_text_clip(32,210,FS_BODY,COL_TEXT_MUTED,"Square: stop | Circle: return to chat | Keep LiveArea card.",896);
   ui_text_clip(32,250,FS_SMALL,COL_TEXT_MUTED,"If heartbeat stops, request stop. Reboot before clearing stale busy marker.",896);
  }else{
+  #ifdef VF_BG_PREFLIGHT_ONLY
+  ui_text_clip(32,100,FS_BODY,COL_TEXT_BRIGHT,"Open an idle one-to-one DM. No friend needs to start a call.",896);
+#else
   ui_text_clip(32,100,FS_BODY,COL_TEXT_BRIGHT,"Open a friend's DM while they are already in a conventional call.",896);
+#endif
   #ifdef VF_BG_PREFLIGHT_ONLY
   ui_text_clip(32,150,FS_BODY,COL_TEXT,"X: RTC preflight only | Triangle: disabled | Circle: cancel",896);
 #else
