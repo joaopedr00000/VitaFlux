@@ -269,12 +269,15 @@ static int bg_launch(int mic){
  int rc=sceKernelGetRandomNumber(r.nonce,sizeof r.nonce);
  if(rc<0||!vf_bg_mac(&r,r.mac)){vf_clear(&r,sizeof r);return bg_fail(5,rc<0?rc:-1,"Cannot authenticate request");}
  int dir_step=0;rc=vf_bg_prepare(&dir_step);if(rc<0){vf_clear(&r,sizeof r);return bg_fail(20+dir_step,rc,dir_step==1?"Cannot access ux0:data":"Cannot create ux0:data/VitaFlux-bg");}
- SceUID fd=sceIoOpen(VF_BG_BUSY,SCE_O_WRONLY|SCE_O_CREAT|SCE_O_EXCL,0600);
- if(fd<0){vf_clear(&r,sizeof r);return bg_fail(6,fd,"Cannot reserve background state");}
+ // Only this isolated client creates the marker; never truncate an existing reservation.
+ SceIoStat busy_stat={0};rc=sceIoGetstat(VF_BG_BUSY,&busy_stat);
+ if(rc>=0){vf_clear(&r,sizeof r);return bg_fail(6,(int)0x80010011u,"Existing background reservation; stop or reboot");}
+ if((unsigned)rc!=0x80010002u){vf_clear(&r,sizeof r);return bg_fail(6,rc,"Cannot inspect busy state");}
+ int io_op=0;rc=vf_bg_write_rc(VF_BG_BUSY,&r.issued,sizeof r.issued,&io_op);
+ if(rc<0){sceIoRemove(VF_BG_BUSY);vf_clear(&r,sizeof r);return bg_fail(30+io_op,rc,io_op==1?"Busy open failed":io_op==2?"Busy write failed":io_op==3?"Busy fd sync failed":io_op==4?"Busy close failed":"Busy volume sync failed");}
  sceIoRemove(VF_BG_STOP);sceIoRemove(VF_BG_STATE);
- int wr=sceIoWrite(fd,&r.issued,sizeof r.issued);int sy=sceIoSyncByFd(fd,0);int cl=sceIoClose(fd);
- if(wr!=sizeof r.issued||sy<0||cl<0){sceIoRemove(VF_BG_BUSY);vf_clear(&r,sizeof r);return bg_fail(7,wr<0?wr:sy<0?sy:cl<0?cl:-1,"Cannot write busy state");}
- if(!vf_bg_write(VF_BG_REQ,&r,sizeof r)){sceIoRemove(VF_BG_REQ);sceIoRemove(VF_BG_BUSY);vf_clear(&r,sizeof r);return bg_fail(8,-1,"Cannot write authenticated request");}
+ rc=vf_bg_write_rc(VF_BG_REQ,&r,sizeof r,&io_op);
+ if(rc<0){sceIoRemove(VF_BG_REQ);sceIoRemove(VF_BG_BUSY);vf_clear(&r,sizeof r);return bg_fail(40+io_op,rc,io_op==1?"Request open failed":io_op==2?"Request write failed":io_op==3?"Request fd sync failed":io_op==4?"Request close failed":"Request volume sync failed");}
  vf_clear(&r,sizeof r);
  // Keep the application mount referenced while the native service starts.
  if(bg_app_pin<0)bg_app_pin=sceIoOpen("app0:data/cacert.pem",SCE_O_RDONLY,0);
