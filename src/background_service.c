@@ -19,7 +19,7 @@ static vf_bg_request req;
 static vf_session session;
 static char ca[256],media_url[4096],conn[129];
 static uint64_t deadline;
-static int run,worker_done,ready,peer_present,peer_seen,media_started,stop_requested;
+static int run,worker_done,worker_rc,ready,peer_present,peer_seen,media_started,stop_requested;
 #define GET(x) __atomic_load_n(&(x),__ATOMIC_ACQUIRE)
 #define SET(x,v) __atomic_store_n(&(x),(v),__ATOMIC_RELEASE)
 static const char *str(json_t *j,const char *k){const char *s=json_string_value(json_object_get(j,k));return s?s:"";}
@@ -38,7 +38,7 @@ static void participant(void *p,const char *uid,const char *c,int active,int mut
 static void *voice_worker(void *p){
  (void)p;ws_client *w=ws_open(media_url,ca,NULL,"VitaFluxer/0.1");vf_clear(media_url,sizeof media_url);
  int rc=w?vf_native_voice_run(w,alive,media_ready,participant,NULL):-1;
- if(w)ws_close(w);vf_native_voice_mute(1);SET(ready,0);SET(run,0);SET(worker_done,1);console_logf("[bg] worker result=%d",rc);return NULL;
+ if(w)ws_close(w);vf_native_voice_mute(1);SET(ready,0);SET(run,0);SET(worker_rc,rc);SET(worker_done,1);console_logf("[bg] worker result=%d",rc);return NULL;
 }
 static int send(ws_client *w,json_t *j){if(!j)return 0;char *s=json_dumps(j,JSON_COMPACT);json_decref(j);if(!s)return 0;int n=strlen(s),rc=ws_send_text(w,s,n);vf_clear(s,n);free(s);return rc==0;}
 static int voice_state(ws_client *w,int leave,int mute){
@@ -56,7 +56,7 @@ int main(void){
  uint64_t start=sceKernelGetSystemTimeWide();deadline=start+VF_BG_MAX_US;int rc=-1,net=0,joined=0,started=0;pthread_t th;ws_client *gw=NULL;char *buf=NULL;size_t cap=0;
  int dir_step=0;if(vf_bg_prepare(&dir_step)<0)return sceAppMgrDestroyAppByAppId(-2);vf_log_init();
  SceAppMgrBudgetInfo b={0};b.size=sizeof b;int br=sceAppMgrGetBudgetInfo(&b);console_logf("[bg] budget rc=%d total=%u free=%u heap=%u",br,b.total_user_rw_mem/1024,b.free_user_rw/1024,8192u);
- if(br<0||b.total_user_rw_mem==0||b.total_user_rw_mem/1024>16384){rc=-2;goto end;}
+ if(br<0||b.total_user_rw_mem==0||b.total_user_rw_mem/1024>24576){rc=-2;goto end;}
  if(!vf_bg_read(VF_BG_REQ,&req,sizeof req)||sceIoRemove(VF_BG_REQ)<0||!vf_bg_busy()||vf_bg_exists(VF_BG_STOP)){rc=-3;goto end;}
  settings_load();
  if(settings_locked()||tokenstore_protection()!=TOKENSTORE_AUTOMATIC||!tokenstore_open(NULL,false)){rc=-4;goto end;}
@@ -97,7 +97,8 @@ int main(void){
   if(now-last>=1000000ULL){last=now;state(opened?3:joined?2:1,0);console_logf("[bg] tick rx=%u mic=%d",vf_native_voice_received(),!m);}
   if(!n)sceKernelDelayThread(40000);
  }
- if(opened&&(vf_bg_exists(VF_BG_STOP)||sceKernelGetSystemTimeWide()>=deadline||!GET(peer_present)))rc=0;
+ if(opened&&(vf_bg_exists(VF_BG_STOP)||sceKernelGetSystemTimeWide()>=deadline||(!GET(peer_present)&&!GET(stop_requested))))rc=0;
+ else if(rc==-1&&GET(worker_done))rc=GET(worker_rc);
 end:
  SET(run,0);vf_native_voice_mute(1);vf_native_voice_deafen(1);state(4,rc);
  if(gw&&joined&&*conn)voice_state(gw,1,1);
