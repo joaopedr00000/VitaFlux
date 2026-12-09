@@ -1734,11 +1734,12 @@ done:
 /* Only an existing conventional one-to-one DM with a currently present peer.
  * The background process gets no raw token or LiveKit grant through IPC. */
 int vf_bg_target(char me[24],char cid[24],char peer[24]){
- if(!vl_is_ready()||vf_bg_busy()||voice_mic_test_active())return 0;
+ if(!vl_is_ready())return -1;
+ if(vf_bg_busy()||voice_mic_test_active())return -2;
  store_lock();cp(me,24,store_me_id());cp(cid,24,store_open_channel());channel *ch=store_find_channel(cid);
  int ok=ch&&ch->type==CH_DM&&vf_id(ch->recipient_id);if(ok)cp(peer,24,ch->recipient_id);store_unlock();
- if(!ok||!vf_id(me)||!vf_id(cid)||!strcmp(me,peer))return 0;
+ if(!ok||!vf_id(me)||!vf_id(cid)||!strcmp(me,peer))return -3;
  vl_lock();ok=vl_state==VL_IDLE&&!vl_probe_busy&&!vl_switch.pending&&!vl_switch.blocked;unsigned count=0;
  for(unsigned i=0;i<gw_roster.count;i++){vf_voice_entry *e=&gw_roster.entries[i];if(*e->guild||strcmp(e->channel,cid))continue;if(strcmp(e->uid,peer)||e->p2p)ok=0;else count++;}
- vl_unlock();return ok&&count==1;
+ vl_unlock();if(!ok)return -4;if(count!=1)return -5;return 1;
 }
