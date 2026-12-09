@@ -35,7 +35,18 @@ static inline int vf_bg_prepare(int *step){
 }
 static inline int vf_bg_exists(const char *p){SceIoStat s;return sceIoGetstat(p,&s)>=0;}
 static inline int vf_bg_read(const char *p,void *d,size_t n){SceUID f=sceIoOpen(p,SCE_O_RDONLY,0);if(f<0)return 0;int r=sceIoRead(f,d,n);char b;int tail=sceIoRead(f,&b,1);sceIoClose(f);return r==(int)n&&tail==0;}
-static inline int vf_bg_write(const char *p,const void *d,size_t n){SceUID f=sceIoOpen(p,SCE_O_WRONLY|SCE_O_CREAT|SCE_O_TRUNC,0600);if(f<0)return 0;int r=sceIoWrite(f,d,n),rc=sceIoSyncByFd(f,0);sceIoClose(f);return r==(int)n&&rc>=0;}
+/* The foreground is the sole creator of busy/request; the service only removes
+ * them after consuming/ending. Match the working vault's ordinary file flags. */
+static inline int vf_bg_write_rc(const char *p,const void *d,size_t n,int *op){
+ *op=1;SceUID f=sceIoOpen(p,SCE_O_WRONLY|SCE_O_CREAT|SCE_O_TRUNC,0666);if(f<0)return f;
+ *op=2;size_t pos=0;int rc=0;while(pos<n){int r=sceIoWrite(f,(const char*)d+pos,n-pos);if(r<=0){rc=r<0?r:(int)0x80010005u;break;}pos+=(size_t)r;}
+ if(rc>=0){*op=3;rc=sceIoSyncByFd(f,0);}
+ int cl=sceIoClose(f);
+ if(cl<0&&rc>=0){*op=4;return cl;}
+ if(*op==3&&(unsigned)rc==0x80010016u&&cl>=0){*op=5;rc=sceIoSync("ux0:",0);}
+ return rc<0?rc:0;
+}
+static inline int vf_bg_write(const char *p,const void *d,size_t n){int op;return vf_bg_write_rc(p,d,n,&op)>=0;}
 static inline int vf_bg_busy(void){return vf_bg_exists(VF_BG_BUSY);}
 static inline void vf_bg_stop(void){unsigned char b=1;vf_bg_write(VF_BG_STOP,&b,1);}
 static inline int vf_bg_mac(const vf_bg_request *r,unsigned char out[32]){
