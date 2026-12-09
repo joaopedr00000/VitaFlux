@@ -306,7 +306,8 @@ static int bg_input(unsigned e,unsigned buttons){
  if(!bg_prompt)return 0;
  if(bg_chord_release){if(!(buttons&chord))bg_chord_release=0;return 1;}
  if(vf_bg_busy()){
-  if(e&SCE_CTRL_SQUARE){vf_bg_stop();snprintf(bg_message,sizeof bg_message,"Stop requested. Wait for service to finish.");}
+  if(e&SCE_CTRL_SQUARE){vf_bg_stop();console_logf("[bg] stop requested");snprintf(bg_message,sizeof bg_message,"Stop requested. Wait for service to finish.");}
+  else if(e&(SCE_CTRL_CROSS|SCE_CTRL_TRIANGLE)){console_logf("[bg] launch blocked by busy marker");snprintf(bg_message,sizeof bg_message,"Busy marker blocks test. Stop first; if stale, reboot and remove busy in VitaShell.");}
   else if(e&SCE_CTRL_CIRCLE)bg_prompt=0;
  }else if(e&SCE_CTRL_CIRCLE)bg_prompt=0;
  else if(e&(SCE_CTRL_CROSS|SCE_CTRL_TRIANGLE))bg_launch(!!(e&SCE_CTRL_TRIANGLE));
@@ -320,7 +321,7 @@ static void bg_draw(void){
   ui_text_clip(32,100,FS_BODY,COL_TEXT_BRIGHT,fresh&&st.stage==3?"Ready - press PS and open a game":fresh?(st.stage==6?"RTC preflight: no call or audio":"Connecting / stopping..."):"Waiting for service heartbeat...",896);
   char line[160];snprintf(line,sizeof line,"Stage %u | RX %u | Mic %s | rc %d",st.stage,st.rx,st.mic?"ON":"muted",st.rc);ui_text_clip(32,150,FS_BODY,COL_TEXT,line,896);
   ui_text_clip(32,210,FS_BODY,COL_TEXT_MUTED,"Square: stop | Circle: return to chat | Keep LiveArea card.",896);
-  ui_text_clip(32,250,FS_SMALL,COL_TEXT_MUTED,"If heartbeat stops, request stop. Reboot before clearing stale busy marker.",896);
+  ui_text_clip(32,250,FS_SMALL,COL_TEXT_MUTED,fresh?"Service heartbeat detected. Do not remove busy.":"No fresh heartbeat. Reboot fully before removing ux0:data/VitaFlux-bg/busy.",896);
  }else{
   #ifdef VF_BG_PREFLIGHT_ONLY
   ui_text_clip(32,100,FS_BODY,COL_TEXT_BRIGHT,"Open an idle one-to-one DM. No friend needs to start a call.",896);
