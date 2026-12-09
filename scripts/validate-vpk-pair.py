@@ -53,7 +53,7 @@ def validate(path, titleid, version, eboot, lab):
                 check(bg.get(k) == v, f"Background SFO {k}: {bg.get(k)!r} != {v!r}")
             check(z.read("eboot2.bin") == Path("build/vf_bg_service.bin").read_bytes(), "Wrong background SELF")
             check(z.read("sce_sys/param2.sfo") == Path("build/vf_bg_param2.sfo").read_bytes(), "Wrong background SFO")
-            check(z.read("eboot2.bin")[:4] == b"SCE\\0".replace(b"\\\\0", b"\\0"), "Invalid background SELF magic")
+            check(z.read("eboot2.bin")[:4] == bytes.fromhex("53434500"), "Invalid background SELF magic")
             check(z.read("eboot2.bin") != z.read("eboot.bin"), "Identical foreground and service executables")
             print("Integrated SFO pair: native categories, attributes, IDs and directory bindings verified")
         if lab:
