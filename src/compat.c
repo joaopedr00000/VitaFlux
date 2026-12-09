@@ -125,7 +125,7 @@ static void append_locked(const char *line,unsigned n){
 static void emit(const char *fmt,va_list ap){
  if(vf_log_health()<0)return;
  static const char *const safe[]={
- "[bg] panel opened","[bg] launch requested mic=%d","[bg] launch step=%d rc=0x%08x","[bg] budget rc=%d total=%u free=%u heap=%u","[bg] state=%u rc=%d","[bg] tick rx=%u mic=%d","[bg] gateway op=%d","[bg] worker result=%d",
+ "[bg] panel opened","[bg] launch requested mic=%d","[bg] launch step=%d rc=0x%08x","[bg] thread rc=%d stack=%u budget_rc=%d free=%u","[bg] budget rc=%d total=%u free=%u heap=%u","[bg] state=%u rc=%d","[bg] tick rx=%u mic=%d","[bg] gateway op=%d","[bg] worker result=%d",
  "[p2p] audio latency trim stream=%u packets=%u","[video] VP9 adaptive height=%u mean_us=%u",
  "[rtc] audio receiver capacity reached",
  "[p2p] remote microphone subscription=%d","[p2p] media advertisement refresh=%u",
