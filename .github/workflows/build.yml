@@ -204,7 +204,7 @@ jobs:
           (cd build && sha256sum -c VitaFluxer.vpk.sha256)
       - uses: actions/upload-artifact@v4
         with:
-          name: VitaFluxer-01.41-Integrated-Background-Fix-${{ github.run_number }}
+          name: VitaFluxer-01.41-Fresh-BG-Identity-${{ github.run_number }}
           path: |
             build/VitaFluxer.vpk
             build/VitaFluxer.vpk.sha256
