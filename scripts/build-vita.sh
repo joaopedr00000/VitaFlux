@@ -27,8 +27,25 @@ if [ ! -f "$VITASDK/arm-vita-eabi/lib/libvpx.a" ]; then
 fi
 test -f "$VITASDK/arm-vita-eabi/include/vpx/vpx_decoder.h"
 # Fixed-point SpeexDSP 1.2.1; checksum pinned to the VitaSDK package source.
-curl -fL --retry 3 https://downloads.xiph.org/releases/speex/speexdsp-1.2.1.tar.gz -o /tmp/vf-speexdsp.tar.gz
-echo "8c777343e4a6399569c72abc38a95b24db56882c83dbdb6c6424a5f4aeb54d3d  /tmp/vf-speexdsp.tar.gz" | sha256sum -c -
+speex_archive=/tmp/vf-speexdsp.tar.gz
+speex_sha=8c777343e4a6399569c72abc38a95b24db56882c83dbdb6c6424a5f4aeb54d3d
+speex_ok=0
+for url in \
+  https://downloads.xiph.org/releases/speex/speexdsp-1.2.1.tar.gz \
+  https://ftp.osuosl.org/pub/xiph/releases/speex/speexdsp-1.2.1.tar.gz \
+  https://deb.debian.org/debian/pool/main/s/speexdsp/speexdsp_1.2.1.orig.tar.gz; do
+  rm -f "$speex_archive"
+  if curl -fL --retry 2 --retry-all-errors --connect-timeout 15 --max-time 90 "$url" -o "$speex_archive" && printf '%s  %s\n' "$speex_sha" "$speex_archive" | sha256sum -c -; then
+    speex_ok=1
+    break
+  fi
+  echo "SpeexDSP source unavailable or checksum mismatch: $url" >&2
+done
+if [ "$speex_ok" != 1 ]; then
+  rm -f "$speex_archive"
+  echo "Unable to retrieve pinned SpeexDSP 1.2.1 archive" >&2
+  exit 1
+fi
 tar -xf /tmp/vf-speexdsp.tar.gz -C /tmp
 (cd /tmp/speexdsp-1.2.1 && CC=arm-vita-eabi-gcc AR=arm-vita-eabi-ar RANLIB=arm-vita-eabi-ranlib CFLAGS="-O2" ./configure --host=arm-vita-eabi --prefix="$VITASDK/arm-vita-eabi" --enable-fixed-point --disable-shared --enable-static && make -j2 && make install)
 test -f "$VITASDK/arm-vita-eabi/lib/libspeexdsp.a"
