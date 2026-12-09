@@ -936,7 +936,8 @@ static void vl_begin(const vf_call_target *t){
 }
 static int vl_start_mode(const char *gid,const char *cid,int outgoing,int p2p){
  console_logf("[voice] start request outgoing=%d",outgoing);console_logf("[p2p] requested=%d outgoing=%d",p2p,outgoing);
- if(vf_bg_busy()||voice_mic_test_active()){console_logf("[voice] start rejected reason=%d",4);return -1;}
+ if(vf_bg_busy()){console_logf("[voice] start rejected reason=%d",4);console_logf("[bg] foreground blocked by busy marker");return -1;}
+ if(voice_mic_test_active()){console_logf("[voice] start rejected reason=%d",5);return -1;}
  if(!vl_is_ready()||!vf_id(cid)||(gid&&*gid&&!vf_id(gid))){console_logf("[voice] start rejected reason=%d",1);return -1;}
  vf_call_target t={0};store_lock();cp(t.me,sizeof t.me,store_me_id());store_unlock();
  if(!vf_id(t.me)){console_logf("[voice] start rejected reason=%d",2);return -1;}
