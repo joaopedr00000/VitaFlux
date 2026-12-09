@@ -255,7 +255,7 @@ static int bg_launch(int mic){
  SceUID fd=sceIoOpen(VF_BG_BUSY,SCE_O_WRONLY|SCE_O_CREAT|SCE_O_EXCL,0600);
  if(fd<0)return 0;int ok=sceIoWrite(fd,&r.issued,sizeof r.issued)==sizeof r.issued&&sceIoSyncByFd(fd,0)>=0;sceIoClose(fd);
  if(ok)ok=vf_bg_write(VF_BG_REQ,&r,sizeof r);
- int rc=-1;if(ok){rc=sceSysmoduleLoadModule(SCE_SYSMODULE_BG_APP_UTIL);if(rc>=0){rc=sceBgAppUtilStartBgApp(0);if((unsigned)rc==0x80106502u)rc=sceBgAppUtilStartBgApp(1);}}
+ int rc=-1;if(ok){rc=sceSysmoduleLoadModule(SCE_SYSMODULE_BG_APP_UTIL);if(rc>=0){rc=sceBgAppUtilStartBgApp(0);}}
  vf_clear(&r,sizeof r);if(!ok||rc<0){sceIoRemove(VF_BG_REQ);sceIoRemove(VF_BG_BUSY);snprintf(bg_message,sizeof bg_message,"Background start failed: %08x",(unsigned)rc);return 0;}
  snprintf(bg_message,sizeof bg_message,"Connecting in background. Wait for Ready before opening a game.");return 1;
 }
