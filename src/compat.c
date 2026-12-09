@@ -20,10 +20,10 @@
 #endif
 #define LIMIT (512u*1024u)
 #ifdef VF_BG_SERVICE
-static const char primary[]="ux0:data/VitaFlux/background/logs";
+static const char primary[]="ux0:data/VitaFlux-bg/logs";
 static const char fallback[]="ux0:data/VitaFlux-bg-diagnostics";
-static const char alias[]="ux0:data/VitaFlux/background/log.txt";
-static const char prev[]="ux0:data/VitaFlux/background/log_prev.txt";
+static const char alias[]="ux0:data/VitaFlux-bg/log.txt";
+static const char prev[]="ux0:data/VitaFlux-bg/log_prev.txt";
 #else
 static const char primary[]="ux0:data/VitaFlux/logs";
 static const char fallback[]="ux0:data/VitaFlux-diagnostics";
@@ -34,13 +34,14 @@ static SceUID log_mux=-1;
 static char active[160],report[160],session[64];
 static unsigned written,seq,dropped;
 static int health=-1,mirror,op_status,verbose,perf;
+static int io_error;
 static int lock(void){return log_mux>=0&&sceKernelLockMutex(log_mux,1,NULL)>=0;}
 static void unlock(void){sceKernelUnlockMutex(log_mux,1);}
 static int write_all(SceUID fd,const char *data,unsigned n){
  while(n){int r=sceIoWrite(fd,data,n);if(r<=0)return 0;data+=r;n-=(unsigned)r;}return 1;
 }
 static int put(const char *path,const char *data,unsigned n,int flags){
- SceUID fd=sceIoOpen(path,SCE_O_WRONLY|flags,0600);if(fd<0)return 0;
+ SceUID fd=sceIoOpen(path,SCE_O_WRONLY|flags,0600);if(fd<0){io_error=fd;return 0;}
  int ok=write_all(fd,data,n);if(sceIoClose(fd)<0)ok=0;return ok;
 }
 static int own_log(const char *n){
@@ -63,14 +64,15 @@ static void prune(const char *dir){
 static int make_session(const char *dir){
  SceRtcTick tick={0};sceRtcGetCurrentTick(&tick);
  unsigned rnd=0;if(sceKernelGetRandomNumber(&rnd,sizeof rnd)<0)rnd=(unsigned)sceKernelGetProcessTimeWide();
- sceIoMkdir(dir,0777);
+ SceIoStat ds={0};int dr=sceIoGetstat(dir,&ds);if(dr<0){dr=sceIoMkdir(dir,0777);if(dr<0&&sceIoGetstat(dir,&ds)<0){io_error=dr;return 0;}}
+ dr=sceIoGetstat(dir,&ds);if(dr<0||!SCE_S_ISDIR(ds.st_mode)){io_error=dr<0?dr:(int)0x80010014u;return 0;}
  for(unsigned attempt=0;attempt<32;attempt++){
   snprintf(session,sizeof session,"session-%016llx-%08x.txt",(unsigned long long)tick.tick,rnd+attempt);
   snprintf(active,sizeof active,"%s/%s",dir,session);
   char head[256];int n=snprintf(head,sizeof head,"VitaFluxer %s build=%s session=%s\nLocal diagnostics; no credentials or messages.\n",VF_APP_VERSION,VF_BUILD_ID,session);
   if(n<0||n>=(int)sizeof head)break;
   SceUID fd=sceIoOpen(active,SCE_O_WRONLY|SCE_O_CREAT|SCE_O_EXCL,0600);
-  if(fd<0)continue;
+  if(fd<0){io_error=fd;continue;}
   int ok=write_all(fd,head,(unsigned)n);if(sceIoClose(fd)<0)ok=0;
   if(!ok){sceIoRemove(active);break;}
   written=(unsigned)n;seq=dropped=0;prune(dir);
@@ -86,13 +88,15 @@ static int make_session(const char *dir){
 }
 void vf_log_init(void){
  log_mux=sceKernelCreateMutex("vf_log",0,0,NULL);
- if(log_mux<0)return;
+ if(log_mux<0){io_error=log_mux;return;}
  sceIoMkdir("ux0:data",0777);sceIoMkdir("ux0:data/VitaFlux",0777);
 #ifdef VF_BG_SERVICE
- sceIoMkdir("ux0:data/VitaFlux/background",0700);
+ sceIoMkdir("ux0:data/VitaFlux-bg",0777);
 #endif
  if(!make_session(primary)&&!make_session(fallback))__atomic_store_n(&health,-1,__ATOMIC_RELEASE);
 }
+int vf_log_error(void){return io_error;}
+void vf_log_retry(void){if(__atomic_load_n(&health,__ATOMIC_ACQUIRE)>=0)return;if(log_mux<0){vf_log_init();return;}if(lock()){if(health<0){sceIoMkdir("ux0:data",0777);sceIoMkdir("ux0:data/VitaFlux",0777);if(!make_session(primary))make_session(fallback);}unlock();}}
 int vf_log_health(void){return __atomic_load_n(&health,__ATOMIC_ACQUIRE);}
 const char *vf_log_build(void){return "VitaFluxer " VF_APP_VERSION " / " VF_BUILD_ID;}
 const char *vf_log_display(void){
