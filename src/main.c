@@ -22,6 +22,8 @@
 #include <psp2/touch.h>
 #include "console.h"
 void vf_log_init(void);
+void vf_log_retry(void);
+int vf_log_error(void);
 int vf_log_health(void);
 const char *vf_log_build(void);
 const char *vf_log_display(void);
@@ -266,7 +268,7 @@ static int bg_launch(int mic){
  r.issued=sceKernelGetSystemTimeWide();r.magic=VF_BG_MAGIC;r.mic=mic;
  int rc=sceKernelGetRandomNumber(r.nonce,sizeof r.nonce);
  if(rc<0||!vf_bg_mac(&r,r.mac)){vf_clear(&r,sizeof r);return bg_fail(5,rc<0?rc:-1,"Cannot authenticate request");}
- sceIoMkdir(VF_BG_DIR,0700);
+ int dir_step=0;rc=vf_bg_prepare(&dir_step);if(rc<0){vf_clear(&r,sizeof r);return bg_fail(20+dir_step,rc,dir_step==1?"Cannot access ux0:data":"Cannot create ux0:data/VitaFlux-bg");}
  SceUID fd=sceIoOpen(VF_BG_BUSY,SCE_O_WRONLY|SCE_O_CREAT|SCE_O_EXCL,0600);
  if(fd<0){vf_clear(&r,sizeof r);return bg_fail(6,fd,"Cannot reserve background state");}
  sceIoRemove(VF_BG_STOP);sceIoRemove(VF_BG_STATE);
@@ -319,8 +321,8 @@ static void bg_draw(void){
   ui_text_clip(32,200,FS_SMALL,COL_TEXT_MUTED,"No P2P, camera or screen sharing in background. Maximum 5 minutes.",896);
  }
  ui_text_clip(32,320,FS_SMALL,COL_TEXT_BRIGHT,bg_message,896);
- ui_text_clip(32,410,FS_SMALL,COL_TEXT_MUTED,vf_log_health()<0?"Main logger failed: check writable storage":"Main log: ux0:data/VitaFlux/logs/",896);
- ui_text_clip(32,440,FS_SMALL,COL_TEXT_MUTED,"Service logs: ux0:data/VitaFlux/background/logs/",896);
+ char logline[160];if(vf_log_health()<0)snprintf(logline,sizeof logline,"Main logger failed: 0x%08x",(unsigned)vf_log_error());else snprintf(logline,sizeof logline,"Main log: ux0:data/VitaFlux/logs/ or VitaFlux-diagnostics");ui_text_clip(32,410,FS_SMALL,COL_TEXT_MUTED,logline,896);
+ ui_text_clip(32,440,FS_SMALL,COL_TEXT_MUTED,"Service logs: ux0:data/VitaFlux-bg/logs/",896);
  vita2d_end_drawing();vita2d_swap_buffers();
 }
 
@@ -332,7 +334,7 @@ int main(void){
  sceKernelChangeThreadCpuAffinityMask(sceKernelGetThreadId(),SCE_KERNEL_CPU_MASK_USER_0);
  if(vita2d_init_advanced_with_msaa(16*1024*1024,SCE_GXM_MULTISAMPLE_2X)<0){console_logf("[gpu] init failed");return 1;}
  console_logf("[gpu] pool=16 MiB MSAA=2x");char a[256],b[256],c[256];net_app_path(a,sizeof a,"data/fonts/Inter-Regular.ttf");net_app_path(b,sizeof b,"data/fonts/Inter-SemiBold.ttf");net_app_path(c,sizeof c,"data/emoji_atlas.png");if(!ui_init(a,b,c)){vita2d_fini();return 1;}
- settings_load();draw_brand_splash();update_confirm_boot();sounds_init();settings_apply_mic_source();if(!unlock_app()){sceKernelExitProcess(0);return 0;}vault_ok=startup_vault();int add=take_add_account();console_logf("[vault] open result=%d",vault_ok);if(!add&&vault_ok&&tokenstore_load(s.token,sizeof s.token)&&vf_token(s.token)){snprintf(status,sizeof status,"Restoring saved session...");}else{vf_clear(s.token,sizeof s.token);if(!vault_ok)snprintf(status,sizeof status,"Storage unavailable; login may be temporary");}int net=net_init();console_logf("[net] init=%d",net);if(net<0)snprintf(status,sizeof status,"Network init failed");else{char ca[256];net_app_path(ca,sizeof ca,"data/cacert.pem");ca_bundle_init(ca);if(ca_bundle_get())update_start(ca);}unsigned prev=0;int run=1;int down=0,sx=0,sy=0,py=0,drag=0;vf_touch_gesture hold={0};int touch_mode=-1,touch_guard=0;uint64_t stats_at=0,last_stamp=0;unsigned samples=0,contacts=0,fresh=0;int last_touch_error=0,home_sampling_logged=0;sceCtrlSetSamplingMode(SCE_CTRL_MODE_ANALOG);int touch_init=sceTouchSetSamplingState(SCE_TOUCH_PORT_FRONT,SCE_TOUCH_SAMPLING_STATE_START);console_logf("[touch] home sampling start rc=%d",touch_init);
+ settings_load();draw_brand_splash();update_confirm_boot();sounds_init();settings_apply_mic_source();if(!unlock_app()){sceKernelExitProcess(0);return 0;}vault_ok=startup_vault();vf_log_retry();int add=take_add_account();console_logf("[vault] open result=%d",vault_ok);if(!add&&vault_ok&&tokenstore_load(s.token,sizeof s.token)&&vf_token(s.token)){snprintf(status,sizeof status,"Restoring saved session...");}else{vf_clear(s.token,sizeof s.token);if(!vault_ok)snprintf(status,sizeof status,"Storage unavailable; login may be temporary");}int net=net_init();console_logf("[net] init=%d",net);if(net<0)snprintf(status,sizeof status,"Network init failed");else{char ca[256];net_app_path(ca,sizeof ca,"data/cacert.pem");ca_bundle_init(ca);if(ca_bundle_get())update_start(ca);}unsigned prev=0;int run=1;int down=0,sx=0,sy=0,py=0,drag=0;vf_touch_gesture hold={0};int touch_mode=-1,touch_guard=0;uint64_t stats_at=0,last_stamp=0;unsigned samples=0,contacts=0,fresh=0;int last_touch_error=0,home_sampling_logged=0;sceCtrlSetSamplingMode(SCE_CTRL_MODE_ANALOG);int touch_init=sceTouchSetSamplingState(SCE_TOUCH_PORT_FRONT,SCE_TOUCH_SAMPLING_STATE_START);console_logf("[touch] home sampling start rc=%d",touch_init);
  int call_locked=0,call_guard=0;uint64_t power_next=0,unlock_start=0;
  while(run){SceCtrlData p={0};sceCtrlPeekBufferPositive(0,&p,1);unsigned e=p.buttons&~prev;prev=p.buttons;
  if(stage==2&&!call_locked&&!call_guard&&!inlinekbd_active()&&!browser_video_modal_active()&&bg_input(e,p.buttons)){voice_audio_ptt_set(0);down=0;if(bg_prompt)bg_draw();else draw();sceKernelDelayThread(16000);continue;}
