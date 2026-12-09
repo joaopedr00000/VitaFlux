@@ -38,7 +38,7 @@ static void participant(void *p,const char *uid,const char *c,int active,int mut
 static void *voice_worker(void *p){
  (void)p;ws_client *w=ws_open(media_url,ca,NULL,"VitaFluxer/0.1");vf_clear(media_url,sizeof media_url);
  int rc=w?vf_native_voice_run(w,alive,media_ready,participant,NULL):-1;
- if(w)ws_close(w);vf_native_voice_mute(1);SET(ready,0);SET(run,0);SET(worker_rc,rc);SET(worker_done,1);console_logf("[bg] worker result=%d",rc);return NULL;
+ if(w)ws_close(w);vf_native_voice_mute(1);SET(ready,0);SET(worker_rc,rc);SET(worker_done,1);SET(run,0);console_logf("[bg] worker result=%d",rc);return NULL;
 }
 static int send(ws_client *w,json_t *j){if(!j)return 0;char *s=json_dumps(j,JSON_COMPACT);json_decref(j);if(!s)return 0;int n=strlen(s),rc=ws_send_text(w,s,n);vf_clear(s,n);free(s);return rc==0;}
 static int voice_state(ws_client *w,int leave,int mute){
