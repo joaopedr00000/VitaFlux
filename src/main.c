@@ -248,6 +248,8 @@ draw_handoff_qr();}else ui_text(150,245,FS_BODY,COL_TEXT_MUTED,auth_auto?"Connec
  * Busy marker remains until secondary teardown, even if heartbeat is stale. */
 extern int vf_bg_target(char me[24],char cid[24],char peer[24]);
 static int bg_prompt,bg_chord_held,bg_chord_release,bg_waiting;
+static uint64_t bg_recover_since;
+static int bg_recover_latched;
 static SceUID bg_app_pin=-1;
 static char bg_message[160]="";
 static int bg_fail(int step,int rc,const char *msg){
@@ -290,12 +292,33 @@ static int bg_launch(int mic){
  if(rc>=0){rc=sceBgAppUtilStartBgApp(0);console_logf("[bg] launch step=%d rc=0x%08x",11,(unsigned)rc);}
  if(rc<0){sceIoClose(bg_app_pin);bg_app_pin=-1;sceIoRemove(VF_BG_REQ);sceIoRemove(VF_BG_BUSY);return bg_fail(11,rc,"Native background start failed");}
  bg_waiting=1;
- snprintf(bg_message,sizeof bg_message,"Connecting in background. Wait for Ready before opening a game.");return 1;
+ #ifdef VF_BG_PREFLIGHT_ONLY
+ snprintf(bg_message,sizeof bg_message,"RTC preflight running. Stay in this app. No call will start.");
+#else
+ snprintf(bg_message,sizeof bg_message,"Connecting in background. Wait for Ready before opening a game.");
+#endif
+ return 1;
+}
+/* Manual recovery only after a full reboot. Verify lookup works for this
+ * foreground process and require explicit NOT_FOUND for the secondary title.
+ * Unknown errors or a current launch never permit clearing the reservation. */
+static void bg_recover(void){
+ if(bg_waiting||bg_app_pin>=0){snprintf(bg_message,sizeof bg_message,"Current launch pending. Stop or reboot first.");return;}
+ SceUID self=-1,service=-1;
+ int sr=sceAppMgrGetIdByName(&self,APP_TITLEID);
+ int br=sceAppMgrGetIdByName(&service,"VFLX00142");
+ console_logf("[bg] recovery lookup self=0x%08x service=0x%08x",(unsigned)sr,(unsigned)br);
+ if(sr!=0||self<=0||(unsigned)br!=0x80802012u){snprintf(bg_message,sizeof bg_message,"Recovery refused: service absence not confirmed (0x%08x). Reboot; use VitaShell.",(unsigned)br);return;}
+ int rc=sceIoRemove(VF_BG_REQ);if(rc<0&&(unsigned)rc!=0x80010002u){bg_fail(51,rc,"Cannot remove stale request");return;}
+ rc=sceIoRemove(VF_BG_STOP);if(rc<0&&(unsigned)rc!=0x80010002u){bg_fail(52,rc,"Cannot remove stale stop");return;}
+ rc=sceIoRemove(VF_BG_BUSY);if(rc<0&&(unsigned)rc!=0x80010002u){bg_fail(53,rc,"Cannot remove stale reservation");return;}
+ console_logf("[bg] reservation recovery complete");
+ snprintf(bg_message,sizeof bg_message,"Reservation cleared. Release buttons, then press X.");
 }
 static int bg_input(unsigned e,unsigned buttons){
  const unsigned chord=SCE_CTRL_START|SCE_CTRL_LTRIGGER|SCE_CTRL_RTRIGGER;
  int held=(buttons&chord)==chord;
- if(held&&!bg_chord_held){bg_prompt=1;bg_chord_release=1;console_logf("[bg] panel opened");}
+ if(held&&!bg_chord_held){bg_prompt=1;bg_chord_release=1;console_logf("[bg] panel opened");console_logf("[bg] panel status busy=%d mic_test=%d",vf_bg_busy(),voice_mic_test_active());}
  bg_chord_held=held;
  if(bg_waiting&&!vf_bg_busy()){
   vf_bg_state st={0};bg_waiting=0;bg_prompt=1;
@@ -303,9 +326,13 @@ static int bg_input(unsigned e,unsigned buttons){
   else snprintf(bg_message,sizeof bg_message,"Service ended without status. Check diagnostic logs.");
   if(bg_app_pin>=0){sceIoClose(bg_app_pin);bg_app_pin=-1;}
  }
- if(!bg_prompt)return 0;
- if(bg_chord_release){if(!(buttons&chord))bg_chord_release=0;return 1;}
+ if(!bg_prompt){bg_recover_since=0;bg_recover_latched=0;return 0;}
+ if(bg_chord_release){if(buttons&chord)return 1;bg_chord_release=0;console_logf("[bg] chord released");}
+ if(e&(SCE_CTRL_CROSS|SCE_CTRL_TRIANGLE|SCE_CTRL_CIRCLE|SCE_CTRL_SQUARE))console_logf("[bg] panel action=0x%08x",(unsigned)(e&(SCE_CTRL_CROSS|SCE_CTRL_TRIANGLE|SCE_CTRL_CIRCLE|SCE_CTRL_SQUARE)));
  if(vf_bg_busy()){
+  const unsigned recovery=SCE_CTRL_SELECT|SCE_CTRL_SQUARE;
+  if((buttons&recovery)==recovery){uint64_t t=sceKernelGetSystemTimeWide();if(!bg_recover_since)bg_recover_since=t;if(!bg_recover_latched&&t-bg_recover_since>=3000000ULL){bg_recover_latched=1;bg_recover();}return 1;}
+  bg_recover_since=0;bg_recover_latched=0;
   if(e&SCE_CTRL_SQUARE){vf_bg_stop();console_logf("[bg] stop requested");snprintf(bg_message,sizeof bg_message,"Stop requested. Wait for service to finish.");}
   else if(e&(SCE_CTRL_CROSS|SCE_CTRL_TRIANGLE)){console_logf("[bg] launch blocked by busy marker");snprintf(bg_message,sizeof bg_message,"Busy marker blocks test. Stop first; if stale, reboot and remove busy in VitaShell.");}
   else if(e&SCE_CTRL_CIRCLE)bg_prompt=0;
@@ -321,7 +348,8 @@ static void bg_draw(void){
   ui_text_clip(32,100,FS_BODY,COL_TEXT_BRIGHT,fresh&&st.stage==3?"Ready - press PS and open a game":fresh?(st.stage==6?"RTC preflight: no call or audio":"Connecting / stopping..."):"Waiting for service heartbeat...",896);
   char line[160];snprintf(line,sizeof line,"Stage %u | RX %u | Mic %s | rc %d",st.stage,st.rx,st.mic?"ON":"muted",st.rc);ui_text_clip(32,150,FS_BODY,COL_TEXT,line,896);
   ui_text_clip(32,210,FS_BODY,COL_TEXT_MUTED,"Square: stop | Circle: return to chat | Keep LiveArea card.",896);
-  ui_text_clip(32,250,FS_SMALL,COL_TEXT_MUTED,fresh?"Service heartbeat detected. Do not remove busy.":"No fresh heartbeat. Reboot fully before removing ux0:data/VitaFlux-bg/busy.",896);
+  ui_text_clip(32,250,FS_SMALL,COL_TEXT_MUTED,fresh?"Service heartbeat detected. Do not remove busy.":"No fresh heartbeat. Fully reboot before recovery.",896);
+  ui_text_clip(32,280,FS_SMALL,COL_TEXT_MUTED,"After reboot ONLY: hold SELECT + Square for 3 seconds to recover reservation.",896);
  }else{
   #ifdef VF_BG_PREFLIGHT_ONLY
   ui_text_clip(32,100,FS_BODY,COL_TEXT_BRIGHT,"Open an idle one-to-one DM. No friend needs to start a call.",896);
