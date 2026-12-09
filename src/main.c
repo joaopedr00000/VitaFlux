@@ -252,7 +252,7 @@ static SceUID bg_app_pin=-1;
 static char bg_message[160]="";
 static int bg_fail(int step,int rc,const char *msg){
  console_logf("[bg] launch step=%d rc=0x%08x",step,(unsigned)rc);
- snprintf(bg_message,sizeof bg_message,"%s (0x%08x)",msg,(unsigned)rc);return 0;
+ snprintf(bg_message,sizeof bg_message,"Step %d: %s (0x%08x)",step,msg,(unsigned)rc);return 0;
 }
 static int bg_launch(int mic){
  vf_bg_request r={0};
