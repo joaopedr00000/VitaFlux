@@ -194,14 +194,6 @@ jobs:
             build/touch-main-symbols.txt
             build/rtc-symbols.txt
           if-no-files-found: ignore
-      - uses: actions/upload-artifact@v4
-        with:
-          name: VitaFluxer-Native-Voice-01.41-${{ github.run_number }}
-          path: |
-            build/VitaFluxer.vpk
-            build/VitaFluxer.vpk.sha256
-          if-no-files-found: error
-
       - name: Verify integrated secondary executable and pairing
         run: |
           set -euo pipefail
@@ -212,7 +204,7 @@ jobs:
           (cd build && sha256sum -c VitaFluxer.vpk.sha256)
       - uses: actions/upload-artifact@v4
         with:
-          name: VitaFluxer-Background-Voice-Experimental-${{ github.run_number }}
+          name: VitaFluxer-01.41-Integrated-Background-Fix-${{ github.run_number }}
           path: |
             build/VitaFluxer.vpk
             build/VitaFluxer.vpk.sha256
