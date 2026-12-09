@@ -41,7 +41,7 @@ static int write_all(SceUID fd,const char *data,unsigned n){
  while(n){int r=sceIoWrite(fd,data,n);if(r<=0){io_error=r<0?r:(int)0x80010005u;return 0;}data+=r;n-=(unsigned)r;}return 1;
 }
 static int put(const char *path,const char *data,unsigned n,int flags){
- SceUID fd=sceIoOpen(path,SCE_O_WRONLY|flags,0600);if(fd<0){io_error=fd;return 0;}
+ SceUID fd=sceIoOpen(path,SCE_O_WRONLY|flags,0666);if(fd<0){io_error=fd;return 0;}
  int ok=write_all(fd,data,n);int cl=sceIoClose(fd);if(cl<0){io_error=cl;ok=0;}return ok;
 }
 static int own_log(const char *n){
@@ -71,7 +71,10 @@ static int make_session(const char *dir){
   snprintf(active,sizeof active,"%s/%s",dir,session);
   char head[256];int n=snprintf(head,sizeof head,"VitaFluxer %s build=%s session=%s\nLocal diagnostics; no credentials or messages.\n",VF_APP_VERSION,VF_BUILD_ID,session);
   if(n<0||n>=(int)sizeof head)break;
-  SceUID fd=sceIoOpen(active,SCE_O_WRONLY|SCE_O_CREAT|SCE_O_EXCL,0600);
+  SceIoStat existing={0};int exists=sceIoGetstat(active,&existing);
+  if(exists>=0)continue;
+  if((unsigned)exists!=0x80010002u){io_error=exists;break;}
+  SceUID fd=sceIoOpen(active,SCE_O_WRONLY|SCE_O_CREAT|SCE_O_TRUNC,0666);
   if(fd<0){io_error=fd;continue;}
   int ok=write_all(fd,head,(unsigned)n);if(sceIoClose(fd)<0)ok=0;
   if(!ok){sceIoRemove(active);break;}
@@ -179,7 +182,7 @@ int console_request_export(void){
  if(*active&&*report){
   SceUID in=sceIoOpen(active,SCE_O_RDONLY,0);
   if(in>=0){
-   SceUID out=sceIoOpen(tmp,SCE_O_WRONLY|SCE_O_CREAT|SCE_O_TRUNC,0600);
+   SceUID out=sceIoOpen(tmp,SCE_O_WRONLY|SCE_O_CREAT|SCE_O_TRUNC,0666);
    if(out>=0){char b[4096];int n;ok=1;while((n=sceIoRead(in,b,sizeof b))>0)if(!write_all(out,b,(unsigned)n)){ok=0;break;}if(n<0)ok=0;if(sceIoClose(out)<0)ok=0;}
    sceIoClose(in);
    if(ok){sceIoRemove(report);ok=sceIoRename(tmp,report)>=0;}if(!ok)sceIoRemove(tmp);
