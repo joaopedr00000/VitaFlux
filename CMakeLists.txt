@@ -60,7 +60,7 @@ target_link_options(vf_bg_service PRIVATE "-Wl,--gc-sections" "-Wl,--defsym=__sc
 target_link_libraries(vf_bg_service PRIVATE -Wl,--start-group jansson datachannel-static usrsctp juice-static srtp2 mbedtls mbedx509 mbedcrypto opus speexdsp z SceNet_stub SceNetCtl_stub SceLibKernel_stub SceKernelThreadMgr_stub SceKernelModulemgr_stub SceSysmodule_stub SceProcessmgr_stub SceIofilemgr_stub SceRtc_stub SceAppMgr_stub SceSysmem_stub SceAudio_stub SceAudioIn_stub ScePower_stub m -Wl,--whole-archive pthread -Wl,--no-whole-archive -Wl,--end-group)
 add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/vf_bg_service.bin"
  COMMAND ${VITA_ELF_CREATE} $<TARGET_FILE:vf_bg_service> "${CMAKE_CURRENT_BINARY_DIR}/vf_bg_service.velf"
- COMMAND ${VITA_MAKE_FSELF} -c -m 16384 -at 3 "${CMAKE_CURRENT_BINARY_DIR}/vf_bg_service.velf" "${CMAKE_CURRENT_BINARY_DIR}/vf_bg_service.bin"
+ COMMAND ${VITA_MAKE_FSELF} -c -m 24576 -at 3 "${CMAKE_CURRENT_BINARY_DIR}/vf_bg_service.velf" "${CMAKE_CURRENT_BINARY_DIR}/vf_bg_service.bin"
  DEPENDS vf_bg_service VERBATIM)
 add_custom_target(vf_bg_self ALL DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/vf_bg_service.bin")
 add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/vf_bg_param2.sfo"
