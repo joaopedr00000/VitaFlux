@@ -255,6 +255,9 @@ static int bg_fail(int step,int rc,const char *msg){
  snprintf(bg_message,sizeof bg_message,"Step %d: %s (0x%08x)",step,msg,(unsigned)rc);return 0;
 }
 static int bg_launch(int mic){
+#ifdef VF_BG_PREFLIGHT_ONLY
+ if(mic){snprintf(bg_message,sizeof bg_message,"Mic disabled in crash isolation build. Press X for RTC preflight.");return 0;}
+#endif
  vf_bg_request r={0};
  console_logf("[bg] launch requested mic=%d",mic);
  if(settings_locked())return bg_fail(1,-1,"App is locked");
@@ -296,7 +299,7 @@ static int bg_input(unsigned e,unsigned buttons){
  bg_chord_held=held;
  if(bg_waiting&&!vf_bg_busy()){
   vf_bg_state st={0};bg_waiting=0;bg_prompt=1;
-  if(vf_bg_read(VF_BG_STATE,&st,sizeof st))snprintf(bg_message,sizeof bg_message,"Service ended: stage %u / rc %d",st.stage,st.rc);
+  if(vf_bg_read(VF_BG_STATE,&st,sizeof st)){if(st.stage==5&&st.rc==100)snprintf(bg_message,sizeof bg_message,"RTC preflight passed. No call or audio was started.");else snprintf(bg_message,sizeof bg_message,"Service ended: stage %u / rc %d",st.stage,st.rc);}
   else snprintf(bg_message,sizeof bg_message,"Service ended without status. Check diagnostic logs.");
   if(bg_app_pin>=0){sceIoClose(bg_app_pin);bg_app_pin=-1;}
  }
@@ -314,14 +317,22 @@ static void bg_draw(void){
  vita2d_set_clear_color(COL_CHAT);vita2d_start_drawing();vita2d_clear_screen();
  ui_text_bold(32,38,FS_TITLE,COL_TEXT_BRIGHT,"VitaFluxer - Background voice (experimental)");
  if(active){
-  ui_text_clip(32,100,FS_BODY,COL_TEXT_BRIGHT,fresh&&st.stage==3?"Ready - press PS and open a game":fresh?"Connecting / stopping...":"Waiting for service heartbeat...",896);
+  ui_text_clip(32,100,FS_BODY,COL_TEXT_BRIGHT,fresh&&st.stage==3?"Ready - press PS and open a game":fresh?(st.stage==6?"RTC preflight: no call or audio":"Connecting / stopping..."):"Waiting for service heartbeat...",896);
   char line[160];snprintf(line,sizeof line,"Stage %u | RX %u | Mic %s | rc %d",st.stage,st.rx,st.mic?"ON":"muted",st.rc);ui_text_clip(32,150,FS_BODY,COL_TEXT,line,896);
   ui_text_clip(32,210,FS_BODY,COL_TEXT_MUTED,"Square: stop | Circle: return to chat | Keep LiveArea card.",896);
   ui_text_clip(32,250,FS_SMALL,COL_TEXT_MUTED,"If heartbeat stops, request stop. Reboot before clearing stale busy marker.",896);
  }else{
   ui_text_clip(32,100,FS_BODY,COL_TEXT_BRIGHT,"Open a friend's DM while they are already in a conventional call.",896);
+  #ifdef VF_BG_PREFLIGHT_ONLY
+  ui_text_clip(32,150,FS_BODY,COL_TEXT,"X: RTC preflight only | Triangle: disabled | Circle: cancel",896);
+#else
   ui_text_clip(32,150,FS_BODY,COL_TEXT,"X: listen only  |  Triangle: join with microphone  |  Circle: cancel",896);
+#endif
+  #ifdef VF_BG_PREFLIGHT_ONLY
+  ui_text_clip(32,200,FS_SMALL,COL_TEXT_MUTED,"Crash isolation: stay in app. Do not open a game. No actual voice call.",896);
+#else
   ui_text_clip(32,200,FS_SMALL,COL_TEXT_MUTED,"No P2P, camera or screen sharing in background. Maximum 5 minutes.",896);
+#endif
  }
  ui_text_clip(32,320,FS_SMALL,COL_TEXT_BRIGHT,bg_message,896);
  char logline[160];if(vf_log_health()<0)snprintf(logline,sizeof logline,"Main logger failed: 0x%08x",(unsigned)vf_log_error());else snprintf(logline,sizeof logline,"Main log: ux0:data/VitaFlux/logs/ or VitaFlux-diagnostics");ui_text_clip(32,410,FS_SMALL,COL_TEXT_MUTED,logline,896);
