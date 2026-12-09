@@ -41,13 +41,13 @@ def validate(path, titleid, version, eboot, lab):
         clips = {"data/lab/" + x for x in ("motion360.ivf", "detail360.ivf", "fallback240.ivf", "SHA256SUMS")}
         check((clips <= set(names)) if lab else not (clips & set(names)), f"{path}: wrong lab resources")
         if not lab:
-            expected = {"CATEGORY": "gdc", "ATTRIBUTE": 16809984}
+            expected = {"CATEGORY": "gdc", "ATTRIBUTE": 16814080, "ATTRIBUTE_MINOR": 17, "CONTENT_ID": f"HB0000-{titleid}_00-VITAFLUXERVOICE0"}
             for k, v in expected.items():
                 check(meta.get(k) == v, f"Main SFO {k}: {meta.get(k)!r} != {v!r}")
             check("has_bg=1" in meta.get("PUBTOOLINFO", ""), "Missing has_bg=1")
             bg = sfo_strings(z.read("sce_sys/param2.sfo"))
-            expected = {"TITLE_ID": "VFLX00002", "APP_VER": version, "CATEGORY": "gdd",
-                        "ATTRIBUTE": 17305600, "INSTALL_DIR_ADDCONT": titleid,
+            expected = {"TITLE_ID": "VFLX00142", "CONTENT_ID": "HB0000-VFLX00142_00-VITAFLUXERVOICE0", "APP_VER": version, "CATEGORY": "gdd",
+                        "ATTRIBUTE": 528384, "INSTALL_DIR_ADDCONT": titleid,
                         "INSTALL_DIR_SAVEDATA": titleid}
             for k, v in expected.items():
                 check(bg.get(k) == v, f"Background SFO {k}: {bg.get(k)!r} != {v!r}")
@@ -61,7 +61,7 @@ def validate(path, titleid, version, eboot, lab):
         print(f"{path}: {titleid} {version}; {len(names)} unique entries; executable verified")
 
 titleid, version = Path("build/vpk-client-identity.txt").read_text().splitlines()
-check(titleid not in ("VFLABVP09", "VFLABVP03", "VFVIDLAB1"), "Client and lab must have separate TITLE_IDs")
+check(titleid == "VFLX00141", "Expected isolated experimental client identity")
 validate(Path("build/VitaFluxer.vpk"), titleid, version, Path("build/eboot.bin"), False)
 validate(Path("build/VitaFluxer-VP9-Lab.vpk"), "VFLABVP03", "00.03", Path("build/vp9_lab_eboot.bin"), True)
 
