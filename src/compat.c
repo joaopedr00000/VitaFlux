@@ -21,7 +21,7 @@
 #define LIMIT (512u*1024u)
 #ifdef VF_BG_SERVICE
 static const char primary[]="ux0:data/VitaFlux/background/logs";
-static const char fallback[]="ux0:data/VitaFlux/background/diagnostics";
+static const char fallback[]="ux0:data/VitaFlux-bg-diagnostics";
 static const char alias[]="ux0:data/VitaFlux/background/log.txt";
 static const char prev[]="ux0:data/VitaFlux/background/log_prev.txt";
 #else
@@ -88,6 +88,9 @@ void vf_log_init(void){
  log_mux=sceKernelCreateMutex("vf_log",0,0,NULL);
  if(log_mux<0)return;
  sceIoMkdir("ux0:data",0777);sceIoMkdir("ux0:data/VitaFlux",0777);
+#ifdef VF_BG_SERVICE
+ sceIoMkdir("ux0:data/VitaFlux/background",0700);
+#endif
  if(!make_session(primary)&&!make_session(fallback))__atomic_store_n(&health,-1,__ATOMIC_RELEASE);
 }
 int vf_log_health(void){return __atomic_load_n(&health,__ATOMIC_ACQUIRE);}
@@ -105,14 +108,17 @@ static void append_locked(const char *line,unsigned n){
   dropped++;if(dropped==1){const char end[]="[log] session size limit reached; export or start a new log\n";if(put(active,end,sizeof end-1,SCE_O_APPEND)){written+=sizeof end-1;if(mirror&&!put(alias,end,sizeof end-1,SCE_O_APPEND))mirror=0;}}
   __atomic_store_n(&health,3,__ATOMIC_RELEASE);return;
  }
- if(!put(active,line,n,SCE_O_APPEND)){__atomic_store_n(&health,-1,__ATOMIC_RELEASE);return;}
+ if(!put(active,line,n,SCE_O_APPEND)){
+  if(make_session(fallback)&&put(active,line,n,SCE_O_APPEND)){written+=n;return;}
+  __atomic_store_n(&health,-1,__ATOMIC_RELEASE);return;
+ }
  written+=n;
  if(mirror&&!put(alias,line,n,SCE_O_APPEND)){mirror=0;__atomic_store_n(&health,2,__ATOMIC_RELEASE);}
 }
 static void emit(const char *fmt,va_list ap){
  if(vf_log_health()<0)return;
  static const char *const safe[]={
- "[bg] budget rc=%d total=%u free=%u heap=%u","[bg] state=%u rc=%d","[bg] tick rx=%u mic=%d","[bg] gateway op=%d","[bg] worker result=%d",
+ "[bg] panel opened","[bg] launch requested mic=%d","[bg] launch step=%d rc=0x%08x","[bg] budget rc=%d total=%u free=%u heap=%u","[bg] state=%u rc=%d","[bg] tick rx=%u mic=%d","[bg] gateway op=%d","[bg] worker result=%d",
  "[p2p] audio latency trim stream=%u packets=%u","[video] VP9 adaptive height=%u mean_us=%u",
  "[rtc] audio receiver capacity reached",
  "[p2p] remote microphone subscription=%d","[p2p] media advertisement refresh=%u",
