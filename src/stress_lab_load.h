@@ -11,6 +11,7 @@
 enum { SL_CAMERA=1, SL_VOICE=2, SL_MESSAGES=4, SL_NOTICES=8, SL_ALL=15 };
 typedef struct {
  unsigned mask;
+ uint64_t started_at;
  volatile int stop;
  SceUID tid[4];
  unsigned work[4], errors[4], late[4];
@@ -126,12 +127,12 @@ static int sl_monitor(SceSize argc,void *arg){
 static int sl_start(unsigned mask){
  memset(&sl,0,sizeof sl);sl.mask=mask;sl.user_min=sl.cdram_min=-1;
  for(unsigned i=0;i<4;i++)sl.tid[i]=-1;
- sl_memory();sl.user_start=sl.user_min;sl.cdram_start=sl.cdram_min;
+ sl_memory();sl.user_start=sl.user_min;sl.cdram_start=sl.cdram_min;sl.started_at=tick();
  int (*fn[])(SceSize,void *)={sl_camera,sl_voice,sl_events,sl_monitor};
  const char *names[]={"sl_camera","sl_voice","sl_events","sl_monitor"};
  unsigned enabled[]={mask&SL_CAMERA,mask&SL_VOICE,1,1};
  for(unsigned i=0;i<4;i++)if(enabled[i]){
-  SceUID t=sceKernelCreateThread(names[i],fn[i],0x10000100,128*1024,0,0,NULL);
+  SceUID t=sceKernelCreateThread(names[i],fn[i],i==1?0x80:0x90,i==0?0x40000:0x20000,0,SCE_KERNEL_CPU_MASK_USER_0|SCE_KERNEL_CPU_MASK_USER_1|SCE_KERNEL_CPU_MASK_USER_2,NULL);
   if(t<0)return 0;
   if(sceKernelStartThread(t,0,NULL)<0){sceKernelDeleteThread(t);return 0;}
   sl.tid[i]=t;
@@ -139,10 +140,11 @@ static int sl_start(unsigned mask){
  return 1;
 }
 static int sl_end(int valid){
+ uint64_t elapsed=tick()-sl.started_at;
  __atomic_store_n(&sl.stop,1,__ATOMIC_RELEASE);
  for(unsigned i=0;i<4;i++)if(sl.tid[i]>=0){sceKernelWaitThreadEnd(sl.tid[i],NULL,NULL);sceKernelDeleteThread(sl.tid[i]);}
  for(unsigned i=0;i<4;i++)if((sl.mask&(1u<<i))&&(!sl.work[i]||sl.errors[i]))valid=0;
- fprintf(lab_log,"stress_end mask=%u valid=%d samples=%u free_user_start=%d free_user_min=%d free_cdram_start=%d free_cdram_min=%d",sl.mask,valid,sl.samples,sl.user_start,sl.user_min,sl.cdram_start,sl.cdram_min);
+ fprintf(lab_log,"stress_end mask=%u valid=%d samples=%u elapsed_us=%llu free_user_start=%d free_user_min=%d free_cdram_start=%d free_cdram_min=%d",sl.mask,valid,sl.samples,(unsigned long long)elapsed,sl.user_start,sl.user_min,sl.cdram_start,sl.cdram_min);
  for(unsigned i=0;i<3;i++)fprintf(lab_log," cpu%u_pct=%.2f",i,sl.cpu_span[i]?100.0*sl.cpu_busy[i]/sl.cpu_span[i]:-1.0);
  fputc('\n',lab_log);
  const char *names[]={"camera","voice","message_model","notice_model"};
