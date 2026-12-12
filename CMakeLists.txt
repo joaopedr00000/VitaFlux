@@ -155,3 +155,22 @@ if(EXISTS "${VIDEO_LAB_ASSETS}/SHA256SUMS")
 endif()
 
 # Background voice remains in the separate experimental branch; not in beta 1.
+
+# Separate synthetic concurrent load laboratory; never included in client VPK.
+if(EXISTS "${VIDEO_LAB_ASSETS}/SHA256SUMS")
+ add_executable(stress_lab src/video_lab.c)
+ target_include_directories(stress_lab PRIVATE src "${CMAKE_SOURCE_DIR}/deps/minih264")
+ target_compile_definitions(stress_lab PRIVATE VF_STRESS_LAB=1 VF_BUILD_ID="${VF_BUILD_ID}")
+ target_compile_options(stress_lab PRIVATE -O2 -Wall -fno-pic -fno-pie -mfpu=neon)
+ target_link_options(stress_lab PRIVATE "-Wl,--defsym=__sce_headroom=0x4000")
+ target_link_libraries(stress_lab PRIVATE -Wl,--start-group vpx opus speexdsp jansson vita2d freetype png jpeg z m SceLibKernel_stub SceKernelThreadMgr_stub SceSysmem_stub SceIofilemgr_stub SceDisplay_stub SceCtrl_stub SceGxm_stub ScePgf_stub ScePvf_stub SceRtc_stub SceProcessmgr_stub ScePower_stub SceSysmodule_stub SceAppMgr_stub SceCommonDialog_stub SceVideodec_stub SceCodecEngine_stub -Wl,--whole-archive pthread -Wl,--no-whole-archive -Wl,--end-group)
+ vita_create_self(stress_lab_eboot.bin stress_lab)
+ vf_create_vpk(VitaFluxer-Stress-Lab.vpk VFSTRSL01 stress_lab_eboot.bin VERSION "00.01" NAME "VitaFluxer Full Stress Lab"
+  ${lab_resources}
+  FILE ${VIDEO_LAB_ASSETS}/SHA256SUMS data/video-lab/SHA256SUMS
+  FILE assets/licenses/VitaIPTV.txt data/licenses/VitaIPTV.txt
+  FILE assets/licenses/libvpx-LICENSE.txt data/licenses/libvpx-LICENSE.txt
+  FILE assets/licenses/libvpx-PATENTS.txt data/licenses/libvpx-PATENTS.txt
+  FILE ${CMAKE_SOURCE_DIR}/deps/minih264/LICENSE data/licenses/minih264.txt
+  FILE assets/licenses/SpeexDSP.txt data/licenses/SpeexDSP.txt)
+endif()
