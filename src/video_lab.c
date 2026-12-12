@@ -21,7 +21,15 @@
 #ifndef VF_BUILD_ID
 #define VF_BUILD_ID "unknown"
 #endif
+#ifdef VF_STRESS_LAB
+#define LAB "VitaFluxer Full Stress Lab 0.1"
+#define LAB_DIR "VFSTRESS-01"
+#define LAB_FILE "stress-01"
+#else
 #define LAB "VitaFluxer Video Lab 1.1"
+#define LAB_DIR "VFVIDEO-11"
+#define LAB_FILE "video-11"
+#endif
 #define N 120
 #define MAX_AU (2u*1024u*1024u)
 static FILE *lab_log;
@@ -29,13 +37,16 @@ static FILE *lab_log;
 static vita2d_pgf *font;
 static char path[128];
 static uint64_t tick(void){return sceKernelGetProcessTimeWide();}
+#ifdef VF_STRESS_LAB
+#include "stress_lab_load.h"
+#endif
 static unsigned buttons(void){SceCtrlData p={0};sceCtrlPeekBufferPositive(0,&p,1);return p.buttons;}
 static int stopped(void){return !!(buttons()&SCE_CTRL_CIRCLE);}
 static int sync_log(void){return fflush(lab_log)==0&&!ferror(lab_log)&&sceIoSync("ux0:",0)>=0;}
 static int reserve(void){
- sceIoMkdir("ux0:data",0777);sceIoMkdir("ux0:data/VFVIDEO-11",0777);
- for(unsigned i=1;i<10000;i++){char dir[80];SceIoStat st={0};snprintf(dir,sizeof dir,"ux0:data/VFVIDEO-11/run-%04u",i);
-  if(sceIoMkdir(dir,0777)>=0){snprintf(path,sizeof path,"%s/video-11-%04u.txt",dir,i);return 1;}if(sceIoGetstat(dir,&st)<0)return 0;}
+ sceIoMkdir("ux0:data",0777);sceIoMkdir("ux0:data/" LAB_DIR,0777);
+ for(unsigned i=1;i<10000;i++){char dir[80];SceIoStat st={0};snprintf(dir,sizeof dir,"ux0:data/" LAB_DIR "/run-%04u",i);
+  if(sceIoMkdir(dir,0777)>=0){snprintf(path,sizeof path,"%s/" LAB_FILE "-%04u.txt",dir,i);return 1;}if(sceIoGetstat(dir,&st)<0)return 0;}
  return 0;
 }
 static int verify(const char *footer){FILE *f=fopen(path,"r");if(!f)return 0;char line[1024];int ok=fgets(line,sizeof line,f)&&strstr(line,LAB " build=" VF_BUILD_ID),found=!footer;while(fgets(line,sizeof line,f))if(footer&&!strcmp(line,footer))found=1;ok=ok&&found&&!ferror(f);if(fclose(f))ok=0;return ok;}
@@ -172,7 +183,7 @@ done:
  double throughput=elapsed?1000000.0*expected/elapsed:0;
  const char *status=abort?"ABORT":unsupported?"UNSUPPORTED":errors||inputs!=N||decoded+12<inputs?"FAIL":(!expected||pct(&service,95)>1000000u/(shown?t.fps:rate)||throughput<(shown?t.fps:rate)*0.95)?"SLOW":"PASS";
  fprintf(lab_log,"result=%s inputs=%u decoded=%u presented=%u errors=%d source=%ux%u output_box=%ux%u open_us=%" PRIu64 " first_decode_us=%" PRIu64 " first_present_us=%" PRIu64 " elapsed_us=%" PRIu64 " throughput_fps=%.2f over_budget=%u checksum=%08x\n",status,inputs,decoded,shown,errors,sw,sh,w,h,open_us,first_decode,first,elapsed,throughput,miss,checksum);
- memory("after");if(!sync_log())return -2;return abort?-1:!strcmp(status,"FAIL")?1:0;
+ memory("after");if(!sync_log())return -2;return abort?-1:(!strcmp(status,"FAIL")||!strcmp(status,"UNSUPPORTED"))?1:0;
 }
 static unsigned cases,failures;static int halt;
 static void execute(test t){
@@ -195,20 +206,59 @@ static void suite(int quick,int cap){
  for(unsigned clip=3;clip<7;clip++){const unsigned h[]={540,540,480,360};execute((test){clip,DEC,h[clip-3],30,1,0,0,0});execute((test){clip,RGBA,h[clip-3],30,1,0,1,1});}
  for(unsigned clip=7;clip<11;clip++){const unsigned h[]={360,480,540,360};for(unsigned th=1;th<=3;th++)for(unsigned mode=VPX_DEC;mode<=VPX_NV12;mode++)execute((test){clip,mode,h[clip-7],30,th,0,mode!=VPX_DEC,mode!=VPX_DEC});if(cap)execute((test){clip,VPX_NV12,h[clip-7],30,1,1,1,1});}
 }
+#ifdef VF_STRESS_LAB
+static void stress_phase(unsigned round,unsigned mask,unsigned repeat,int heavy){
+ if(halt)return;
+ char info[96];snprintf(info,sizeof info,"Round %u | mask %u | %s",round,mask,heavy?"VP9 software":"AVC hardware");
+ screen("Concurrent stress phase",info,"Circle: stop and save");
+ fprintf(lab_log,"stress_begin round=%u mask=%u repeats=%u codec=%s\n",round,mask,repeat,heavy?"vp9":"avc");
+ if(!sync_log()){halt=-2;return;}
+ unsigned before=failures;int started=sl_start(mask);
+ if(started){
+  for(unsigned i=0;i<repeat&&!halt;i++){
+   /* Screen drawing happens in run; workers remain alive across clip reloads. */
+   if(heavy)execute((test){9,VPX_NV12,540,30,2,0,1,1});
+   else execute((test){1,PLANAR_NV12,540,30,1,0,1,1});
+  }
+ }
+ int valid=started&&!halt&&before==failures;
+ valid=sl_end(valid);if(!valid&&!halt)failures++;if(!sync_log())halt=-2;
+}
+static void stress_suite(unsigned key){
+ const unsigned masks[]={SL_ALL,SL_ALL&~SL_MESSAGES,SL_ALL&~SL_NOTICES,SL_ALL&~SL_CAMERA,SL_ALL&~SL_VOICE,SL_CAMERA|SL_VOICE,0};
+ const unsigned count=sizeof masks/sizeof masks[0];
+ if(key&SCE_CTRL_SQUARE){
+  uint64_t until=tick()+1800000000ull;unsigned round=1;
+  while(!halt&&tick()<until){stress_phase(round++,SL_ALL,5,1);}
+ }else{
+  unsigned repeats=(key&SCE_CTRL_START)?2:5;
+  for(unsigned round=0;round<2&&!halt;round++)
+   for(unsigned i=0;i<count&&!halt;i++)stress_phase(round+1,masks[round?count-1-i:i],repeats,!!(key&SCE_CTRL_TRIANGLE));
+ }
+}
+#endif
 int main(void){
  sceKernelChangeThreadCpuAffinityMask(sceKernelGetThreadId(),SCE_KERNEL_CPU_MASK_USER_0);
  int cap=vf_cap_probe(),orig=scePowerGetArmClockFrequency();
  vita2d_init();vita2d_set_clear_color(RGBA8(8,10,13,255));font=vita2d_load_default_pgf();
+#ifdef VF_STRESS_LAB
+ screen("START: quick AVC | X: full AVC ablation","Triangle: full VP9 ablation","Square: 30-minute all-load VP9 | Circle: exit");
+#else
  screen("START: 9 HD checks | X: full matrix","Triangle: matrix at current / 333 / 444 MHz","Square: 30-minute stress | Circle: exit");
+#endif
  unsigned b=0;while(!(b=buttons()&(SCE_CTRL_START|SCE_CTRL_CROSS|SCE_CTRL_TRIANGLE|SCE_CTRL_SQUARE|SCE_CTRL_CIRCLE)))sceKernelDelayThread(20000);
  if(b&SCE_CTRL_CIRCLE)goto exit;
  if(!reserve()||!(lab_log=fopen(path,"w"))){screen("Cannot create report","Check storage","Circle: exit");while(!stopped())sceKernelDelayThread(20000);goto exit;}
  fprintf(lab_log,LAB " build=" VF_BUILD_ID " cpu_mhz=%d cpu3=%d libvpx=%s neon=%d\n",orig,cap,vpx_codec_version_str(),VF_YUV_NEON);
  fprintf(lab_log,"Offline synthetic AUs. Latency is scheduled local input to GPU completion, not sender-to-screen; no frame-ID correspondence for delayed AVC output. Jitter is simulated arrival timing, not network packet loss. Decode-only excludes rendering. No plugin required.\n");
  if(!sync_log()||!verify(NULL))halt=-2;
+#ifdef VF_STRESS_LAB
+ stress_suite(b);
+#else
  if(b&SCE_CTRL_SQUARE){uint64_t until=tick()+1800000000ull;while(!halt&&tick()<until){execute((test){1,PLANAR_NV12,540,15,1,0,1,1});execute((test){1,RGBA,540,15,1,0,1,1});execute((test){1,PLANAR_DIRECT,540,15,1,0,1,1});execute((test){7,VPX_NV12,360,30,2,0,1,1});}}
  else if(b&SCE_CTRL_TRIANGLE){int clocks[]={orig,333,444};for(unsigned i=0;i<3&&!halt;i++){if(i){int rc=scePowerSetArmClockFrequency(clocks[i]);fprintf(lab_log,"clock_requested=%d rc=%d actual=%d\n",clocks[i],rc,scePowerGetArmClockFrequency());if(!sync_log()){halt=-2;break;}if(rc<0||scePowerGetArmClockFrequency()!=clocks[i])continue;}suite(0,cap);}}
  else suite(!!(b&SCE_CTRL_START),cap);
+#endif
  if(orig>0&&scePowerGetArmClockFrequency()!=orig){int rc=scePowerSetArmClockFrequency(orig);fprintf(lab_log,"clock_restore=%d rc=%d actual=%d\n",orig,rc,scePowerGetArmClockFrequency());}
  char footer[128];snprintf(footer,sizeof footer,"completed=%u failures=%u aborted=%d io_error=%d\n",cases,failures,halt==-1,halt==-2);fputs(footer,lab_log);int ok=sync_log();if(fclose(lab_log))ok=0;lab_log=NULL;if(ok)ok=verify(footer);
  screen(ok?"Report verified":"Report write/verify failed",halt==-1?"Stopped: partial report":"Send the exact report shown below","Circle: exit");
