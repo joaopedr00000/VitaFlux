@@ -127,7 +127,7 @@ static int sl_start(unsigned mask){
  memset(&sl,0,sizeof sl);sl.mask=mask;sl.user_min=sl.cdram_min=-1;
  for(unsigned i=0;i<4;i++)sl.tid[i]=-1;
  sl_memory();sl.user_start=sl.user_min;sl.cdram_start=sl.cdram_min;
- SceKernelThreadEntry fn[]={sl_camera,sl_voice,sl_events,sl_monitor};
+ int (*fn[])(SceSize,void *)={sl_camera,sl_voice,sl_events,sl_monitor};
  const char *names[]={"sl_camera","sl_voice","sl_events","sl_monitor"};
  unsigned enabled[]={mask&SL_CAMERA,mask&SL_VOICE,1,1};
  for(unsigned i=0;i<4;i++)if(enabled[i]){
@@ -138,12 +138,14 @@ static int sl_start(unsigned mask){
  }
  return 1;
 }
-static void sl_end(int valid){
+static int sl_end(int valid){
  __atomic_store_n(&sl.stop,1,__ATOMIC_RELEASE);
  for(unsigned i=0;i<4;i++)if(sl.tid[i]>=0){sceKernelWaitThreadEnd(sl.tid[i],NULL,NULL);sceKernelDeleteThread(sl.tid[i]);}
+ for(unsigned i=0;i<4;i++)if((sl.mask&(1u<<i))&&(!sl.work[i]||sl.errors[i]))valid=0;
  fprintf(lab_log,"stress_end mask=%u valid=%d samples=%u free_user_start=%d free_user_min=%d free_cdram_start=%d free_cdram_min=%d",sl.mask,valid,sl.samples,sl.user_start,sl.user_min,sl.cdram_start,sl.cdram_min);
  for(unsigned i=0;i<3;i++)fprintf(lab_log," cpu%u_pct=%.2f",i,sl.cpu_span[i]?100.0*sl.cpu_busy[i]/sl.cpu_span[i]:-1.0);
  fputc('\n',lab_log);
  const char *names[]={"camera","voice","message_model","notice_model"};
  for(unsigned i=0;i<4;i++)fprintf(lab_log,"stress_worker name=%s ops=%u errors=%u late=%u mean_us=%llu max_us=%llu\n",names[i],sl.work[i],sl.errors[i],sl.late[i],(unsigned long long)(sl.work[i]?sl.busy[i]/sl.work[i]:0),(unsigned long long)sl.max[i]);
+ return valid;
 }
