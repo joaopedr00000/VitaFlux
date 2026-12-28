@@ -807,6 +807,4 @@ int vf_native_voice_run(ws_client *w,int (*alive)(void *),void (*ready)(void *),
  sceKernelDeleteMutex(c->mux);vf_clear(c,sizeof *c);free(c);return result;
 }
 
-#ifndef VF_BG_SERVICE
 #include "native_mesh.inc"
-#endif

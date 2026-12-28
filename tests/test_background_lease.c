@@ -13,7 +13,9 @@ int main(void){
  st.stage=1;assert(!vf_bg_resume_allowed(&r,&st,r.issued,6000000));
  st.stage=5;assert(!vf_bg_resume_allowed(&r,&st,r.issued,6000000));
  st.stage=3;st.nonce[0]=18;assert(!vf_bg_resume_allowed(&r,&st,r.issued,6000000));
- st.nonce[0]=17;r.mic=2;assert(!vf_bg_resume_allowed(&r,&st,r.issued,6000000));
+ st.nonce[0]=17;r.mic=VF_BG_P2P;assert(vf_bg_resume_allowed(&r,&st,r.issued,6000000));
+ r.mic=VF_BG_P2P|VF_BG_MIC;assert(vf_bg_resume_allowed(&r,&st,r.issued,6000000));
+ r.mic=4;assert(!vf_bg_resume_allowed(&r,&st,r.issued,6000000));
  r.mic=0;st.rc=-1;assert(!vf_bg_resume_allowed(&r,&st,r.issued,6000000));
  assert(!vf_bg_lease_live(0,6000000));
  assert(!vf_bg_lease_live(6000000,5000000));

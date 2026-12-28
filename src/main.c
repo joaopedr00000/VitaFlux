@@ -246,7 +246,42 @@ draw_handoff_qr();}else ui_text(150,245,FS_BODY,COL_TEXT_MUTED,auth_auto?"Connec
 }
 /* Explicit launch from the normal client; no automatic microphone permission.
  * Busy marker remains until secondary teardown, even if heartbeat is stale. */
-extern int vf_bg_target(char me[24],char cid[24],char peer[24]);
+extern int vf_bg_target(char me[24],char cid[24],char peer[24],int automatic);
+extern int vf_bg_handoff_begin(const vf_bg_request *r),vf_bg_handoff_poll(const vf_bg_request *r),vf_bg_reconnect_same(const vf_bg_request *r);
+static vf_bg_request bg_ui_req;
+static SceUID bg_ui_mux=-1;
+static int bg_ui_on,bg_ui_rx_ready,bg_ui_mute=1,bg_ui_deaf,bg_ui_cancel,bg_ui_seconds;
+static int bg_handoff,bg_auto_attempted,bg_sent_mute=-1,bg_sent_deaf=-1;
+static uint64_t bg_handoff_until,bg_ui_next,bg_ui_started,bg_ui_ctl_tick;
+#define BGGET(v) __atomic_load_n(&(v),__ATOMIC_ACQUIRE)
+#define BGSET(v,x) __atomic_store_n(&(v),(x),__ATOMIC_RELEASE)
+int vf_bg_ui_active(void){return BGGET(bg_ui_on);}
+int vf_bg_ui_ready(void){return BGGET(bg_ui_rx_ready);}
+int vf_bg_ui_muted(void){return BGGET(bg_ui_mute);}
+int vf_bg_ui_deafened(void){return BGGET(bg_ui_deaf);}
+unsigned vf_bg_ui_elapsed(void){return (unsigned)BGGET(bg_ui_seconds);}
+void vf_bg_ui_stop(void){BGSET(bg_ui_cancel,1);}
+void vf_bg_ui_set_mute(int m){if(!m)BGSET(bg_ui_deaf,0);BGSET(bg_ui_mute,!!m);}
+void vf_bg_ui_set_deaf(int d){BGSET(bg_ui_deaf,!!d);if(d)BGSET(bg_ui_mute,1);}
+int vf_bg_ui_channel(char out[24]){
+ if(!vf_bg_ui_active()||bg_ui_mux<0)return 0;
+ sceKernelLockMutex(bg_ui_mux,1,NULL);memcpy(out,bg_ui_req.cid,24);sceKernelUnlockMutex(bg_ui_mux,1);
+ return vf_bg_ui_active()&&vf_id(out);
+}
+int vf_bg_ui_p2p(void){if(bg_ui_mux<0)return 0;sceKernelLockMutex(bg_ui_mux,1,NULL);int p=!!(bg_ui_req.mic&VF_BG_P2P);sceKernelUnlockMutex(bg_ui_mux,1);return p;}
+static void bg_ui_assign(const vf_bg_request *r){
+ sceKernelLockMutex(bg_ui_mux,1,NULL);bg_ui_req=*r;sceKernelUnlockMutex(bg_ui_mux,1);
+}
+static void bg_ui_clear(void){
+ BGSET(bg_ui_on,0);BGSET(bg_ui_rx_ready,0);BGSET(bg_ui_cancel,0);BGSET(bg_ui_seconds,0);bg_handoff=0;bg_ui_started=0;
+}
+static int bg_ui_control(const vf_bg_request *r){
+ vf_bg_control ctl={0};unsigned char key[32]={0};
+ ctl.tick=sceKernelGetSystemTimeWide();if(ctl.tick<=bg_ui_ctl_tick)ctl.tick=bg_ui_ctl_tick+1;
+ ctl.mute=BGGET(bg_ui_mute);ctl.deaf=BGGET(bg_ui_deaf);memcpy(ctl.nonce,r->nonce,16);
+ int ok=vf_bg_control_key(r->me,key)&&vf_bg_control_mac(&ctl,key,ctl.mac)&&vf_bg_publish(VF_BG_CONTROL_TMP,VF_BG_CONTROL,&ctl,sizeof ctl);
+ vf_clear(key,sizeof key);if(ok){bg_ui_ctl_tick=ctl.tick;bg_sent_mute=ctl.mute;bg_sent_deaf=ctl.deaf;}return ok;
+}
 static int bg_prompt,bg_chord_held,bg_chord_release,bg_waiting;
 static uint64_t bg_recover_since;
 static int bg_recover_latched;
@@ -260,27 +295,22 @@ static int bg_account_blocked(void){
 #ifdef VF_BG_RECOVERY_ONLY
  return 0;
 #else
- return vf_bg_busy();
+ return vf_bg_ui_active()||vf_bg_busy();
 #endif
 }
-static int bg_launch(int mic){
+static int bg_start_request(vf_bg_request r){
+ int mic=!!(r.mic&VF_BG_MIC);
 #ifdef VF_BG_RECOVERY_ONLY
  (void)mic;snprintf(bg_message,sizeof bg_message,"Background voice suspended. Use normal voice calls.");return 0;
 #endif
 #ifdef VF_BG_PREFLIGHT_ONLY
  if(mic){snprintf(bg_message,sizeof bg_message,"Mic disabled in crash isolation build. Press X for RTC preflight.");return 0;}
 #endif
- vf_bg_request r={0};
  console_logf("[bg] launch requested mic=%d",mic);
  if(settings_locked())return bg_fail(1,-1,"App is locked");
  if(tokenstore_protection()!=TOKENSTORE_AUTOMATIC||!tokenstore_unlocked())return bg_fail(2,-1,"Automatic unlocked vault required");
  if(mic&&g_settings.push_to_talk)return bg_fail(3,-1,"Disable push-to-talk for this test");
- int target=vf_bg_target(r.me,r.cid,r.peer);
- if(target<=0){
-  const char *why=target==-1?"Gateway not ready":target==-2?"Voice service or mic test busy":target==-3?"Open a one-to-one DM":target==-4?"Leave foreground/P2P call first":"Friend not detected in conventional DM call";
-  return bg_fail(4,target,why);
- }
- r.issued=sceKernelGetSystemTimeWide();r.magic=VF_BG_MAGIC;r.mic=mic;
+ r.issued=sceKernelGetSystemTimeWide();r.magic=VF_BG_MAGIC;
  int rc=sceKernelGetRandomNumber(r.nonce,sizeof r.nonce);
  if(rc<0||!vf_bg_mac(&r,r.mac)){vf_clear(&r,sizeof r);return bg_fail(5,rc<0?rc:-1,"Cannot authenticate request");}
  int dir_step=0;rc=vf_bg_prepare(&dir_step);if(rc<0){vf_clear(&r,sizeof r);return bg_fail(20+dir_step,rc,dir_step==1?"Cannot access ux0:data":"Cannot create ux0:data/VitaFlux-bg-v3");}
@@ -290,10 +320,12 @@ static int bg_launch(int mic){
  if((unsigned)rc!=0x80010002u){vf_clear(&r,sizeof r);return bg_fail(6,rc,"Cannot inspect busy state");}
  int io_op=0;rc=vf_bg_write_rc(VF_BG_BUSY,&r.issued,sizeof r.issued,&io_op);
  if(rc<0){sceIoRemove(VF_BG_BUSY);vf_clear(&r,sizeof r);return bg_fail(30+io_op,rc,io_op==1?"Busy open failed":io_op==2?"Busy write failed":io_op==3?"Busy fd sync failed":io_op==4?"Busy close failed":"Busy volume sync failed");}
- sceIoRemove(VF_BG_STOP);sceIoRemove(VF_BG_STATE);sceIoRemove(VF_BG_KEEP);
+ sceIoRemove(VF_BG_STOP);sceIoRemove(VF_BG_STATE);sceIoRemove(VF_BG_KEEP);sceIoRemove(VF_BG_CONTROL);
  rc=vf_bg_write_rc(VF_BG_REQ,&r,sizeof r,&io_op);
  if(rc<0){sceIoRemove(VF_BG_REQ);sceIoRemove(VF_BG_BUSY);vf_clear(&r,sizeof r);return bg_fail(40+io_op,rc,io_op==1?"Request open failed":io_op==2?"Request write failed":io_op==3?"Request fd sync failed":io_op==4?"Request close failed":"Request volume sync failed");}
- vf_clear(&r,sizeof r);
+ bg_ui_ctl_tick=0;bg_sent_mute=bg_sent_deaf=-1;
+ if(!bg_ui_control(&r)){sceIoRemove(VF_BG_REQ);sceIoRemove(VF_BG_BUSY);vf_clear(&r,sizeof r);return bg_fail(8,-1,"Cannot authorize audio controls");}
+ bg_ui_assign(&r);vf_clear(&r,sizeof r);
  // Keep the application mount referenced while the native service starts.
  if(bg_app_pin<0)bg_app_pin=sceIoOpen("app0:data/cacert.pem",SCE_O_RDONLY,0);
  if(bg_app_pin<0){rc=bg_app_pin;sceIoRemove(VF_BG_REQ);sceIoRemove(VF_BG_BUSY);return bg_fail(9,rc,"Cannot retain app0 mount");}
@@ -301,13 +333,72 @@ static int bg_launch(int mic){
  console_logf("[bg] launch step=%d rc=0x%08x",10,(unsigned)rc);
  if(rc>=0){rc=sceBgAppUtilStartBgApp(0);console_logf("[bg] launch step=%d rc=0x%08x",11,(unsigned)rc);}
  if(rc<0){sceIoClose(bg_app_pin);bg_app_pin=-1;sceIoRemove(VF_BG_REQ);sceIoRemove(VF_BG_BUSY);return bg_fail(11,rc,"Native background start failed");}
- bg_waiting=1;
+ bg_waiting=1;BGSET(bg_ui_on,1);
  #ifdef VF_BG_PREFLIGHT_ONLY
  snprintf(bg_message,sizeof bg_message,"RTC preflight running. Stay in this app. No call will start.");
 #else
  snprintf(bg_message,sizeof bg_message,"Connecting in background. Wait for Ready before opening a game.");
 #endif
  return 1;
+}
+/* Normal calls first ring/connect as usual. After media and the exact remote
+ * participant are established, automatically switch the compatible DM to
+ * the secondary process. No guild, PTT or protected-vault downgrade. */
+static int bg_begin(vf_bg_request r,int target,int mute,int deaf){
+ if(bg_ui_mux<0||settings_locked()||tokenstore_protection()!=TOKENSTORE_AUTOMATIC||!tokenstore_unlocked()||g_settings.push_to_talk)return 0;
+ if(vf_bg_exists(VF_BG_BUSY))return bg_fail(6,-1,"Existing background reservation");
+ int step=0,rc=vf_bg_prepare(&step);if(rc<0)return bg_fail(20+step,rc,"Background storage unavailable");
+ BGSET(bg_ui_mute,!!mute||!!deaf);BGSET(bg_ui_deaf,!!deaf);BGSET(bg_ui_cancel,0);BGSET(bg_ui_rx_ready,0);
+ r.mic=(!mute&&!deaf?VF_BG_MIC:0)|(target==3?VF_BG_P2P:0);
+ if(target==2||target==3){
+  if(!vf_bg_handoff_begin(&r))return bg_fail(4,-4,"Call changed before transfer");
+  bg_ui_assign(&r);BGSET(bg_ui_on,1);bg_handoff=1;bg_handoff_until=sceKernelGetSystemTimeWide()+25000000ULL;
+  snprintf(bg_message,sizeof bg_message,"Transferring call. Wait for Ready before pressing PS.");
+  console_logf("[bg] handoff requested");return 1;
+ }
+ return bg_start_request(r);
+}
+static int bg_launch(int mic){
+ vf_bg_request r={0};int target=vf_bg_target(r.me,r.cid,r.peer,0);
+ if(target<=0)return bg_fail(4,target,target==-6?"Peer transport differs; wait for matching mode":target==-7?"Unexpected participant":target==-5?"Wait for friend to join":target==-4?"Wait until call is connected":"Open a private DM; check gateway and voice availability");
+ return bg_begin(r,target,!mic,0);
+}
+static void bg_ui_tick(void){
+ uint64_t now=sceKernelGetSystemTimeWide();if(now<bg_ui_next)return;bg_ui_next=now+250000ULL;
+ if(vf_bg_ui_active()){
+  if(BGGET(bg_ui_cancel)){
+   if(bg_handoff){bg_ui_clear();console_logf("[bg] transfer canceled");return;}
+   if(!vf_bg_stop())browser_notify(TR("Stop failed; fully power off","Falha ao encerrar; desligue completamente"));
+   BGSET(bg_ui_cancel,0);
+  }
+  if(bg_handoff){
+   int rc=vf_bg_handoff_poll(&bg_ui_req);
+   if(rc==1){
+    vf_bg_request r=bg_ui_req;r.mic=(r.mic&VF_BG_P2P)|(!BGGET(bg_ui_mute)&&!BGGET(bg_ui_deaf)?VF_BG_MIC:0);bg_handoff=0;
+    if(!bg_start_request(r)){bg_ui_clear();int restored=vf_bg_reconnect_same(&r);browser_notify(restored?TR("Background failed; restoring same call","Segundo plano falhou; retomando mesma chamada"):TR("Background transfer failed; reconnect normally","Transferência falhou; reconecte normalmente"));}
+   }else if(rc<0||now>=bg_handoff_until){bg_ui_clear();bg_fail(4,rc?rc:-4,"Transfer expired or peer left");browser_notify(TR("Background transfer canceled","Transferência cancelada"));}
+   return;
+  }
+  if(!vf_bg_busy()){
+   vf_bg_request r=bg_ui_req;vf_bg_state ended={0};int restore=!bg_ui_started&&!vf_bg_stopped()&&vf_bg_read(VF_BG_STATE,&ended,sizeof ended)&&ended.stage==5&&ended.rc<0&&vf_bg_same(ended.nonce,r.nonce,16);
+   bg_ui_clear();if(restore){int restored=vf_bg_reconnect_same(&r);browser_notify(restored?TR("Background failed; restoring same call","Segundo plano falhou; retomando mesma chamada"):TR("Background failed; reconnect manually","Segundo plano falhou; reconecte manualmente"));}return;
+  }
+  vf_bg_state st={0};int fresh=vf_bg_read(VF_BG_STATE,&st,sizeof st)&&vf_bg_same(st.nonce,bg_ui_req.nonce,16)&&now>=st.tick&&now-st.tick<5000000ULL;
+  int ready=fresh&&st.stage==3;BGSET(bg_ui_rx_ready,ready);
+  if(ready&&!bg_ui_started){bg_ui_started=now;browser_notify(TR("Background voice ready - PS is safe to test","Segundo plano pronto - teste o botão PS"));}
+  if(bg_ui_started)BGSET(bg_ui_seconds,(int)((now-bg_ui_started)/1000000ULL));
+  if(!vf_bg_stopped()&&(bg_sent_mute!=BGGET(bg_ui_mute)||bg_sent_deaf!=BGGET(bg_ui_deaf))){
+   if(!bg_ui_control(&bg_ui_req)){vf_bg_stop();browser_notify(TR("Voice control failed; stopping for safety","Falha no controle; encerrando por segurança"));}
+  }
+  return;
+ }
+ if(!voice_active()){bg_auto_attempted=0;return;}
+ if(bg_auto_attempted||bg_prompt||browser_video_modal_active()||vf_video_camera_wanted()||vf_video_camera_active()||vf_video_watching()||g_settings.push_to_talk||settings_locked()||tokenstore_protection()!=TOKENSTORE_AUTOMATIC||!tokenstore_unlocked()||vf_bg_exists(VF_BG_BUSY))return;
+ vf_bg_request r={0};int target=vf_bg_target(r.me,r.cid,r.peer,1);
+ if(target!=2&&target!=3)return;
+ bg_auto_attempted=1;
+ int mute=vf_native_voice_muted(),deaf=vf_native_voice_deafened();
+ if(bg_begin(r,target,mute,deaf))browser_notify(TR("Moving voice to background; wait for ready","Transferindo voz; aguarde ficar pronto"));
 }
 /* Manual recovery only after a full reboot. Verify lookup works for this
  * foreground process and require explicit NOT_FOUND for the secondary title.
@@ -325,7 +416,7 @@ static void bg_recover(void){
  int rc=sceIoRemove(VF_BG_REQ);if(rc<0&&(unsigned)rc!=0x80010002u){bg_fail(51,rc,"Cannot remove stale request");return;}
  rc=sceIoRemove(VF_BG_STOP);if(rc<0&&(unsigned)rc!=0x80010002u){bg_fail(52,rc,"Cannot remove stale stop");return;}
  rc=sceIoRemove(VF_BG_BUSY);if(rc<0&&(unsigned)rc!=0x80010002u){bg_fail(53,rc,"Cannot remove stale reservation");return;}
- bg_waiting=0;if(bg_app_pin>=0){sceIoClose(bg_app_pin);bg_app_pin=-1;}
+ bg_waiting=0;bg_ui_clear();if(bg_app_pin>=0){sceIoClose(bg_app_pin);bg_app_pin=-1;}
  console_logf("[bg] reservation recovery complete");
  snprintf(bg_message,sizeof bg_message,"Reservation cleared. Release buttons, then press X.");
 }
@@ -338,7 +429,7 @@ static int bg_input(unsigned e,unsigned buttons){
  if(held&&!bg_chord_held){bg_prompt=1;bg_chord_release=1;console_logf("[bg] panel opened");console_logf("[bg] panel status busy=%d mic_test=%d",vf_bg_busy(),voice_mic_test_active());}
  bg_chord_held=held;
  if(bg_waiting&&!vf_bg_busy()){
-  vf_bg_state st={0};bg_waiting=0;bg_prompt=1;
+  vf_bg_state st={0};bg_waiting=0;bg_ui_clear();
   if(vf_bg_read(VF_BG_STATE,&st,sizeof st)){if(st.stage==5&&st.rc==100)snprintf(bg_message,sizeof bg_message,"RTC preflight passed. No call or audio was started.");else snprintf(bg_message,sizeof bg_message,"Service ended: stage %u / rc %d",st.stage,st.rc);}
   else snprintf(bg_message,sizeof bg_message,"Service ended without status. Check diagnostic logs.");
   if(bg_app_pin>=0){sceIoClose(bg_app_pin);bg_app_pin=-1;}
@@ -354,7 +445,7 @@ static int bg_input(unsigned e,unsigned buttons){
   else if(e&(SCE_CTRL_CROSS|SCE_CTRL_TRIANGLE)){console_logf("[bg] launch blocked by busy marker");snprintf(bg_message,sizeof bg_message,"Busy marker blocks test. Stop first; if stale, reboot and remove busy in VitaShell.");}
   else if(e&SCE_CTRL_CIRCLE)bg_prompt=0;
  }else if(e&SCE_CTRL_CIRCLE)bg_prompt=0;
- else if(e&(SCE_CTRL_CROSS|SCE_CTRL_TRIANGLE))bg_launch(!!(e&SCE_CTRL_TRIANGLE));
+ else if(e&(SCE_CTRL_CROSS|SCE_CTRL_TRIANGLE)){if(bg_handoff)snprintf(bg_message,sizeof bg_message,"Transfer in progress");else bg_launch(!!(e&SCE_CTRL_TRIANGLE));}
  return 1;
 }
 static void bg_draw(void){
@@ -393,7 +484,7 @@ static void bg_draw(void){
 extern void vf_rtc_pthread_boot(void);
 int main(void){
  if(!update_recover_startup()){sceKernelExitProcess(0);return 0;}
- vf_log_init();console_logf("[ui] startup");
+ vf_log_init();console_logf("[ui] startup");bg_ui_mux=sceKernelCreateMutex("vf_bg_ui",0,0,NULL);
  vf_rtc_pthread_boot();vf_native_voice_init_controls();vf_video_cap_init();
  sceKernelChangeThreadCpuAffinityMask(sceKernelGetThreadId(),SCE_KERNEL_CPU_MASK_USER_0);
  if(vita2d_init_advanced_with_msaa(16*1024*1024,SCE_GXM_MULTISAMPLE_2X)<0){console_logf("[gpu] init failed");return 1;}
@@ -401,6 +492,7 @@ int main(void){
  settings_load();draw_brand_splash();update_confirm_boot();sounds_init();settings_apply_mic_source();if(!unlock_app()){sceKernelExitProcess(0);return 0;}vault_ok=startup_vault();vf_log_retry();int add=take_add_account();console_logf("[vault] open result=%d",vault_ok);if(!add&&vault_ok&&tokenstore_load(s.token,sizeof s.token)&&vf_token(s.token)){snprintf(status,sizeof status,"Restoring saved session...");}else{vf_clear(s.token,sizeof s.token);if(!vault_ok)snprintf(status,sizeof status,"Storage unavailable; login may be temporary");}int net=net_init();console_logf("[net] init=%d",net);if(net<0)snprintf(status,sizeof status,"Network init failed");else{char ca[256];net_app_path(ca,sizeof ca,"data/cacert.pem");ca_bundle_init(ca);if(ca_bundle_get())update_start(ca);}unsigned prev=0;int run=1;int down=0,sx=0,sy=0,py=0,drag=0;vf_touch_gesture hold={0};int touch_mode=-1,touch_guard=0;uint64_t stats_at=0,last_stamp=0;unsigned samples=0,contacts=0,fresh=0;int last_touch_error=0,home_sampling_logged=0;sceCtrlSetSamplingMode(SCE_CTRL_MODE_ANALOG);int touch_init=sceTouchSetSamplingState(SCE_TOUCH_PORT_FRONT,SCE_TOUCH_SAMPLING_STATE_START);console_logf("[touch] home sampling start rc=%d",touch_init);
  int call_locked=0,call_guard=0;uint64_t power_next=0,unlock_start=0;
  while(run){SceCtrlData p={0};sceCtrlPeekBufferPositive(0,&p,1);unsigned e=p.buttons&~prev;prev=p.buttons;
+ if(stage==2)bg_ui_tick();
  if(stage==2&&!call_locked&&!call_guard&&!inlinekbd_active()&&!browser_video_modal_active()&&bg_input(e,p.buttons)){voice_audio_ptt_set(0);down=0;if(bg_prompt)bg_draw();else draw();sceKernelDelayThread(16000);continue;}
  uint64_t power_now=sceKernelGetSystemTimeWide();
  if(stage==2&&voice_active()){if(power_now>=power_next){sceKernelPowerTick(SCE_KERNEL_POWER_TICK_DISABLE_AUTO_SUSPEND);power_next=power_now+10000000ULL;}}else power_next=0;

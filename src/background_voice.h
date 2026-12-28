@@ -57,6 +57,18 @@ static inline int vf_bg_mac(const vf_bg_request *r,unsigned char out[32]){
  unsigned char key[32]={0};int ok=tokenstore_account_key(r->me,"background-voice-v3",key)&&mbedtls_md_hmac(mbedtls_md_info_from_type(MBEDTLS_MD_SHA256),key,sizeof key,(const unsigned char*)r,offsetof(vf_bg_request,mac),out)==0;vf_clear(key,sizeof key);return ok;
 }
 static inline int vf_bg_valid(const vf_bg_request *r,uint64_t now,int resumed){
- if(r->magic!=VF_BG_MAGIC||r->mic>1||!memchr(r->me,0,sizeof r->me)||!memchr(r->cid,0,sizeof r->cid)||!memchr(r->peer,0,sizeof r->peer)||!vf_id(r->me)||!vf_id(r->cid)||!vf_id(r->peer)||!strcmp(r->me,r->peer)||!vf_bg_lease_live(r->issued,now)||(!resumed&&now-r->issued>VF_BG_INITIAL_US))return 0;
+ if(r->magic!=VF_BG_MAGIC||r->mic>(VF_BG_MIC|VF_BG_P2P)||!memchr(r->me,0,sizeof r->me)||!memchr(r->cid,0,sizeof r->cid)||!memchr(r->peer,0,sizeof r->peer)||!vf_id(r->me)||!vf_id(r->cid)||!vf_id(r->peer)||!strcmp(r->me,r->peer)||!vf_bg_lease_live(r->issued,now)||(!resumed&&now-r->issued>VF_BG_INITIAL_US))return 0;
  unsigned char mac[32];if(!vf_bg_mac(r,mac))return 0;unsigned diff=0;for(unsigned i=0;i<32;i++)diff|=mac[i]^r->mac[i];vf_clear(mac,sizeof mac);return !diff;
+}
+
+/* Only the active account can change microphone/deafen intent for this lease. */
+static inline int vf_bg_control_key(const char *me,unsigned char key[32]){
+ return tokenstore_account_key(me,"background-control-v3",key);
+}
+static inline int vf_bg_control_mac(const vf_bg_control *ctl,const unsigned char key[32],unsigned char mac[32]){
+ return mbedtls_md_hmac(mbedtls_md_info_from_type(MBEDTLS_MD_SHA256),key,32,(const unsigned char*)ctl,offsetof(vf_bg_control,mac),mac)==0;
+}
+static inline int vf_bg_control_valid(const vf_bg_control *ctl,const vf_bg_request *req,const unsigned char key[32],uint64_t last,uint64_t now){
+ if(ctl->mute>1||ctl->deaf>1||ctl->tick<=last||ctl->tick<req->issued||ctl->tick>now||!vf_bg_lease_live(req->issued,now)||!vf_bg_same(ctl->nonce,req->nonce,16))return 0;
+ unsigned char mac[32];int ok=vf_bg_control_mac(ctl,key,mac)&&vf_bg_same(ctl->mac,mac,32);vf_clear(mac,sizeof mac);return ok;
 }

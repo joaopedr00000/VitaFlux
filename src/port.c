@@ -47,6 +47,12 @@
 extern int vf_rtc_pthread_ready(void);
 #include "voice/voice_audio.h"
 #include "background_voice.h"
+/* UI facade for the native background transport (main thread owns IPC). */
+extern int vf_bg_ui_active(void),vf_bg_ui_ready(void),vf_bg_ui_muted(void),vf_bg_ui_deafened(void);
+extern void vf_bg_ui_stop(void),vf_bg_ui_set_mute(int),vf_bg_ui_set_deaf(int);
+extern int vf_bg_ui_channel(char out[24]);
+extern unsigned vf_bg_ui_elapsed(void);
+extern int vf_bg_ui_p2p(void);
 static void vf_voice_event(const char *event,json_t *d);
 static int vf_voice_drain(ws_client *w);
 static void vf_voice_disconnect(void);
@@ -937,7 +943,7 @@ static void vl_begin(const vf_call_target *t){
 static int vl_start_mode(const char *gid,const char *cid,int outgoing,int p2p){
  console_logf("[voice] start request outgoing=%d",outgoing);console_logf("[p2p] requested=%d outgoing=%d",p2p,outgoing);
 #ifndef VF_BG_RECOVERY_ONLY
- if(vf_bg_busy()){console_logf("[voice] start rejected reason=%d",4);console_logf("[bg] foreground blocked by busy marker");return -1;}
+ if(vf_bg_ui_active()||vf_bg_busy()){console_logf("[voice] start rejected reason=%d",4);console_logf("[bg] foreground blocked by busy marker");return -1;}
 #endif
  if(voice_mic_test_active()){console_logf("[voice] start rejected reason=%d",5);return -1;}
  if(!vl_is_ready()||!vf_id(cid)||(gid&&*gid&&!vf_id(gid))){console_logf("[voice] start rejected reason=%d",1);return -1;}
@@ -998,9 +1004,9 @@ done:
 int vf_dm_call_state(const char *cid);
 int voice_join_private(const char *cid,const char *t,const char *ca){(void)t;(void)ca;int state=vf_dm_call_state(cid);return vl_start("",cid,state==0);}
 int voice_accept(const char *cid,const char *t,const char *ca){return vl_start("",cid,0);}
-void voice_leave(void){if(vf_native_voice_ready())sounds_play(SOUND_DISCONNECT);vf_native_voice_mute(1);vf_native_voice_deafen(1);console_logf("[voice] leave requested");if(gw_commands<0)return;vl_lock();vl_retry_count=0;vl_retry_at=0;vf_switch_cancel(&vl_switch);if(vl_state!=VL_IDLE){vl_remember_rejoin();if(!strcmp(vl_consent_cid,vl_channel))vl_consent_cid[0]=0;vl_pending=2;vl_state=VL_LEAVING;vl_deadline=gw_now()+10000;}vl_unlock();}
-int voice_active(void){if(gw_commands<0)return 0;vl_lock();int v=vl_state!=VL_IDLE||vl_switch.pending;vl_unlock();return v;}
-int voice_connected(void){if(gw_commands<0)return 0;vl_lock();int ready=vl_state==VL_SIGNAL_OK&&!vl_switch.pending&&vf_native_voice_ready();vl_unlock();return ready;}
+void voice_leave(void){if(vf_bg_ui_active()){vf_bg_ui_stop();return;}if(vf_native_voice_ready())sounds_play(SOUND_DISCONNECT);vf_native_voice_mute(1);vf_native_voice_deafen(1);console_logf("[voice] leave requested");if(gw_commands<0)return;vl_lock();vl_retry_count=0;vl_retry_at=0;vf_switch_cancel(&vl_switch);if(vl_state!=VL_IDLE){vl_remember_rejoin();if(!strcmp(vl_consent_cid,vl_channel))vl_consent_cid[0]=0;vl_pending=2;vl_state=VL_LEAVING;vl_deadline=gw_now()+10000;}vl_unlock();}
+int voice_active(void){if(vf_bg_ui_active())return 1;if(gw_commands<0)return 0;vl_lock();int v=vl_state!=VL_IDLE||vl_switch.pending;vl_unlock();return v;}
+int voice_connected(void){if(vf_bg_ui_active())return vf_bg_ui_ready();if(gw_commands<0)return 0;vl_lock();int ready=vl_state==VL_SIGNAL_OK&&!vl_switch.pending&&vf_native_voice_ready();vl_unlock();return ready;}
 int voice_media_ready(void){return voice_connected();}
 /* A call invite is one-shot. A participant leaving must never re-arm it. */
 static int vl_remote_present(const char *cid,const char *me){
@@ -1019,6 +1025,7 @@ int voice_outgoing_waiting(void){
 /* 0 none, 1 incoming invite, 2 existing call to join, 3 our active call. */
 int vf_dm_call_state(const char *cid){
  if(gw_commands<0||!vf_id(cid))return 0;
+ char bgcid[24];if(vf_bg_ui_channel(bgcid)&&!strcmp(cid,bgcid))return 3;
  char me[24];store_lock();cp(me,sizeof me,store_me_id());store_unlock();
  vl_lock();int state=vf_call_card(vl_state!=VL_IDLE&&!strcmp(cid,vl_channel),vl_consent_pending(cid),
   !strcmp(cid,vl_incoming)&&gw_now()<vl_incoming_until,!strcmp(cid,vl_ignored),vl_dm_existing(cid,me));
@@ -1029,8 +1036,8 @@ void vf_voice_ignore(const char *cid){
  if(!strcmp(cid,vl_incoming)){cp(vl_ignored,sizeof vl_ignored,cid);console_logf("[voice] incoming ignored locally");}
  vl_unlock();
 }
-const char *voice_channel_id(void){static char snapshot[24];if(gw_commands<0)return "";vl_lock();cp(snapshot,sizeof snapshot,vl_state==VL_IDLE&&vl_switch.pending?vl_switch.next.channel:vl_channel);vl_unlock();return snapshot;}
-const char *voice_status(void){if(gw_commands<0)return "Gateway unavailable";vl_lock();int state=vl_state,error=vl_error,p2p=vl_p2p,switching=vl_switch.pending,blocked=vl_switch.blocked,retrying=vl_retry_count&&vl_switch.pending;vl_unlock();
+const char *voice_channel_id(void){static char snapshot[24];if(vf_bg_ui_channel(snapshot))return snapshot;if(gw_commands<0)return "";vl_lock();cp(snapshot,sizeof snapshot,vl_state==VL_IDLE&&vl_switch.pending?vl_switch.next.channel:vl_channel);vl_unlock();return snapshot;}
+const char *voice_status(void){if(vf_bg_ui_active())return vf_bg_ui_ready()?(vf_bg_ui_p2p()?TR("P2P in background","P2P em segundo plano"):TR("LiveKit in background","LiveKit em segundo plano")):(vf_bg_ui_p2p()?TR("Transferring P2P...","Transferindo P2P..."):TR("Transferring LiveKit...","Transferindo LiveKit..."));if(gw_commands<0)return "Gateway unavailable";vl_lock();int state=vl_state,error=vl_error,p2p=vl_p2p,switching=vl_switch.pending,blocked=vl_switch.blocked,retrying=vl_retry_count&&vl_switch.pending;vl_unlock();
  if(retrying)return TR("Reconnecting (mic muted)...","Reconectando (microfone mudo)...");
  if(switching)return TR("Switching call...","Trocando de chamada...");
  if(blocked)return TR("Restart required: voice cleanup failed","Reinicie: falha ao liberar chamada");
@@ -1044,17 +1051,18 @@ const char *voice_status(void){if(gw_commands<0)return "Gateway unavailable";vl_
  default:return TR("No active call","Nenhuma chamada ativa");
  }
 }
-int voice_clock_started(void){if(gw_commands<0)return 0;vl_lock();int yes=vl_clock!=0&&vl_state==VL_SIGNAL_OK;vl_unlock();return yes;}
-unsigned voice_elapsed_seconds(void){if(gw_commands<0)return 0;vl_lock();unsigned sec=vl_clock&&vl_state==VL_SIGNAL_OK?(unsigned)((gw_now()-vl_clock)/1000):0;vl_unlock();return sec;}
-int voice_ping_ms(void){return vf_native_voice_ping();}
-void voice_set_muted(int muted){if(gw_commands<0)return;vl_lock();int ready=vl_state==VL_SIGNAL_OK&&!vl_switch.pending&&vf_native_voice_ready();if(ready){if(!muted&&vf_native_voice_deafened())vf_native_voice_deafen(0);vf_native_voice_mute(muted);}vl_unlock();console_logf("[rtc] mute control value=%d ready=%d",!!muted,ready);if(ready)sounds_play(muted?SOUND_MUTE:SOUND_UNMUTE);}
-void voice_set_deafened(int deafened){if(gw_commands<0)return;vl_lock();int ready=vl_state==VL_SIGNAL_OK&&!vl_switch.pending&&vf_native_voice_ready();if(ready)vf_native_voice_deafen(deafened);vl_unlock();if(ready)sounds_play(deafened?SOUND_DEAF:SOUND_UNDEAF);}
-int voice_deafened(void){return vf_native_voice_deafened();}
-int voice_audio_muted(void){return vf_native_voice_muted();}
-int voice_audio_deafened(void){return vf_native_voice_deafened();}
+int voice_clock_started(void){if(vf_bg_ui_active())return vf_bg_ui_ready();if(gw_commands<0)return 0;vl_lock();int yes=vl_clock!=0&&vl_state==VL_SIGNAL_OK;vl_unlock();return yes;}
+unsigned voice_elapsed_seconds(void){if(vf_bg_ui_active())return vf_bg_ui_elapsed();if(gw_commands<0)return 0;vl_lock();unsigned sec=vl_clock&&vl_state==VL_SIGNAL_OK?(unsigned)((gw_now()-vl_clock)/1000):0;vl_unlock();return sec;}
+int voice_ping_ms(void){return vf_bg_ui_active()?-1:vf_native_voice_ping();}
+void voice_set_muted(int muted){if(vf_bg_ui_active()){vf_bg_ui_set_mute(muted);return;}if(gw_commands<0)return;vl_lock();int ready=vl_state==VL_SIGNAL_OK&&!vl_switch.pending&&vf_native_voice_ready();if(ready){if(!muted&&vf_native_voice_deafened())vf_native_voice_deafen(0);vf_native_voice_mute(muted);}vl_unlock();console_logf("[rtc] mute control value=%d ready=%d",!!muted,ready);if(ready)sounds_play(muted?SOUND_MUTE:SOUND_UNMUTE);}
+void voice_set_deafened(int deafened){if(vf_bg_ui_active()){vf_bg_ui_set_deaf(deafened);return;}if(gw_commands<0)return;vl_lock();int ready=vl_state==VL_SIGNAL_OK&&!vl_switch.pending&&vf_native_voice_ready();if(ready)vf_native_voice_deafen(deafened);vl_unlock();if(ready)sounds_play(deafened?SOUND_DEAF:SOUND_UNDEAF);}
+int voice_deafened(void){return vf_bg_ui_active()?vf_bg_ui_deafened():vf_native_voice_deafened();}
+int voice_audio_muted(void){return vf_bg_ui_active()?vf_bg_ui_muted():vf_native_voice_muted();}
+int voice_audio_deafened(void){return vf_bg_ui_active()?vf_bg_ui_deafened():vf_native_voice_deafened();}
 /* Only a hint from authenticated gateway roster or an explicit consent refusal.
  * Never joins a peer connection automatically. */
 int vf_incoming_p2p(const char *cid){
+ char bgcid[24];if(vf_bg_ui_channel(bgcid)&&!strcmp(cid,bgcid))return vf_bg_ui_p2p();
  if(gw_commands<0||!vf_id(cid))return 0;vl_lock();int on=0;
  on=vl_dm_p2p_hint(cid);
  vl_unlock();return on;
@@ -1736,16 +1744,68 @@ done:
 
 /* Only an existing conventional one-to-one DM with a currently present peer.
  * The background process gets no raw token or LiveKit grant through IPC. */
-int vf_bg_target(char me[24],char cid[24],char peer[24]){
+/* Roster ownership: ignore our own entry, require the selected transport and reject third participants. */
+static int bg_pair(const vf_voice_roster *roster,const char *me,const char *cid,const char *peer,int p2p){
+ int found=0;
+ for(unsigned i=0;i<roster->count;i++){const vf_voice_entry *e=&roster->entries[i];
+  if(*e->guild||strcmp(e->channel,cid)||!strcmp(e->uid,me))continue;
+  if(strcmp(e->uid,peer))return -7;
+  if(!!e->p2p!=!!p2p)return -6;
+  found=1;
+ }
+ return found?1:-5;
+}
+/* For automatic transfer use the currently connected DM, even when chat changed.
+ * For the explicit diagnostic panel, use the currently opened DM. */
+int vf_bg_target(char me[24],char cid[24],char peer[24],int automatic){
  if(!vl_is_ready())return -1;
  if(vf_bg_busy()||voice_mic_test_active())return -2;
- store_lock();cp(me,24,store_me_id());cp(cid,24,store_open_channel());channel *ch=store_find_channel(cid);
+ if(automatic){vl_lock();cp(cid,24,vl_channel);vl_unlock();}
+ store_lock();cp(me,24,store_me_id());if(!automatic)cp(cid,24,store_open_channel());
+ channel *ch=store_find_channel(cid);
  int ok=ch&&ch->type==CH_DM&&vf_id(ch->recipient_id);if(ok)cp(peer,24,ch->recipient_id);store_unlock();
  if(!ok||!vf_id(me)||!vf_id(cid)||!strcmp(me,peer))return -3;
- vl_lock();ok=vl_state==VL_IDLE&&!vl_probe_busy&&!vl_switch.pending&&!vl_switch.blocked;unsigned count=0;
-#ifdef VF_BG_PREFLIGHT_ONLY
- (void)count;vl_unlock();return ok?1:-4;
-#endif
- for(unsigned i=0;i<gw_roster.count;i++){vf_voice_entry *e=&gw_roster.entries[i];if(*e->guild||strcmp(e->channel,cid))continue;if(strcmp(e->uid,peer)||e->p2p)ok=0;else count++;}
- vl_unlock();if(!ok)return -4;if(count!=1)return -5;return 1;
+ vl_lock();int rc=-4;
+ if(vl_switch.pending||vl_switch.blocked)goto done;
+ if(vl_state==VL_IDLE&&!vl_probe_busy&&gw_now()>=vl_leave_guard){rc=automatic?-4:bg_pair(&gw_roster,me,cid,peer,0);goto done;}
+ if(vl_state==VL_SIGNAL_OK&&vf_native_voice_ready()&&!strcmp(vl_me,me)&&!strcmp(vl_channel,cid)&&!*vl_guild){
+  int gw=bg_pair(&gw_roster,me,cid,peer,vl_p2p),lk=bg_pair(&lk_roster,me,cid,peer,0);
+  if(vl_p2p){char c[129]="",u[24]="";rc=gw==1&&vl_mesh_granted&&vl_mesh_member(c,u)==1&&!strcmp(u,peer)?3:gw<0?gw:-5;}
+  else rc=gw==-7||lk==-7?-7:gw==-6||lk==-6?-6:lk==1?2:-5;
+ }
+done:vl_unlock();return rc;
+}
+/* Recheck the target under the gateway lock and request clean teardown.
+ * No other transport starts until the voice worker has finished cleanup. */
+int vf_bg_handoff_begin(const vf_bg_request *r){
+ if(!vl_is_ready()||vf_bg_busy()||voice_mic_test_active())return 0;
+ vl_lock();
+ int p2p=!!(r->mic&VF_BG_P2P),gw=bg_pair(&gw_roster,r->me,r->cid,r->peer,p2p),lk=bg_pair(&lk_roster,r->me,r->cid,r->peer,0);
+ char c[129]="",u[24]="";int match=p2p?(gw==1&&vl_mesh_granted&&vl_mesh_member(c,u)==1&&!strcmp(u,r->peer)):(lk==1&&gw!=-6&&gw!=-7);
+ int ok=vl_state==VL_SIGNAL_OK&&!!vl_p2p==p2p&&!vl_switch.pending&&!vl_switch.blocked&&vf_native_voice_ready()&&!strcmp(vl_me,r->me)&&!strcmp(vl_channel,r->cid)&&!*vl_guild&&match;
+ if(ok){vl_retry_count=0;vl_retry_at=0;vf_switch_cancel(&vl_switch);vl_remember_rejoin();vf_native_voice_mute(1);vf_native_voice_deafen(1);vl_pending=2;vl_state=VL_LEAVING;vl_deadline=gw_now()+10000;}
+ vl_unlock();return ok;
+}
+int vf_bg_handoff_poll(const vf_bg_request *r){
+ if(!vl_is_ready())return 0;
+ char me[24];store_lock();cp(me,24,store_me_id());channel *ch=store_find_channel(r->cid);int same=ch&&ch->type==CH_DM&&!strcmp(ch->recipient_id,r->peer)&&!strcmp(me,r->me);store_unlock();
+ if(!same)return -3;
+ vl_lock();int rc=0;
+ if(vl_switch.blocked||vl_switch.pending)rc=-4;
+ else if(vl_state==VL_IDLE&&!vl_probe_busy&&gw_now()>=vl_leave_guard){
+  int pair=bg_pair(&gw_roster,r->me,r->cid,r->peer,!!(r->mic&VF_BG_P2P));
+  rc=pair==1?1:pair==-5?0:pair;
+ }
+ vl_unlock();return rc;
+}
+
+/* Failed native launch: only restore same authenticated DM and selected
+ * transport; never ring or switch to server voice on behalf of P2P. */
+int vf_bg_reconnect_same(const vf_bg_request *r){
+ if(vf_bg_busy()||!vl_is_ready())return 0;
+ char me[24];store_lock();cp(me,24,store_me_id());channel *ch=store_find_channel(r->cid);
+ int same=ch&&ch->type==CH_DM&&!strcmp(ch->recipient_id,r->peer)&&!strcmp(me,r->me);store_unlock();
+ if(!same)return 0;
+ int p2p=!!(r->mic&VF_BG_P2P);vl_lock();int ok=vl_state==VL_IDLE&&!vl_probe_busy&&!vl_switch.pending&&!vl_switch.blocked&&bg_pair(&gw_roster,r->me,r->cid,r->peer,p2p)==1;vl_unlock();
+ return ok&&vl_start_mode("",r->cid,0,p2p)==0;
 }
