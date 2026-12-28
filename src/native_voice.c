@@ -302,6 +302,12 @@ static int voice_speaker_open(call *c){
  return -1;
 }
 #ifdef VF_BG_SERVICE
+/* VitaSDK 2026.08 supplies this import in libSceAudio_stub.a, but its
+ * audioout.h does not declare it. Match the later official header exactly.
+ * SceAudio library 0x438BB957, function NID 0x26C82AF2 (also in the
+ * pre-2026-09 vita-headers database). Compatible with newer declarations. */
+extern int sceAudioOutSetAdopt_forUser(SceAudioOutPortType type, SceBool adopt,
+                                      int ramp_length, SceBool wait_for_completion);
 /* Adapted from rodingley's 49b8a6b. Never seize the game's MAIN/BGM port. */
 static void bg_voice_focus(uint64_t *next){
  uint64_t now_us=sceKernelGetSystemTimeWide();
