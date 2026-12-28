@@ -283,14 +283,14 @@ static int bg_launch(int mic){
  r.issued=sceKernelGetSystemTimeWide();r.magic=VF_BG_MAGIC;r.mic=mic;
  int rc=sceKernelGetRandomNumber(r.nonce,sizeof r.nonce);
  if(rc<0||!vf_bg_mac(&r,r.mac)){vf_clear(&r,sizeof r);return bg_fail(5,rc<0?rc:-1,"Cannot authenticate request");}
- int dir_step=0;rc=vf_bg_prepare(&dir_step);if(rc<0){vf_clear(&r,sizeof r);return bg_fail(20+dir_step,rc,dir_step==1?"Cannot access ux0:data":"Cannot create ux0:data/VitaFlux-bg");}
+ int dir_step=0;rc=vf_bg_prepare(&dir_step);if(rc<0){vf_clear(&r,sizeof r);return bg_fail(20+dir_step,rc,dir_step==1?"Cannot access ux0:data":"Cannot create ux0:data/VitaFlux-bg-v3");}
  // Only this isolated client creates the marker; never truncate an existing reservation.
  SceIoStat busy_stat={0};rc=sceIoGetstat(VF_BG_BUSY,&busy_stat);
  if(rc>=0){vf_clear(&r,sizeof r);return bg_fail(6,(int)0x80010011u,"Existing background reservation; stop or reboot");}
  if((unsigned)rc!=0x80010002u){vf_clear(&r,sizeof r);return bg_fail(6,rc,"Cannot inspect busy state");}
  int io_op=0;rc=vf_bg_write_rc(VF_BG_BUSY,&r.issued,sizeof r.issued,&io_op);
  if(rc<0){sceIoRemove(VF_BG_BUSY);vf_clear(&r,sizeof r);return bg_fail(30+io_op,rc,io_op==1?"Busy open failed":io_op==2?"Busy write failed":io_op==3?"Busy fd sync failed":io_op==4?"Busy close failed":"Busy volume sync failed");}
- sceIoRemove(VF_BG_STOP);sceIoRemove(VF_BG_STATE);
+ sceIoRemove(VF_BG_STOP);sceIoRemove(VF_BG_STATE);sceIoRemove(VF_BG_KEEP);
  rc=vf_bg_write_rc(VF_BG_REQ,&r,sizeof r,&io_op);
  if(rc<0){sceIoRemove(VF_BG_REQ);sceIoRemove(VF_BG_BUSY);vf_clear(&r,sizeof r);return bg_fail(40+io_op,rc,io_op==1?"Request open failed":io_op==2?"Request write failed":io_op==3?"Request fd sync failed":io_op==4?"Request close failed":"Request volume sync failed");}
  vf_clear(&r,sizeof r);
@@ -313,7 +313,7 @@ static int bg_launch(int mic){
  * foreground process and require explicit NOT_FOUND for the secondary title.
  * Unknown errors or a current launch never permit clearing the reservation. */
 static void bg_recover(void){
- if(bg_waiting||bg_app_pin>=0){snprintf(bg_message,sizeof bg_message,"Current launch pending. Stop or reboot first.");return;}
+ if((bg_waiting||bg_app_pin>=0)&&!vf_bg_exists(VF_BG_STOP)&&vf_bg_busy()){snprintf(bg_message,sizeof bg_message,"Current launch pending. Stop or reboot first.");return;}
  vf_bg_state st={0};uint64_t t=sceKernelGetSystemTimeWide();
  if(vf_bg_read(VF_BG_STATE,&st,sizeof st)&&st.stage!=5&&t>=st.tick&&t-st.tick<10000000ULL){snprintf(bg_message,sizeof bg_message,"Recent service activity. Do not clear reservation.");return;}
  SceUID self=-1,service=-1;
@@ -321,9 +321,11 @@ static void bg_recover(void){
  int br=sceAppMgrGetIdByName(&service,"VFLX00142");
  console_logf("[bg] recovery lookup self=0x%08x service=0x%08x",(unsigned)sr,(unsigned)br);
  if(sr!=0||self<=0||(unsigned)br!=0x80802012u){snprintf(bg_message,sizeof bg_message,"Recovery refused: service absence not confirmed (0x%08x). Reboot; use VitaShell.",(unsigned)br);return;}
+ sceIoRemove(VF_BG_KEEP);sceIoRemove(VF_BG_KEEP_TMP);
  int rc=sceIoRemove(VF_BG_REQ);if(rc<0&&(unsigned)rc!=0x80010002u){bg_fail(51,rc,"Cannot remove stale request");return;}
  rc=sceIoRemove(VF_BG_STOP);if(rc<0&&(unsigned)rc!=0x80010002u){bg_fail(52,rc,"Cannot remove stale stop");return;}
  rc=sceIoRemove(VF_BG_BUSY);if(rc<0&&(unsigned)rc!=0x80010002u){bg_fail(53,rc,"Cannot remove stale reservation");return;}
+ bg_waiting=0;if(bg_app_pin>=0){sceIoClose(bg_app_pin);bg_app_pin=-1;}
  console_logf("[bg] reservation recovery complete");
  snprintf(bg_message,sizeof bg_message,"Reservation cleared. Release buttons, then press X.");
 }
@@ -344,11 +346,11 @@ static int bg_input(unsigned e,unsigned buttons){
  if(!bg_prompt){bg_recover_since=0;bg_recover_latched=0;return 0;}
  if(bg_chord_release){if(buttons&chord)return 1;bg_chord_release=0;console_logf("[bg] chord released");}
  if(e&(SCE_CTRL_CROSS|SCE_CTRL_TRIANGLE|SCE_CTRL_CIRCLE|SCE_CTRL_SQUARE))console_logf("[bg] panel action=0x%08x",(unsigned)(e&(SCE_CTRL_CROSS|SCE_CTRL_TRIANGLE|SCE_CTRL_CIRCLE|SCE_CTRL_SQUARE)));
- if(vf_bg_busy()){
+ if(vf_bg_exists(VF_BG_BUSY)){
   const unsigned recovery=SCE_CTRL_SELECT|SCE_CTRL_SQUARE;
   if((buttons&recovery)==recovery){uint64_t t=sceKernelGetSystemTimeWide();if(!bg_recover_since)bg_recover_since=t;if(!bg_recover_latched&&t-bg_recover_since>=3000000ULL){bg_recover_latched=1;bg_recover();bg_chord_release=1;}return 1;}
   bg_recover_since=0;bg_recover_latched=0;
-  if(e&SCE_CTRL_SQUARE){vf_bg_stop();console_logf("[bg] stop requested");snprintf(bg_message,sizeof bg_message,"Stop requested. Wait for service to finish.");}
+  if(e&SCE_CTRL_SQUARE){int stopped=vf_bg_stop();console_logf("[bg] stop requested rc=%d",stopped);snprintf(bg_message,sizeof bg_message,stopped?"Stop requested. Wait for service to finish.":"Stop write failed. Fully power off the Vita.");}
   else if(e&(SCE_CTRL_CROSS|SCE_CTRL_TRIANGLE)){console_logf("[bg] launch blocked by busy marker");snprintf(bg_message,sizeof bg_message,"Busy marker blocks test. Stop first; if stale, reboot and remove busy in VitaShell.");}
   else if(e&SCE_CTRL_CIRCLE)bg_prompt=0;
  }else if(e&SCE_CTRL_CIRCLE)bg_prompt=0;
@@ -356,15 +358,15 @@ static int bg_input(unsigned e,unsigned buttons){
  return 1;
 }
 static void bg_draw(void){
- vf_bg_state st={0};uint64_t now=sceKernelGetSystemTimeWide();int active=vf_bg_busy(),fresh=vf_bg_read(VF_BG_STATE,&st,sizeof st)&&now>=st.tick&&now-st.tick<5000000ULL;
+ vf_bg_state st={0};uint64_t now=sceKernelGetSystemTimeWide();int active=vf_bg_exists(VF_BG_BUSY),fresh=vf_bg_read(VF_BG_STATE,&st,sizeof st)&&now>=st.tick&&now-st.tick<5000000ULL;
  vita2d_set_clear_color(COL_CHAT);vita2d_start_drawing();vita2d_clear_screen();
  ui_text_bold(32,38,FS_TITLE,COL_TEXT_BRIGHT,"VitaFluxer - Background voice (experimental)");
  if(active){
   ui_text_clip(32,100,FS_BODY,COL_TEXT_BRIGHT,fresh&&st.stage==3?"Ready - press PS and open a game":fresh?(st.stage==6?"RTC preflight: no call or audio":"Connecting / stopping..."):"Waiting for service heartbeat...",896);
   char line[160];snprintf(line,sizeof line,"Stage %u | RX %u | Mic %s | rc %d",st.stage,st.rx,st.mic?"ON":"muted",st.rc);ui_text_clip(32,150,FS_BODY,COL_TEXT,line,896);
   ui_text_clip(32,210,FS_BODY,COL_TEXT_MUTED,"Square: stop | Circle: return to chat | Keep LiveArea card.",896);
-  ui_text_clip(32,250,FS_SMALL,COL_TEXT_MUTED,fresh?"Service heartbeat detected. Do not remove busy.":"No fresh heartbeat. Fully reboot before recovery.",896);
-  ui_text_clip(32,280,FS_SMALL,COL_TEXT_MUTED,"After reboot ONLY: hold SELECT + Square for 3 seconds to recover reservation.",896);
+  ui_text_clip(32,250,FS_SMALL,COL_TEXT_MUTED,fresh?"Service heartbeat detected. Do not remove busy.":"No fresh heartbeat. Plugin can restore a previously connected call.",896);
+  ui_text_clip(32,280,FS_SMALL,COL_TEXT_MUTED,"Stop first; after full reboot hold SELECT + Square for 3 seconds to clear stale reservation.",896);
  }else{
   #ifdef VF_BG_PREFLIGHT_ONLY
   ui_text_clip(32,100,FS_BODY,COL_TEXT_BRIGHT,"Open an idle one-to-one DM. No friend needs to start a call.",896);
@@ -374,17 +376,17 @@ static void bg_draw(void){
   #ifdef VF_BG_PREFLIGHT_ONLY
   ui_text_clip(32,150,FS_BODY,COL_TEXT,"X: RTC preflight only | Triangle: disabled | Circle: cancel",896);
 #else
-  ui_text_clip(32,150,FS_BODY,COL_TEXT,"X: listen only  |  Triangle: join with microphone  |  Circle: cancel",896);
+  ui_text_clip(32,150,FS_BODY,COL_TEXT,"X: listen only | Triangle: mic + recovery consent | Circle: cancel",896);
 #endif
   #ifdef VF_BG_PREFLIGHT_ONLY
   ui_text_clip(32,200,FS_SMALL,COL_TEXT_MUTED,"Crash isolation: stay in app. Do not open a game. No actual voice call.",896);
 #else
-  ui_text_clip(32,200,FS_SMALL,COL_TEXT_MUTED,"No P2P, camera or screen sharing in background. Maximum 5 minutes.",896);
+  ui_text_clip(32,200,FS_SMALL,COL_TEXT_MUTED,"No P2P/video. Optional plugin restores same call (including mic). Max 5 min.",896);
 #endif
  }
  ui_text_clip(32,320,FS_SMALL,COL_TEXT_BRIGHT,bg_message,896);
  char logline[160];if(vf_log_health()<0)snprintf(logline,sizeof logline,"Main logger failed: 0x%08x",(unsigned)vf_log_error());else snprintf(logline,sizeof logline,"Main log: ux0:data/VitaFlux/logs/ or VitaFlux-diagnostics");ui_text_clip(32,410,FS_SMALL,COL_TEXT_MUTED,logline,896);
- ui_text_clip(32,440,FS_SMALL,COL_TEXT_MUTED,"Service logs: ux0:data/VitaFlux-bg/logs/",896);
+ ui_text_clip(32,440,FS_SMALL,COL_TEXT_MUTED,"Service logs: ux0:data/VitaFlux-bg-v3/logs/",896);
  vita2d_end_drawing();vita2d_swap_buffers();
 }
 

@@ -28,9 +28,9 @@ static int run,worker_done,worker_rc,ready,peer_present,peer_seen,media_started,
 static const char *str(json_t *j,const char *k){const char *s=json_string_value(json_object_get(j,k));return s?s:"";}
 static void state(unsigned stage,int rc){
  vf_bg_state s={0};s.tick=sceKernelGetSystemTimeWide();s.stage=stage;s.rc=rc;s.rx=vf_native_voice_received();s.mic=vf_native_voice_ready()&&!vf_native_voice_muted()&&vf_native_voice_mic_available();memcpy(s.nonce,req.nonce,sizeof s.nonce);
- vf_bg_write(VF_BG_STATE,&s,sizeof s);
+ vf_bg_publish(VF_BG_STATE_TMP,VF_BG_STATE,&s,sizeof s);
 }
-static int alive(void *p){(void)p;int ok=GET(run)&&!vf_bg_exists(VF_BG_STOP)&&sceKernelGetSystemTimeWide()<deadline;
+static int alive(void *p){(void)p;int ok=GET(run)&&!vf_bg_stopped()&&sceKernelGetSystemTimeWide()<deadline;
  if(!ok){vf_native_voice_mute(1);vf_native_voice_deafen(1);}return ok;}
 static void media_ready(void *p){(void)p;SET(ready,1);}
 static void participant(void *p,const char *uid,const char *c,int active,int muted){
@@ -60,15 +60,22 @@ int main(void){
  /* This package cannot start media, authenticate or consume requests in the secondary process. */
  return sceAppMgrDestroyAppByAppId(-2);
 #endif
- uint64_t start=sceKernelGetSystemTimeWide();deadline=start+VF_BG_MAX_US;int rc=-1,net=0,joined=0,started=0;pthread_t th;ws_client *gw=NULL;char *buf=NULL;size_t cap=0;
+ uint64_t start=sceKernelGetSystemTimeWide();int rc=-1,net=0,joined=0,started=0,resumed=0;pthread_t th;ws_client *gw=NULL;char *buf=NULL;size_t cap=0;
  int dir_step=0;if(vf_bg_prepare(&dir_step)<0)return sceAppMgrDestroyAppByAppId(-2);vf_log_init();
  SceAppMgrBudgetInfo b={0};b.size=sizeof b;int br=sceAppMgrGetBudgetInfo(&b);console_logf("[bg] budget rc=%d total=%u free=%u heap=%u",br,b.total_user_rw_mem/1024,b.free_user_rw/1024,8192u);
  if(br<0||b.total_user_rw_mem==0||b.total_user_rw_mem/1024>16384){rc=-2;goto end;}
- if(!vf_bg_read(VF_BG_REQ,&req,sizeof req)||sceIoRemove(VF_BG_REQ)<0||!vf_bg_busy()||vf_bg_exists(VF_BG_STOP)){rc=-3;goto end;}
+ uint64_t busy=0;vf_bg_request keep={0};vf_bg_state previous={0};
+ if(!vf_bg_read(VF_BG_REQ,&req,sizeof req)||sceIoRemove(VF_BG_REQ)<0||!vf_bg_read(VF_BG_BUSY,&busy,sizeof busy)||busy!=req.issued||!vf_bg_lease_live(req.issued,start)||vf_bg_stopped()){rc=-3;goto end;}
+ if(vf_bg_exists(VF_BG_KEEP)){
+  resumed=vf_bg_read(VF_BG_KEEP,&keep,sizeof keep)&&vf_bg_same(&keep,&req,sizeof req)&&vf_bg_read(VF_BG_STATE,&previous,sizeof previous)&&vf_bg_resume_allowed(&req,&previous,busy,start);
+  vf_clear(&keep,sizeof keep);
+  if(!resumed){rc=-3;goto end;}
+ }
+ deadline=req.issued+VF_BG_MAX_US;
  settings_load();
  if(settings_locked()||tokenstore_protection()!=TOKENSTORE_AUTOMATIC||!tokenstore_open(NULL,false)){rc=-4;goto end;}
- if(!vf_bg_valid(&req,start)||!tokenstore_load(session.token,sizeof session.token)||!vf_token(session.token)||(req.mic&&g_settings.push_to_talk)){rc=-5;goto end;}
- tokenstore_lock();state(1,0);
+ if(!vf_bg_valid(&req,start,resumed)||!tokenstore_load(session.token,sizeof session.token)||!vf_token(session.token)||(req.mic&&g_settings.push_to_talk)){rc=-5;goto end;}
+ tokenstore_lock();state(1,0);console_logf("[bg] authenticated lease resumed=%d",resumed);
  if(net_init()<0){rc=-6;goto end;}net=1;
  net_app_path(ca,sizeof ca,"data/cacert.pem");ca_bundle_init(ca);
  if(!ca_bundle_get()||!net_wait_for_connection(10000)||!vf_discover(&session)||!check_identity()){rc=-7;goto end;}
@@ -106,19 +113,27 @@ int main(void){
   }
   now=sceKernelGetSystemTimeWide();if(awaiting&&now-hb>(interval+5000ULL)*1000ULL){rc=-16;break;}
   if(interval&&now>=next&&!awaiting){if(!send(gw,json_pack("{s:i,s:o}","op",1,"d",seq<0?json_null():json_integer(seq)))){rc=-17;break;}awaiting=1;hb=now;next=now+interval*1000ULL;}
-  if(GET(ready)&&GET(peer_present)&&!opened){opened=1;SET(media_started,1);if(req.mic&&!vf_bg_exists(VF_BG_STOP))vf_native_voice_mute(0);state(3,0);}
+  if(GET(ready)&&GET(peer_present)&&!opened){
+   opened=1;SET(media_started,1);
+   if(req.mic&&!vf_bg_stopped())vf_native_voice_mute(0);
+   state(3,0);
+   if(!vf_bg_stopped()&&vf_bg_publish(VF_BG_KEEP_TMP,VF_BG_KEEP,&req,sizeof req))console_logf("[bg] recovery armed");
+   else console_logf("[bg] recovery not armed");
+  }
   int m=vf_native_voice_muted();if(opened&&m!=last_mute){last_mute=m;if(!voice_state(gw,0,m)){rc=-18;break;}}
   if(now-last>=1000000ULL){last=now;state(opened?3:joined?2:1,0);console_logf("[bg] tick rx=%u mic=%d",vf_native_voice_received(),!m);}
   if(!n)sceKernelDelayThread(40000);
  }
- if(opened&&(vf_bg_exists(VF_BG_STOP)||sceKernelGetSystemTimeWide()>=deadline||(!GET(peer_present)&&!GET(stop_requested))))rc=0;
+ if(opened&&(vf_bg_stopped()||sceKernelGetSystemTimeWide()>=deadline||(!GET(peer_present)&&!GET(stop_requested))))rc=0;
  else if(rc==-1&&GET(worker_done))rc=GET(worker_rc);
 end:
+ /* Clean exits, including failure and remote leave, must not restart. */
+ sceIoRemove(VF_BG_KEEP);sceIoRemove(VF_BG_KEEP_TMP);
  SET(run,0);vf_native_voice_mute(1);vf_native_voice_deafen(1);state(4,rc);
  if(gw&&joined&&*conn)voice_state(gw,1,1);
  if(gw)ws_close(gw);if(buf){vf_clear(buf,cap);free(buf);}
  /* Never free networking while RTC threads may still reference it. Process teardown owns it. */
- if(started){uint64_t until=sceKernelGetSystemTimeWide()+20000000ULL;while(!GET(worker_done)&&sceKernelGetSystemTimeWide()<until)sceKernelDelayThread(100000);if(GET(worker_done))pthread_join(th,NULL);else{state(5,-19);return sceAppMgrDestroyAppByAppId(-2);}}
+ if(started){uint64_t until=sceKernelGetSystemTimeWide()+20000000ULL;while(!GET(worker_done)&&sceKernelGetSystemTimeWide()<until)sceKernelDelayThread(100000);if(GET(worker_done))pthread_join(th,NULL);else{state(5,-19);sceIoRemove(VF_BG_REQ);sceIoRemove(VF_BG_BUSY);return sceAppMgrDestroyAppByAppId(-2);}}
  /* Do not terminate the network module underneath RTC global worker threads.
   * Process destruction releases this process's network resources. */
  (void)net;tokenstore_lock();vf_clear(&session,sizeof session);vf_clear(media_url,sizeof media_url);

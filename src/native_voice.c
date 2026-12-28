@@ -301,6 +301,19 @@ static int voice_speaker_open(call *c){
  if(!LOAD(&c->stop))mesh_fail(c,1,last);
  return -1;
 }
+#ifdef VF_BG_SERVICE
+/* Adapted from rodingley's 49b8a6b. Never seize the game's MAIN/BGM port. */
+static void bg_voice_focus(uint64_t *next){
+ uint64_t now_us=sceKernelGetSystemTimeWide();
+ if(now_us<*next)return;
+ *next=now_us+1000000ULL;
+ const SceAudioOutPortType type=SCE_AUDIO_OUT_PORT_TYPE_VOICE;
+ int had=sceAudioOutGetAdopt(type);
+ if(had==1)return;
+ int rc=sceAudioOutSetAdopt_forUser(type,SCE_TRUE,10,SCE_FALSE);
+ console_logf("[audio-focus] voice had=%d rc=%d now=%d",had,rc,sceAudioOutGetAdopt(type));
+}
+#endif
 static int rx_worker(SceSize n,void *arg){
  (void)n;call *c=*(call**)arg;
  int port=voice_speaker_open(c);
@@ -308,6 +321,9 @@ static int rx_worker(SceSize n,void *arg){
  console_logf("[rtc] speaker open=%d",port);SAVE(&c->rx_port,1);
  int16_t pcm[2][FRAME] __attribute__((aligned(64)));int index=0;
  int16_t frame[FRAME];int32_t mix[FRAME],stream_mix[FRAME];
+#ifdef VF_BG_SERVICE
+ uint64_t focus_next=0;
+#endif
  while(!LOAD(&c->stop)){
   memset(mix,0,sizeof mix);memset(stream_mix,0,sizeof stream_mix);int active=0;
   if(lock(c)){
@@ -359,7 +375,11 @@ static int rx_worker(SceSize n,void *arg){
   int16_t *out=pcm[index++&1];int d=LOAD(&deafened);
   for(int i=0;i<FRAME;i++){int v=d?0:mix[i]/(active>1?active:1)+stream_mix[i];out[i]=(int16_t)gain_sample(v,__atomic_load_n(&g_settings.output_gain,__ATOMIC_RELAXED));}
   if(lock(c)){vf_echo_push(&c->echo,out);unlock(c);}
-  int output_rc=sceAudioOutOutput(port,out);if(output_rc<0){mesh_fail(c,2,output_rc);break;}
+  
+#ifdef VF_BG_SERVICE
+   bg_voice_focus(&focus_next);
+#endif
+   int output_rc=sceAudioOutOutput(port,out);if(output_rc<0){mesh_fail(c,2,output_rc);break;}
  }
  SAVE(&c->rx_port,0);sceAudioOutReleasePort(port);return 0;
 }

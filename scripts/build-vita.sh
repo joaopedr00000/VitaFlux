@@ -26,6 +26,13 @@ if [ ! -f "$VITASDK/arm-vita-eabi/lib/libvpx.a" ]; then
   else echo "VitaSDK libvpx package required"; exit 1; fi
 fi
 test -f "$VITASDK/arm-vita-eabi/include/vpx/vpx_decoder.h"
+if [ ! -f "$VITASDK/arm-vita-eabi/include/taihen.h" ] || [ ! -f "$VITASDK/arm-vita-eabi/lib/libtaihen_stub.a" ]; then
+  if command -v vdpm >/dev/null; then vdpm install taihen
+  elif command -v pacman >/dev/null; then pacman -S --noconfirm --needed taihen
+  else echo "VitaSDK taihen package required"; exit 1; fi
+fi
+test -f "$VITASDK/arm-vita-eabi/include/taihen.h"
+test -f "$VITASDK/arm-vita-eabi/lib/libtaihen_stub.a"
 # Fixed-point SpeexDSP 1.2.1; checksum pinned to the VitaSDK package source.
 speex_archive=/tmp/vf-speexdsp.tar.gz
 speex_sha=8c777343e4a6399569c72abc38a95b24db56882c83dbdb6c6424a5f4aeb54d3d

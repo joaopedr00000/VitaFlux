@@ -20,10 +20,10 @@
 #endif
 #define LIMIT (512u*1024u)
 #ifdef VF_BG_SERVICE
-static const char primary[]="ux0:data/VitaFlux-bg/logs";
-static const char fallback[]="ux0:data/VitaFlux-bg-diagnostics";
-static const char alias[]="ux0:data/VitaFlux-bg/log.txt";
-static const char prev[]="ux0:data/VitaFlux-bg/log_prev.txt";
+static const char primary[]="ux0:data/VitaFlux-bg-v3/logs";
+static const char fallback[]="ux0:data/VitaFlux-bg-v3-diagnostics";
+static const char alias[]="ux0:data/VitaFlux-bg-v3/log.txt";
+static const char prev[]="ux0:data/VitaFlux-bg-v3/log_prev.txt";
 #else
 static const char primary[]="ux0:data/VitaFlux/logs";
 static const char fallback[]="ux0:data/VitaFlux-diagnostics";
@@ -94,7 +94,7 @@ void vf_log_init(void){
  if(log_mux<0){io_error=log_mux;return;}
  sceIoMkdir("ux0:data",0777);sceIoMkdir("ux0:data/VitaFlux",0777);
 #ifdef VF_BG_SERVICE
- sceIoMkdir("ux0:data/VitaFlux-bg",0777);
+ sceIoMkdir("ux0:data/VitaFlux-bg-v3",0777);
 #endif
  if(!make_session(primary)&&!make_session(fallback))__atomic_store_n(&health,-1,__ATOMIC_RELEASE);
 }
